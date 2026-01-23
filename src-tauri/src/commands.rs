@@ -703,3 +703,147 @@ fn remove_profile_from_local_state(browser: &BrowserType, profile_id: &str) -> R
 
     Ok(())
 }
+
+/// Rename a profile (both display name and folder)
+#[tauri::command]
+pub fn rename_profile(
+    browser: String,
+    profile_id: String,
+    new_name: String,
+) -> Result<String, String> {
+    let browser_type = parse_browser_type(&browser)?;
+
+    // Prevent renaming Default profile
+    if profile_id == "Default" {
+        return Err("Cannot rename Default profile".to_string());
+    }
+
+    // Validate new name
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err("New name cannot be empty".to_string());
+    }
+
+    // Reject invalid characters (includes '.' to prevent path traversal)
+    let invalid_chars = ['/', '\\', ':', '*', '?', '"', '<', '>', '|', '.'];
+    if new_name.chars().any(|c| invalid_chars.contains(&c)) {
+        return Err("Name contains invalid characters".to_string());
+    }
+
+    // Generate new folder name from display name
+    let new_folder_name = format!("Profile_{}", new_name.replace(' ', "_"));
+
+    let user_data_dir = get_browser_user_data_dir(&browser_type)
+        .ok_or("Could not find browser user data directory")?;
+
+    let old_path = user_data_dir.join(&profile_id);
+    let new_path = user_data_dir.join(&new_folder_name);
+
+    // Check if old profile exists
+    if !old_path.exists() {
+        return Err(format!("Profile folder does not exist: {}", profile_id));
+    }
+
+    // Check if new folder name already exists
+    if new_path.exists() && new_folder_name != profile_id {
+        return Err(format!("A profile with folder name '{}' already exists", new_folder_name));
+    }
+
+    // Close browser before renaming
+    close_browser(&browser_type)?;
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    // Rename the folder if the folder name changed
+    if new_folder_name != profile_id {
+        fs::rename(&old_path, &new_path)
+            .map_err(|e| format!("Failed to rename profile folder: {}. Close the browser first.", e))?;
+    }
+
+    // Update Local State with new folder name and display name
+    update_profile_in_local_state(&browser_type, &profile_id, &new_folder_name, new_name)?;
+
+    Ok(new_folder_name)
+}
+
+/// Update profile entry in Local State (rename key and update display name)
+fn update_profile_in_local_state(
+    browser: &BrowserType,
+    old_id: &str,
+    new_id: &str,
+    display_name: &str,
+) -> Result<(), String> {
+    let user_data_dir = get_browser_user_data_dir(browser)
+        .ok_or("Could not find browser user data directory")?;
+
+    let local_state_path = user_data_dir.join("Local State");
+    if !local_state_path.exists() {
+        return Err("Local State file not found".to_string());
+    }
+
+    let content = fs::read_to_string(&local_state_path)
+        .map_err(|e| format!("Failed to read Local State: {}", e))?;
+
+    let mut json: serde_json::Value = serde_json::from_str(&content)
+        .map_err(|e| format!("Failed to parse Local State: {}", e))?;
+
+    if let Some(profile_obj) = json.get_mut("profile") {
+        // Update info_cache: move entry from old_id to new_id and update name
+        if let Some(info_cache) = profile_obj.get_mut("info_cache") {
+            if let Some(cache_obj) = info_cache.as_object_mut() {
+                let entry = if let Some(mut existing) = cache_obj.remove(old_id) {
+                    // Update existing entry
+                    existing["name"] = serde_json::json!(display_name);
+                    existing["is_using_default_name"] = serde_json::json!(false);
+                    existing
+                } else {
+                    // Create minimal entry if not found
+                    serde_json::json!({
+                        "name": display_name,
+                        "is_using_default_name": false,
+                        "avatar_icon": "chrome://theme/IDR_PROFILE_AVATAR_0",
+                        "background_apps": false
+                    })
+                };
+                cache_obj.insert(new_id.to_string(), entry);
+            }
+        }
+
+        // Update profiles_order
+        if let Some(profiles_order) = profile_obj.get_mut("profiles_order") {
+            if let Some(order_arr) = profiles_order.as_array_mut() {
+                for item in order_arr.iter_mut() {
+                    if item.as_str() == Some(old_id) {
+                        *item = serde_json::json!(new_id);
+                    }
+                }
+            }
+        }
+
+        // Update last_active_profiles
+        if let Some(last_active) = profile_obj.get_mut("last_active_profiles") {
+            if let Some(active_arr) = last_active.as_array_mut() {
+                for item in active_arr.iter_mut() {
+                    if item.as_str() == Some(old_id) {
+                        *item = serde_json::json!(new_id);
+                    }
+                }
+            }
+        }
+
+        // Update last_used if it points to old profile
+        if let Some(last_used) = profile_obj.get("last_used") {
+            if last_used.as_str() == Some(old_id) {
+                profile_obj["last_used"] = serde_json::json!(new_id);
+            }
+        }
+    }
+
+    // Write back
+    let updated_content = serde_json::to_string(&json)
+        .map_err(|e| format!("Failed to serialize Local State: {}", e))?;
+
+    fs::write(&local_state_path, updated_content)
+        .map_err(|e| format!("Failed to write Local State: {}", e))?;
+
+    Ok(())
+}

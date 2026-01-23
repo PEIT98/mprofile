@@ -10,9 +10,11 @@ interface ProfileListProps {
   error: string | null
   selectedBrowser: BrowserType | 'all'
   onRefresh: () => void
+  isOperating?: boolean
+  onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileList({ profiles, loading, error, selectedBrowser, onRefresh }: ProfileListProps) {
+export function ProfileList({ profiles, loading, error, selectedBrowser, onRefresh, isOperating, onRename }: ProfileListProps) {
   const [search, setSearch] = useState('')
 
   const filtered = useMemo(() => {
@@ -96,6 +98,8 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
               profile={profile}
               onLaunched={onRefresh}
               onDeleted={onRefresh}
+              isOperating={isOperating}
+              onRename={onRename}
             />
           ))}
         </div>

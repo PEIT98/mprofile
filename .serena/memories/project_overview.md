@@ -9,15 +9,15 @@ Browser Profile Manager - Desktop app for quickly launching and managing Chrome/
 - **Package Manager**: pnpm
 - **Build**: Vite (frontend), Cargo (backend)
 
-## Features
-- Quick profile launch with one click
+$1- Quick profile launch with one click
 - Auto-detection of Chrome/Edge profiles
 - Browser-specific tabs filtering
 - Incognito/private mode support
-- Profile export/import
+- Profile export/import (single + bulk per browser)
+- Export All / Import All with metadata preservation (mprofile-meta.json)
 - System tray integration
 
-## Codebase Structure
+$3
 ```
 mprofile/
 ├── src/                    # React frontend

@@ -10,14 +10,22 @@ const browserIcons: Record<BrowserType, string> = {
   Edge: '/icons/edge.png',
 }
 
+// Browser display names
+const browserNames: Record<BrowserType, string> = {
+  Chrome: 'Chrome',
+  Edge: 'Microsoft Edge',
+}
+
 interface ProfileCardProps {
   profile: ProfileWithStatus
   onLaunched?: () => void
   onExported?: (path: string) => void
   onDeleted?: () => void
+  isOperating?: boolean
+  onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileCard({ profile, onLaunched, onExported, onDeleted }: ProfileCardProps) {
+export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
   const [showMenu, setShowMenu] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
   const iconSrc = browserIcons[profile.browser as BrowserType]
@@ -66,7 +74,7 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted }: Prof
   }
 
   const handleDelete = async () => {
-    const browserName = profile.browser === 'Chrome' ? 'Chrome' : 'Microsoft Edge'
+    const browserName = browserNames[profile.browser as BrowserType]
     const confirmMessage = `Delete profile "${profile.name}"?\n\nThis will:\n• Close all ${browserName} windows\n• Delete the profile folder\n• Remove from ${browserName}\n\nThis cannot be undone!`
 
     if (!confirm(confirmMessage)) {
@@ -82,6 +90,19 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted }: Prof
       setStatus(`Error: ${err}`)
       setTimeout(() => setStatus(null), 3000)
     }
+  }
+
+  const handleRename = () => {
+    if (profile.id === 'Default') return
+    const browserName = browserNames[profile.browser as BrowserType]
+    const newName = prompt(
+      `Rename profile "${profile.name}" to:\n\nNote: This will close all ${browserName} windows.`,
+      profile.name
+    )
+    if (newName && newName.trim() && newName.trim() !== profile.name) {
+      onRename?.(profile.browser, profile.id, newName.trim())
+    }
+    setShowMenu(false)
   }
 
   return (
@@ -118,7 +139,8 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted }: Prof
         {/* Launch button (always visible) */}
         <button
           onClick={handleLaunch}
-          className="p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+          disabled={isOperating}
+          className="p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           title="Launch"
         >
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -162,8 +184,21 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted }: Prof
               </button>
               {profile.id !== 'Default' && (
                 <button
+                  onMouseDown={(e) => { e.preventDefault(); handleRename(); }}
+                  disabled={isOperating}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                  </svg>
+                  Rename
+                </button>
+              )}
+              {profile.id !== 'Default' && (
+                <button
                   onMouseDown={(e) => { e.preventDefault(); handleDelete(); }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-b-lg"
+                  disabled={isOperating}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-b-lg disabled:opacity-50"
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />

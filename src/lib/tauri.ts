@@ -157,3 +157,15 @@ export async function deleteProfile(
   }
   return invoke('delete_profile', { browser, profileId, forceClose })
 }
+
+export async function renameProfile(
+  browser: string,
+  profileId: string,
+  newName: string
+): Promise<string> {
+  if (!isTauri()) {
+    console.warn('[Dev] Would rename profile:', browser, profileId, 'to', newName)
+    return `Profile_${newName.replace(/ /g, '_')}`
+  }
+  return invoke<string>('rename_profile', { browser, profileId, newName })
+}

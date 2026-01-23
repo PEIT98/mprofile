@@ -26,6 +26,7 @@ pub fn run() {
             commands::create_multiple_profiles,
             commands::import_all_profiles,
             commands::delete_profile,
+            commands::rename_profile,
         ])
         .setup(|app| {
             // Debug logging in development

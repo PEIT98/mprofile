@@ -1,5 +1,10 @@
 # Suggested Commands
 
+## Recent Changes (2026-01-23)
+- Export All now supports browser-specific export (Chrome/Edge separately)
+- Import All now registers profiles in Local State (shows name + email correctly)
+- Export includes `mprofile-meta.json` for metadata preservation
+
 ## Development
 
 ```bash

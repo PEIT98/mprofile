@@ -3,7 +3,7 @@ import { ProfileList } from './components/ProfileList'
 import { BrowserTabs } from './components/BrowserTabs'
 import { CreateProfileModal } from './components/CreateProfileModal'
 import { useProfiles } from './hooks/useProfiles'
-import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles, importAllProfiles, launchProfile } from './lib/tauri'
+import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles, importAllProfiles, launchProfile, renameProfile } from './lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { BrowserType } from './types/profile'
 
@@ -12,6 +12,7 @@ function App() {
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
   const [operationStatus, setOperationStatus] = useState<string | null>(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [isOperating, setIsOperating] = useState(false)
 
   // Get unique browsers and counts
   const { browsers, counts } = useMemo(() => {
@@ -31,12 +32,14 @@ function App() {
   }, [profiles])
 
   const handleImport = async (browser: BrowserType) => {
+    if (isOperating) return
     try {
       const source = await open({
         directory: true,
         title: `Select ${browser} Profile Folder to Import`,
       })
       if (source) {
+        setIsOperating(true)
         setOperationStatus('Importing...')
         const profileName = await importProfile(browser.toLowerCase(), source)
         setOperationStatus(`Imported as "${profileName}"`)
@@ -46,13 +49,17 @@ function App() {
     } catch (err) {
       setOperationStatus(`Error: ${err}`)
       setTimeout(() => setOperationStatus(null), 5000)
+    } finally {
+      setIsOperating(false)
     }
   }
 
   const handleExportAll = async (browser: BrowserType) => {
+    if (isOperating) return
     try {
       const dest = await open({ directory: true, title: `Select Destination for ${browser} Profiles` })
       if (dest) {
+        setIsOperating(true)
         setOperationStatus(`Exporting ${browser} profiles...`)
         const result = await exportAllProfiles(browser.toLowerCase(), dest)
         setOperationStatus(`Exported ${result.success_count} ${browser} profiles (${result.failed_count} failed)`)
@@ -61,11 +68,15 @@ function App() {
     } catch (err) {
       setOperationStatus(`Error: ${err}`)
       setTimeout(() => setOperationStatus(null), 5000)
+    } finally {
+      setIsOperating(false)
     }
   }
 
   const handleCreateProfile = async (browser: string, name: string, autoLaunch: boolean) => {
+    if (isOperating) return
     try {
+      setIsOperating(true)
       setOperationStatus('Creating profile...')
       await createProfile(browser.toLowerCase(), name)
       setOperationStatus(`Created "${name}" for ${browser}`)
@@ -78,11 +89,15 @@ function App() {
     } catch (err) {
       setOperationStatus(`Error: ${err}`)
       setTimeout(() => setOperationStatus(null), 5000)
+    } finally {
+      setIsOperating(false)
     }
   }
 
   const handleCreateMultiple = async (browser: string, names: string[], autoLaunch: boolean) => {
+    if (isOperating) return
     try {
+      setIsOperating(true)
       setOperationStatus('Creating profiles...')
       const result = await createMultipleProfiles(browser.toLowerCase(), names)
       setOperationStatus(`Created ${result.success_count} profiles (${result.failed_count} failed)`)
@@ -96,13 +111,17 @@ function App() {
     } catch (err) {
       setOperationStatus(`Error: ${err}`)
       setTimeout(() => setOperationStatus(null), 5000)
+    } finally {
+      setIsOperating(false)
     }
   }
 
   const handleImportAll = async (browser: BrowserType) => {
+    if (isOperating) return
     try {
       const source = await open({ directory: true, title: `Select Folder with ${browser} Profiles` })
       if (source) {
+        setIsOperating(true)
         setOperationStatus('Importing profiles...')
         const result = await importAllProfiles(browser.toLowerCase(), source)
         setOperationStatus(`Imported ${result.success_count} profiles (${result.failed_count} failed)`)
@@ -112,6 +131,25 @@ function App() {
     } catch (err) {
       setOperationStatus(`Error: ${err}`)
       setTimeout(() => setOperationStatus(null), 5000)
+    } finally {
+      setIsOperating(false)
+    }
+  }
+
+  const handleRenameProfile = async (browser: string, profileId: string, newName: string) => {
+    if (isOperating) return
+    try {
+      setIsOperating(true)
+      setOperationStatus('Renaming profile...')
+      await renameProfile(browser.toLowerCase(), profileId, newName)
+      setOperationStatus(`Renamed to "${newName}"`)
+      refresh()
+      setTimeout(() => setOperationStatus(null), 3000)
+    } catch (err) {
+      setOperationStatus(`Error: ${err}`)
+      setTimeout(() => setOperationStatus(null), 5000)
+    } finally {
+      setIsOperating(false)
     }
   }
 
@@ -207,7 +245,12 @@ function App() {
           </div>
         </div>
         {operationStatus && (
-          <p className="mt-2 text-xs text-blue-600 dark:text-blue-400">{operationStatus}</p>
+          <div className="mt-2 flex items-center gap-2">
+            {isOperating && (
+              <div className="w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+            )}
+            <p className="text-xs text-blue-600 dark:text-blue-400">{operationStatus}</p>
+          </div>
         )}
       </header>
 
@@ -229,6 +272,8 @@ function App() {
           error={error}
           selectedBrowser={selectedBrowser}
           onRefresh={refresh}
+          isOperating={isOperating}
+          onRename={handleRenameProfile}
         />
       </main>
 
