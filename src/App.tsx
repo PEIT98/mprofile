@@ -1,0 +1,232 @@
+import { useState, useMemo } from 'react'
+import { ProfileList } from './components/ProfileList'
+import { BrowserTabs } from './components/BrowserTabs'
+import { CreateProfileModal } from './components/CreateProfileModal'
+import { useProfiles } from './hooks/useProfiles'
+import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles, importAllProfiles, launchProfile } from './lib/tauri'
+import { open } from '@tauri-apps/plugin-dialog'
+import type { BrowserType } from './types/profile'
+
+function App() {
+  const { profiles, loading, error, refresh } = useProfiles()
+  const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
+  const [operationStatus, setOperationStatus] = useState<string | null>(null)
+  const [showCreateModal, setShowCreateModal] = useState(false)
+
+  // Get unique browsers and counts
+  const { browsers, counts } = useMemo(() => {
+    const browserSet = new Set<BrowserType>()
+    const countMap: Record<BrowserType, number> = {} as Record<BrowserType, number>
+
+    profiles.forEach((p) => {
+      const browser = p.browser as BrowserType
+      browserSet.add(browser)
+      countMap[browser] = (countMap[browser] || 0) + 1
+    })
+
+    return {
+      browsers: Array.from(browserSet).sort(),
+      counts: countMap,
+    }
+  }, [profiles])
+
+  const handleImport = async (browser: BrowserType) => {
+    try {
+      const source = await open({
+        directory: true,
+        title: `Select ${browser} Profile Folder to Import`,
+      })
+      if (source) {
+        setOperationStatus('Importing...')
+        const profileName = await importProfile(browser.toLowerCase(), source)
+        setOperationStatus(`Imported as "${profileName}"`)
+        refresh()
+        setTimeout(() => setOperationStatus(null), 3000)
+      }
+    } catch (err) {
+      setOperationStatus(`Error: ${err}`)
+      setTimeout(() => setOperationStatus(null), 5000)
+    }
+  }
+
+  const handleExportAll = async () => {
+    try {
+      const dest = await open({ directory: true, title: 'Select Destination Folder' })
+      if (dest) {
+        setOperationStatus('Exporting all profiles...')
+        const result = await exportAllProfiles(dest)
+        setOperationStatus(`Exported ${result.success_count} profiles (${result.failed_count} failed)`)
+        setTimeout(() => setOperationStatus(null), 4000)
+      }
+    } catch (err) {
+      setOperationStatus(`Error: ${err}`)
+      setTimeout(() => setOperationStatus(null), 5000)
+    }
+  }
+
+  const handleCreateProfile = async (browser: string, name: string, autoLaunch: boolean) => {
+    try {
+      setOperationStatus('Creating profile...')
+      await createProfile(browser.toLowerCase(), name)
+      setOperationStatus(`Created "${name}" for ${browser}`)
+      refresh()
+      setShowCreateModal(false)
+      if (autoLaunch) {
+        await launchProfile(browser.toLowerCase(), name)
+      }
+      setTimeout(() => setOperationStatus(null), 3000)
+    } catch (err) {
+      setOperationStatus(`Error: ${err}`)
+      setTimeout(() => setOperationStatus(null), 5000)
+    }
+  }
+
+  const handleCreateMultiple = async (browser: string, names: string[], autoLaunch: boolean) => {
+    try {
+      setOperationStatus('Creating profiles...')
+      const result = await createMultipleProfiles(browser.toLowerCase(), names)
+      setOperationStatus(`Created ${result.success_count} profiles (${result.failed_count} failed)`)
+      refresh()
+      setShowCreateModal(false)
+      if (autoLaunch && result.created_profiles.length > 0) {
+        // Launch the first created profile
+        await launchProfile(browser.toLowerCase(), result.created_profiles[0])
+      }
+      setTimeout(() => setOperationStatus(null), 3000)
+    } catch (err) {
+      setOperationStatus(`Error: ${err}`)
+      setTimeout(() => setOperationStatus(null), 5000)
+    }
+  }
+
+  const handleImportAll = async (browser: BrowserType) => {
+    try {
+      const source = await open({ directory: true, title: `Select Folder with ${browser} Profiles` })
+      if (source) {
+        setOperationStatus('Importing profiles...')
+        const result = await importAllProfiles(browser.toLowerCase(), source)
+        setOperationStatus(`Imported ${result.success_count} profiles (${result.failed_count} failed)`)
+        refresh()
+        setTimeout(() => setOperationStatus(null), 4000)
+      }
+    } catch (err) {
+      setOperationStatus(`Error: ${err}`)
+      setTimeout(() => setOperationStatus(null), 5000)
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+      {/* Header */}
+      <header className="sticky top-0 z-10 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
+              mprofile
+            </h1>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Browser Profile Manager
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            {/* Export All button */}
+            <button
+              onClick={handleExportAll}
+              className="p-2 text-gray-600 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+              title="Export All Profiles"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+              </svg>
+            </button>
+
+            {/* Create Profile button */}
+            <button
+              onClick={() => setShowCreateModal(true)}
+              className="p-2 text-gray-600 hover:text-purple-600 dark:text-gray-400 dark:hover:text-purple-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+              title="Create New Profile"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+              </svg>
+            </button>
+
+            {/* Import dropdown */}
+            <div className="relative group">
+              <button
+                className="p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                title="Import Profile"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+              </button>
+              <div className="absolute right-0 mt-1 w-40 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
+                <button
+                  onClick={() => handleImport('Chrome')}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg"
+                >
+                  Import Chrome
+                </button>
+                <button
+                  onClick={() => handleImport('Edge')}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700"
+                >
+                  Import Edge
+                </button>
+                <div className="border-t border-gray-200 dark:border-gray-700" />
+                <button
+                  onClick={() => handleImportAll('Chrome')}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700"
+                >
+                  Import All Chrome
+                </button>
+                <button
+                  onClick={() => handleImportAll('Edge')}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-b-lg"
+                >
+                  Import All Edge
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        {operationStatus && (
+          <p className="mt-2 text-xs text-blue-600 dark:text-blue-400">{operationStatus}</p>
+        )}
+      </header>
+
+      {/* Content */}
+      <main className="p-4 max-w-2xl mx-auto space-y-4">
+        {/* Browser Tabs */}
+        {!loading && !error && profiles.length > 0 && (
+          <BrowserTabs
+            browsers={browsers}
+            counts={counts}
+            selected={selectedBrowser}
+            onSelect={setSelectedBrowser}
+          />
+        )}
+
+        <ProfileList
+          profiles={profiles}
+          loading={loading}
+          error={error}
+          selectedBrowser={selectedBrowser}
+          onRefresh={refresh}
+        />
+      </main>
+
+      {/* Create Profile Modal */}
+      {showCreateModal && (
+        <CreateProfileModal
+          onClose={() => setShowCreateModal(false)}
+          onCreateSingle={handleCreateProfile}
+          onCreateMultiple={handleCreateMultiple}
+        />
+      )}
+    </div>
+  )
+}
+
+export default App

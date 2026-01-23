@@ -1,0 +1,22 @@
+{
+  "registry": {
+    "type": "github",
+    "url": "https://github.com/ngxtm/skill-rule",
+    "branch": "main"
+  },
+  "agents": [
+    "cursor",
+    "claude"
+  ],
+  "categories": {
+    "react": {
+      "enabled": true
+    },
+    "typescript": {
+      "enabled": true
+    },
+    "rust": {
+      "enabled": true
+    }
+  }
+}
