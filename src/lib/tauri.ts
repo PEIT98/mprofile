@@ -103,13 +103,14 @@ export interface BulkCreateResult {
 }
 
 export async function exportAllProfiles(
+  browser: string,
   destination: string
 ): Promise<BulkExportResult> {
   if (!isTauri()) {
     console.warn('[Dev] Would export all profiles to', destination)
     return { success_count: 2, failed_count: 0, exported_path: destination }
   }
-  return invoke<BulkExportResult>('export_all_profiles', { destination })
+  return invoke<BulkExportResult>('export_all_profiles', { browser, destination })
 }
 
 export async function createProfile(

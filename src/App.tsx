@@ -49,13 +49,13 @@ function App() {
     }
   }
 
-  const handleExportAll = async () => {
+  const handleExportAll = async (browser: BrowserType) => {
     try {
-      const dest = await open({ directory: true, title: 'Select Destination Folder' })
+      const dest = await open({ directory: true, title: `Select Destination for ${browser} Profiles` })
       if (dest) {
-        setOperationStatus('Exporting all profiles...')
-        const result = await exportAllProfiles(dest)
-        setOperationStatus(`Exported ${result.success_count} profiles (${result.failed_count} failed)`)
+        setOperationStatus(`Exporting ${browser} profiles...`)
+        const result = await exportAllProfiles(browser.toLowerCase(), dest)
+        setOperationStatus(`Exported ${result.success_count} ${browser} profiles (${result.failed_count} failed)`)
         setTimeout(() => setOperationStatus(null), 4000)
       }
     } catch (err) {
@@ -129,16 +129,31 @@ function App() {
             </p>
           </div>
           <div className="flex items-center gap-1">
-            {/* Export All button */}
-            <button
-              onClick={handleExportAll}
-              className="p-2 text-gray-600 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
-              title="Export All Profiles"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-              </svg>
-            </button>
+            {/* Export dropdown */}
+            <div className="relative group">
+              <button
+                className="p-2 text-gray-600 hover:text-green-600 dark:text-gray-400 dark:hover:text-green-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+                title="Export Profiles"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+                </svg>
+              </button>
+              <div className="absolute right-0 mt-1 w-44 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
+                <button
+                  onClick={() => handleExportAll('Chrome')}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg"
+                >
+                  Export All Chrome
+                </button>
+                <button
+                  onClick={() => handleExportAll('Edge')}
+                  className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-b-lg"
+                >
+                  Export All Edge
+                </button>
+              </div>
+            </div>
 
             {/* Create Profile button */}
             <button

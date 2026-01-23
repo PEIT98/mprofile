@@ -402,10 +402,15 @@ fn chrono_timestamp() -> String {
     format!("{}", current_timestamp() as u64)
 }
 
-/// Export all profiles to a destination folder
+/// Export all profiles of a specific browser to a destination folder
 #[tauri::command]
-pub fn export_all_profiles(destination: String) -> Result<BulkExportResult, String> {
-    let profiles = detect_all_profiles();
+pub fn export_all_profiles(browser: String, destination: String) -> Result<BulkExportResult, String> {
+    let browser_type = parse_browser_type(&browser)?;
+    let profiles: Vec<_> = detect_all_profiles()
+        .into_iter()
+        .filter(|p| p.browser == browser_type)
+        .collect();
+
     let dest_path = PathBuf::from(&destination);
 
     fs::create_dir_all(&dest_path)
@@ -422,10 +427,19 @@ pub fn export_all_profiles(destination: String) -> Result<BulkExportResult, Stri
         );
         let export_path = dest_path.join(&export_name);
 
-        match copy_dir_recursive(&PathBuf::from(&profile.path), &export_path) {
-            Ok(_) => success += 1,
-            Err(_) => failed += 1,
+        // Copy profile folder
+        if copy_dir_recursive(&PathBuf::from(&profile.path), &export_path).is_err() {
+            failed += 1;
+            continue;
         }
+
+        // Write mprofile-meta.json for each profile (like single export)
+        if let Some(meta) = get_profile_info_cache_entry(&browser_type, &profile.id) {
+            let meta_path = export_path.join("mprofile-meta.json");
+            let _ = fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap_or_default());
+        }
+
+        success += 1;
     }
 
     Ok(BulkExportResult {
@@ -548,13 +562,26 @@ pub fn import_all_profiles(browser: String, source: String) -> Result<BulkImport
             continue;
         }
 
-        match copy_dir_recursive(&entry.path(), &dest_path) {
-            Ok(_) => {
-                success += 1;
-                imported.push(folder_name);
-            }
-            Err(_) => failed += 1,
+        // Copy profile folder
+        if copy_dir_recursive(&entry.path(), &dest_path).is_err() {
+            failed += 1;
+            continue;
         }
+
+        // Read mprofile-meta.json if exists (exported by mprofile)
+        let meta_path = entry.path().join("mprofile-meta.json");
+        let metadata: Option<serde_json::Value> = fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|content| serde_json::from_str(&content).ok());
+
+        // Register profile in Local State (like single import)
+        if add_profile_to_local_state(&browser_type, &folder_name, metadata).is_err() {
+            // Folder copied but registration failed - still count as success
+            // Profile will appear but may lack full metadata
+        }
+
+        success += 1;
+        imported.push(folder_name);
     }
 
     Ok(BulkImportResult {
