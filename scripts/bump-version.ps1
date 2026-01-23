@@ -23,9 +23,9 @@ $packageJson = $packageJson -replace '"version": "[^"]*"', "`"version`": `"$Vers
 Set-Content -Path "package.json" -Value $packageJson -NoNewline
 Write-Host "  Updated package.json" -ForegroundColor Green
 
-# Update src-tauri/Cargo.toml
+# Update src-tauri/Cargo.toml (package version only, not dependencies)
 $cargoToml = Get-Content -Path "src-tauri/Cargo.toml" -Raw
-$cargoToml = $cargoToml -replace 'version = "[^"]*"', "version = `"$Version`""
+$cargoToml = $cargoToml -replace '(\[package\][\s\S]*?)version = "[^"]*"', "`$1version = `"$Version`""
 Set-Content -Path "src-tauri/Cargo.toml" -Value $cargoToml -NoNewline
 Write-Host "  Updated src-tauri/Cargo.toml" -ForegroundColor Green
 

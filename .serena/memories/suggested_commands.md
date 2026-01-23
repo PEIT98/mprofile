@@ -68,6 +68,19 @@ git diff
 git log --oneline -10
 ```
 
+## Release
+
+```powershell
+# Bump version only (update 3 files)
+.\scripts\bump-version.ps1 0.2.0
+
+# Bump version + create git tag
+.\scripts\bump-version.ps1 0.2.0 -Tag
+
+# Push to trigger GitHub Actions release
+git push && git push origin v0.2.0
+```
+
 ## Quick Development Workflow
 
 1. `pnpm tauri dev` - Start dev server
