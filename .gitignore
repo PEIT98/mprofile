@@ -26,6 +26,7 @@ pnpm-debug.log*
 .vscode/*
 !.vscode/extensions.json
 .idea
+.cursor/
 *.suo
 *.ntvs*
 *.njsproj
@@ -43,5 +44,3 @@ Thumbs.db
 plans/reports/*.md
 !plans/reports/.gitkeep
 plans/
-
-nul
