@@ -20,6 +20,95 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate release notes
+        id: release_notes
+        run: |
+          # Get the previous tag
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          CURRENT_TAG=${{ github.ref_name }}
+
+          echo "Previous tag: $PREV_TAG"
+          echo "Current tag: $CURRENT_TAG"
+
+          # Generate changelog from commits
+          if [ -z "$PREV_TAG" ]; then
+            COMMITS=$(git log --pretty=format:"%s" $CURRENT_TAG)
+          else
+            COMMITS=$(git log --pretty=format:"%s" $PREV_TAG..$CURRENT_TAG)
+          fi
+
+          # Parse conventional commits and group by type
+          FEATURES=""
+          FIXES=""
+          CHORES=""
+          OTHER=""
+
+          while IFS= read -r commit; do
+            if [[ "$commit" =~ ^feat(\(.+\))?:\ (.+) ]]; then
+              FEATURES="${FEATURES}- ${BASH_REMATCH[2]}"$'\n'
+            elif [[ "$commit" =~ ^fix(\(.+\))?:\ (.+) ]]; then
+              FIXES="${FIXES}- ${BASH_REMATCH[2]}"$'\n'
+            elif [[ "$commit" =~ ^chore(\(.+\))?:\ (.+) ]]; then
+              CHORES="${CHORES}- ${BASH_REMATCH[2]}"$'\n'
+            elif [[ "$commit" =~ ^docs(\(.+\))?:\ (.+) ]]; then
+              CHORES="${CHORES}- ${BASH_REMATCH[2]}"$'\n'
+            elif [[ "$commit" =~ ^refactor(\(.+\))?:\ (.+) ]]; then
+              CHORES="${CHORES}- ${BASH_REMATCH[2]}"$'\n'
+            elif [ -n "$commit" ]; then
+              OTHER="${OTHER}- $commit"$'\n'
+            fi
+          done <<< "$COMMITS"
+
+          # Build release body
+          {
+            echo "## What's Changed"
+            echo ""
+
+            if [ -n "$FEATURES" ]; then
+              echo "### ✨ Features"
+              echo "$FEATURES"
+            fi
+
+            if [ -n "$FIXES" ]; then
+              echo "### 🐛 Bug Fixes"
+              echo "$FIXES"
+            fi
+
+            if [ -n "$CHORES" ]; then
+              echo "### 🔧 Maintenance"
+              echo "$CHORES"
+            fi
+
+            if [ -n "$OTHER" ]; then
+              echo "### 📝 Other"
+              echo "$OTHER"
+            fi
+
+            # Add download section
+            VERSION="${CURRENT_TAG#v}"
+            echo "## Download"
+            echo ""
+            echo "- **Windows Installer (recommended):** \`mprofile_${VERSION}_x64-setup.exe\`"
+            echo "- **Windows MSI:** \`mprofile_${VERSION}_x64_en-US.msi\`"
+          } > release_notes.md
+
+          echo "Generated release notes:"
+          cat release_notes.md
+        shell: bash
+
+      - name: Read release notes
+        id: read_notes
+        run: |
+          # Read the file and set as output using heredoc delimiter
+          {
+            echo 'body<<EOF'
+            cat release_notes.md
+            echo 'EOF'
+          } >> $GITHUB_OUTPUT
+        shell: bash
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -49,10 +138,6 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'mprofile ${{ github.ref_name }}'
-          releaseBody: |
-            ## Download
-
-            - **Windows Installer (recommended):** `mprofile___VERSION___x64-setup.exe`
-            - **Windows MSI:** `mprofile___VERSION___x64_en-US.msi`
+          releaseBody: ${{ steps.read_notes.outputs.body }}
           releaseDraft: false
           prerelease: false
