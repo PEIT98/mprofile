@@ -35,6 +35,12 @@ $tauriConf = $tauriConf -replace '"version": "[^"]*"', "`"version`": `"$Version`
 Set-Content -Path "src-tauri/tauri.conf.json" -Value $tauriConf -NoNewline
 Write-Host "  Updated src-tauri/tauri.conf.json" -ForegroundColor Green
 
+# Update Cargo.lock by running cargo update
+Push-Location src-tauri
+cargo update -p mprofile --quiet 2>$null
+Pop-Location
+Write-Host "  Updated src-tauri/Cargo.lock" -ForegroundColor Green
+
 Write-Host "`nVersion updated to $Version" -ForegroundColor Green
 
 # Create git tag if requested
@@ -42,7 +48,7 @@ if ($Tag) {
     Write-Host "`nCreating git tag v$Version..." -ForegroundColor Cyan
 
     # Stage version files
-    git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json
+    git add package.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
 
     # Commit
     git commit -m "chore: bump version to $Version"
