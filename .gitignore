@@ -10,6 +10,9 @@ dist-ssr
 src-tauri/target/
 src-tauri/gen/schemas
 
+# Tauri signing keys (NEVER commit private keys!)
+.tauri/
+
 # Logs
 logs
 *.log
