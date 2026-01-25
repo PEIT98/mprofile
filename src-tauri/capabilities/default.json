@@ -8,6 +8,8 @@
   "permissions": [
     "core:default",
     "dialog:default",
-    "fs:default"
+    "fs:default",
+    "updater:default",
+    "shell:allow-open"
   ]
 }

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useUpdater } from '../hooks/useUpdater'
 import { getVersion } from '@tauri-apps/api/app'
+import { open } from '@tauri-apps/plugin-shell'
 
 interface SettingsPageProps {
   onBack: () => void
@@ -134,28 +135,24 @@ export function SettingsPage({ onBack }: SettingsPageProps) {
           </h2>
 
           <div className="space-y-2">
-            <a
-              href="https://github.com/ngxtm/mprofile"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-between p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+            <button
+              onClick={() => open('https://github.com/ngxtm/mprofile')}
+              className="flex items-center justify-between w-full p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors text-left"
             >
               <span className="text-gray-700 dark:text-gray-300">GitHub Repository</span>
               <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
               </svg>
-            </a>
-            <a
-              href="https://github.com/ngxtm/mprofile/releases"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center justify-between p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+            </button>
+            <button
+              onClick={() => open('https://github.com/ngxtm/mprofile/releases')}
+              className="flex items-center justify-between w-full p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors text-left"
             >
               <span className="text-gray-700 dark:text-gray-300">Release Notes</span>
               <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
               </svg>
-            </a>
+            </button>
           </div>
         </section>
       </main>
