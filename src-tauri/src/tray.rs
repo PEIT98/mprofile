@@ -2,6 +2,7 @@
 // Sets up tray icon with menu for quick profile access
 
 use tauri::{
+    image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager, Runtime,
@@ -18,8 +19,12 @@ pub fn setup_tray<R: Runtime>(app: &tauri::App<R>) -> Result<(), Box<dyn std::er
     // Build tray menu
     let menu = Menu::with_items(app, &[&show, &quit])?;
 
+    // Load tray icon from embedded bytes
+    let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+
     // Build tray icon
     let _tray = TrayIconBuilder::new()
+        .icon(icon)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
