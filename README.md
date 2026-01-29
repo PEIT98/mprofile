@@ -17,7 +17,7 @@
 
 ## Screenshots
 
-Coming soon...
+![Main Window](docs/images/app-main-window.png)
 
 ## Installation
 
