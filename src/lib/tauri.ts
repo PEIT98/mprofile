@@ -59,6 +59,15 @@ export async function launchProfileIncognito(
   return invoke('launch_profile_incognito', { browser, profileId })
 }
 
+export async function createProfileShortcut(
+  browser: string,
+  profileId: string,
+  forTaskbar: boolean
+): Promise<void> {
+  if (!isTauri()) throw new Error('请在 Windows 桌面版中使用此功能')
+  return invoke('create_profile_shortcut', { browser, profileId, forTaskbar })
+}
+
 export async function exportProfile(
   browser: string,
   profileId: string,
