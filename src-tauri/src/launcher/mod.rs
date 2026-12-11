@@ -71,3 +71,50 @@ pub fn launch_profile_incognito(profile: &BrowserProfile) -> Result<(), String> 
 
     Ok(())
 }
+
+
+/// Create a browser shortcut on the desktop or in the Start menu for manual pinning.
+pub fn create_profile_shortcut(profile: &BrowserProfile, for_taskbar: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::sync::Mutex;
+
+        static SHORTCUT_WRITE: Mutex<()> = Mutex::new(());
+        let _guard = SHORTCUT_WRITE.lock().map_err(|_| "无法获取快捷方式写入锁")?;
+        let executable = get_browser_path(&profile.browser)
+            .ok_or_else(|| format!("找不到 {:?} 的安装位置", profile.browser))?;
+        let powershell = std::env::var_os("SystemRoot")
+            .map(PathBuf::from)
+            .ok_or("无法定位 Windows 系统目录")?
+            .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+        let output = Command::new(powershell)
+            .creation_flags(0x08000000) // CREATE_NO_WINDOW
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                include_str!("shortcut.ps1"),
+            ])
+            .env("MPROFILE_SHORTCUT_EXE", executable)
+            .env("MPROFILE_SHORTCUT_PROFILE", &profile.id)
+            .env("MPROFILE_SHORTCUT_NAME", &profile.name)
+            .env("MPROFILE_SHORTCUT_BROWSER", format!("{:?}", profile.browser))
+            .env(
+                "MPROFILE_SHORTCUT_START_MENU",
+                if for_taskbar { "1" } else { "0" },
+            )
+            .output()
+            .map_err(|e| format!("无法运行快捷方式创建程序：{e}"))?;
+        if !output.status.success() {
+            return Err(format!("无法保存快捷方式（退出状态 {}）", output.status));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (profile, for_taskbar);
+        Err("此功能需要 Windows".into())
+    }
+}
