@@ -28,6 +28,7 @@ pub fn run() {
             commands::get_profiles_with_status,
             commands::launch_profile,
             commands::launch_profile_incognito,
+            commands::create_profile_shortcut,
             commands::export_profile,
             commands::import_profile,
             commands::export_all_profiles,
