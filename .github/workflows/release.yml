@@ -66,10 +66,8 @@ jobs:
           $desktop = [Environment]::GetFolderPath('DesktopDirectory')
           $shortcuts = @(Get-ChildItem -LiteralPath $desktop -Filter 'Edge - 测试配置*.lnk')
           if ($shortcuts.Count -ne 1) { throw 'Expected one desktop shortcut after two requests.' }
-          $shell = New-Object -ComObject WScript.Shell
-          $shortcut = $shell.CreateShortcut($shortcuts[0].FullName)
-          if ($shortcut.TargetPath -ine $env:MPROFILE_SHORTCUT_EXE -or
-              $shortcut.Arguments -cne '"--profile-directory=测试 Profile 1"') {
+          if (-not [MprofileShortcuts]::Matches($shortcuts[0].FullName,
+              $env:MPROFILE_SHORTCUT_EXE, '"--profile-directory=测试 Profile 1"')) {
             throw 'Shortcut does not point to the expected executable and profile.'
           }
       - name: Publish installer
