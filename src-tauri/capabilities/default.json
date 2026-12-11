@@ -9,7 +9,6 @@
     "core:default",
     "dialog:default",
     "fs:default",
-    "updater:default",
     "shell:allow-open"
   ]
 }
