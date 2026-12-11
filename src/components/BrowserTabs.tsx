@@ -18,9 +18,10 @@ export function BrowserTabs({ browsers, counts, selected, onSelect }: BrowserTab
   const totalCount = Object.values(counts).reduce((a, b) => a + b, 0)
 
   return (
-    <div className="flex gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-lg">
+    <div className="flex flex-wrap gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-lg">
       {/* All tab */}
       <button
+        aria-pressed={selected === 'all'}
         onClick={() => onSelect('all')}
         className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
           selected === 'all'
@@ -28,7 +29,7 @@ export function BrowserTabs({ browsers, counts, selected, onSelect }: BrowserTab
             : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
         }`}
       >
-        <span>All</span>
+        <span>全部</span>
         <span className="text-xs text-gray-400 dark:text-gray-500">({totalCount})</span>
       </button>
 
@@ -36,6 +37,7 @@ export function BrowserTabs({ browsers, counts, selected, onSelect }: BrowserTab
       {browsers.map((browser) => (
         <button
           key={browser}
+          aria-pressed={selected === browser}
           onClick={() => onSelect(browser)}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
             selected === browser
