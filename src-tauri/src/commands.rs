@@ -107,6 +107,22 @@ pub fn launch_profile_incognito(browser: String, profile_id: String) -> Result<(
     launcher::launch_profile_incognito(&profile)
 }
 
+/// Create a shortcut for the specified browser profile.
+#[tauri::command]
+pub async fn create_profile_shortcut(
+    browser: String,
+    profile_id: String,
+    for_taskbar: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let browser_type = parse_browser_type(&browser)?;
+        let profile = find_profile(&browser_type, &profile_id)?;
+        launcher::create_profile_shortcut(&profile, for_taskbar)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 /// Export a profile to a destination folder
 #[tauri::command]
 pub fn export_profile(
