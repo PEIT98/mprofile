@@ -4,15 +4,16 @@ type CreateMode = 'single' | 'multiple'
 type MultipleMode = 'manual' | 'generate'
 
 interface CreateProfileModalProps {
+  busy: boolean
   onClose: () => void
   onCreateSingle: (browser: string, name: string, autoLaunch: boolean) => void
   onCreateMultiple: (browser: string, names: string[], autoLaunch: boolean) => void
 }
 
-export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }: CreateProfileModalProps) {
+export function CreateProfileModal({ busy, onClose, onCreateSingle, onCreateMultiple }: CreateProfileModalProps) {
   const [mode, setMode] = useState<CreateMode>('single')
   const [multipleMode, setMultipleMode] = useState<MultipleMode>('manual')
-  const [browser, setBrowser] = useState('Chrome')
+  const [browser, setBrowser] = useState('Edge')
   const [singleName, setSingleName] = useState('')
   const [manualNames, setManualNames] = useState('')
   const [prefix, setPrefix] = useState('Profile')
@@ -21,6 +22,7 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
+    if (busy) return
 
     if (mode === 'single') {
       if (singleName.trim()) {
@@ -34,7 +36,7 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
           .map((n) => n.trim())
           .filter((n) => n.length > 0)
       } else {
-        names = Array.from({ length: count }, (_, i) => `${prefix}_${i + 1}`)
+        names = Array.from({ length: count }, (_, i) => `${prefix.trim()}_${i + 1}`)
       }
       if (names.length > 0) {
         onCreateMultiple(browser, names, autoLaunch)
@@ -59,23 +61,23 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white dark:bg-gray-800 rounded-lg p-5 w-96 shadow-xl max-h-[90vh] overflow-y-auto">
-        <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">Create Profile</h2>
+      <div className="bg-white dark:bg-gray-800 rounded-2xl p-5 w-[min(24rem,calc(100%-2rem))] shadow-xl max-h-[90vh] overflow-y-auto">
+        <h2 className="text-lg font-semibold mb-4 text-gray-900 dark:text-white">新建浏览器配置</h2>
 
         {/* Mode Tabs */}
         <div className="flex gap-2 mb-4 p-1 bg-gray-100 dark:bg-gray-700 rounded-lg">
           <button type="button" onClick={() => setMode('single')} className={tabClass(mode === 'single')}>
-            Single
+            单个新建
           </button>
           <button type="button" onClick={() => setMode('multiple')} className={tabClass(mode === 'multiple')}>
-            Multiple
+            批量新建
           </button>
         </div>
 
         <form onSubmit={handleSubmit}>
           {/* Browser Select */}
           <div className="mb-4">
-            <label className={labelClass}>Browser</label>
+            <label className={labelClass}>浏览器</label>
             <select value={browser} onChange={(e) => setBrowser(e.target.value)} className={inputClass}>
               <option value="Chrome">Chrome</option>
               <option value="Edge">Edge</option>
@@ -85,13 +87,13 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
           {mode === 'single' ? (
             /* Single Mode */
             <div className="mb-4">
-              <label className={labelClass}>Profile Name</label>
+              <label className={labelClass}>配置名称</label>
               <input
                 type="text"
                 value={singleName}
                 onChange={(e) => setSingleName(e.target.value)}
                 className={inputClass}
-                placeholder="e.g., Work, Personal"
+                placeholder="例如：店铺 A、工作"
                 required
               />
             </div>
@@ -101,31 +103,31 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
               {/* Multiple Mode Tabs */}
               <div className="flex gap-2 mb-3">
                 <button type="button" onClick={() => setMultipleMode('manual')} className={subTabClass(multipleMode === 'manual')}>
-                  Manual Names
+                  逐行输入
                 </button>
                 <button type="button" onClick={() => setMultipleMode('generate')} className={subTabClass(multipleMode === 'generate')}>
-                  Generate
+                  按序号生成
                 </button>
               </div>
 
               {multipleMode === 'manual' ? (
                 <div className="mb-4">
-                  <label className={labelClass}>Profile Names (one per line)</label>
+                  <label className={labelClass}>配置名称（每行一个）</label>
                   <textarea
                     value={manualNames}
                     onChange={(e) => setManualNames(e.target.value)}
                     className={`${inputClass} h-28 resize-none`}
-                    placeholder={'Work\nPersonal\nGaming\nDev'}
+                    placeholder={'店铺 A\n店铺 B\n店铺 C'}
                     required
                   />
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    {manualNames.split('\n').filter((n) => n.trim()).length} profiles
+                    {manualNames.split('\n').filter((n) => n.trim()).length} 个配置
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3 mb-4">
                   <div>
-                    <label className={labelClass}>Prefix</label>
+                    <label className={labelClass}>名称前缀</label>
                     <input
                       type="text"
                       value={prefix}
@@ -136,7 +138,7 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
                     />
                   </div>
                   <div>
-                    <label className={labelClass}>Count</label>
+                    <label className={labelClass}>数量</label>
                     <input
                       type="number"
                       value={count}
@@ -148,7 +150,7 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
                     />
                   </div>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Will create: {prefix}_1, {prefix}_2, ... {prefix}_{count}
+                    名称预览： {prefix}_1, {prefix}_2, ... {prefix}_{count}
                   </p>
                 </div>
               )}
@@ -164,7 +166,7 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
               className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
             />
             <span className="text-sm text-gray-700 dark:text-gray-300">
-              Open after create {mode === 'multiple' && '(first profile)'}
+              创建后打开{mode === 'multiple' && '第一个配置'}
             </span>
           </label>
 
@@ -175,13 +177,14 @@ export function CreateProfileModal({ onClose, onCreateSingle, onCreateMultiple }
               onClick={onClose}
               className="flex-1 px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm"
             >
-              Cancel
+              取消
             </button>
             <button
               type="submit"
+              disabled={busy}
               className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm"
             >
-              Create
+              {busy ? '正在创建…' : '创建'}
             </button>
           </div>
         </form>
