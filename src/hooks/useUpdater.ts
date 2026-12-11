@@ -56,13 +56,15 @@ export function useUpdater() {
 
     setState(prev => ({ ...prev, downloading: true, progress: 0, error: null }))
     try {
+      let contentLength = 0
       await update.downloadAndInstall((event) => {
-        if (event.event === 'Started' && event.data.contentLength) {
+        if (event.event === 'Started') {
+          contentLength = event.data.contentLength ?? 0
           setState(prev => ({ ...prev, progress: 0 }))
         } else if (event.event === 'Progress') {
           setState(prev => ({
             ...prev,
-            progress: prev.progress + (event.data.chunkLength / (event.data.contentLength || 1)) * 100
+            progress: prev.progress + (contentLength ? (event.data.chunkLength / contentLength) * 100 : 0)
           }))
         } else if (event.event === 'Finished') {
           setState(prev => ({ ...prev, progress: 100 }))
