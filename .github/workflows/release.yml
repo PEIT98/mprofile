@@ -52,6 +52,26 @@ jobs:
           } finally {
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
           }
+      - name: Verify Windows profile shortcut
+        shell: pwsh
+        run: |
+          $env:MPROFILE_SHORTCUT_EXE = (Resolve-Path src-tauri/target/release/mprofile.exe).Path
+          $env:MPROFILE_SHORTCUT_PROFILE = '测试 Profile 1'
+          $env:MPROFILE_SHORTCUT_NAME = '测试配置'
+          $env:MPROFILE_SHORTCUT_BROWSER = 'Edge'
+          $env:MPROFILE_SHORTCUT_START_MENU = '0'
+          $script = Get-Content src-tauri/src/launcher/shortcut.ps1 -Raw
+          & ([scriptblock]::Create($script))
+          & ([scriptblock]::Create($script))
+          $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+          $shortcuts = @(Get-ChildItem -LiteralPath $desktop -Filter 'Edge - 测试配置*.lnk')
+          if ($shortcuts.Count -ne 1) { throw 'Expected one desktop shortcut after two requests.' }
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcut = $shell.CreateShortcut($shortcuts[0].FullName)
+          if ($shortcut.TargetPath -ine $env:MPROFILE_SHORTCUT_EXE -or
+              $shortcut.Arguments -cne '"--profile-directory=测试 Profile 1"') {
+            throw 'Shortcut does not point to the expected executable and profile.'
+          }
       - name: Publish installer
         shell: pwsh
         env:
@@ -69,6 +89,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复中文版安装后点击图标无反应的问题。发布前已在 Windows 验证主窗口能打开。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增浏览器配置的桌面快捷方式及任务栏固定入口。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
