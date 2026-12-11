@@ -1,7 +1,7 @@
 // Profile card component with toggle action menu
 import { useState } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
-import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile } from '../lib/tauri'
+import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut } from '../lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
 
 // Browser icon paths
@@ -27,6 +27,7 @@ interface ProfileCardProps {
 
 export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
   const [showMenu, setShowMenu] = useState(false)
+  const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
   const iconSrc = browserIcons[profile.browser as BrowserType]
 
@@ -47,6 +48,21 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
     } catch (err) {
       setShowMenu(false)
       setStatus(`启动无痕窗口失败：${err}`)
+    }
+  }
+
+  const handleShortcut = async (forTaskbar: boolean) => {
+    setShowMenu(false)
+    setCreatingShortcut(true)
+    try {
+      await createProfileShortcut(profile.browser.toLowerCase(), profile.id, forTaskbar)
+      setStatus(forTaskbar
+        ? '右键新建的快捷方式 → 显示更多选项 → 固定到任务栏'
+        : '已创建桌面快捷方式')
+    } catch (err) {
+      setStatus(String(err))
+    } finally {
+      setCreatingShortcut(false)
     }
   }
 
@@ -131,7 +147,7 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
           </p>
         )}
         {status && (
-          <p className="text-xs text-blue-600 dark:text-blue-400">{status}</p>
+          <p role="status" className="text-xs text-blue-600 dark:text-blue-400">{status}</p>
         )}
       </div>
 
@@ -173,7 +189,7 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
           </button>
 
           {showMenu && (
-            <div className="absolute right-0 top-full mt-1 w-40 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
+            <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
               <button
                 onClick={handleIncognito}
                 className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg"
@@ -191,6 +207,20 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                 </svg>
                 导出
+              </button>
+              <button
+                onClick={() => void handleShortcut(false)}
+                disabled={isOperating || creatingShortcut}
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
+              >
+                创建桌面快捷方式
+              </button>
+              <button
+                onClick={() => void handleShortcut(true)}
+                disabled={isOperating || creatingShortcut}
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
+              >
+                固定到任务栏…
               </button>
               {profile.id !== 'Default' && (
                 <button
