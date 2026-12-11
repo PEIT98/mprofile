@@ -29,6 +29,29 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
       - run: pnpm tauri build --bundles nsis
+      - name: Verify app opens on Windows
+        shell: pwsh
+        run: |
+          $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) {
+                throw "mprofile exited before opening its window (exit code $($app.ExitCode))."
+              }
+              if ($app.MainWindowTitle -like 'mprofile*') {
+                Write-Host "Opened app window: $($app.MainWindowTitle)"
+                break
+              }
+            } while ((Get-Date) -lt $deadline)
+            if ($app.MainWindowTitle -notlike 'mprofile*') {
+              throw 'The mprofile main window did not appear.'
+            }
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          }
       - name: Publish installer
         shell: pwsh
         env:
@@ -46,6 +69,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "简体中文界面、改进的配置列表和工具栏。下载 EXE 安装到 Windows x64。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复中文版安装后点击图标无反应的问题。发布前已在 Windows 验证主窗口能打开。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
