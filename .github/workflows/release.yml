@@ -1,147 +1,51 @@
-name: Release
+name: Windows Release
 
 on:
+  workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
 
 jobs:
   release:
+    if: github.repository == 'PEIT98/mprofile' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
     permissions:
       contents: write
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [windows-latest]
-        # Future: add macos-latest, ubuntu-22.04
-
-    runs-on: ${{ matrix.platform }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          fetch-depth: 0
-
-      - name: Generate release notes
-        id: release_notes
-        run: |
-          # Get the previous tag
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          CURRENT_TAG=${{ github.ref_name }}
-
-          echo "Previous tag: $PREV_TAG"
-          echo "Current tag: $CURRENT_TAG"
-
-          # Generate changelog from commits
-          if [ -z "$PREV_TAG" ]; then
-            COMMITS=$(git log --pretty=format:"%s" $CURRENT_TAG)
-          else
-            COMMITS=$(git log --pretty=format:"%s" $PREV_TAG..$CURRENT_TAG)
-          fi
-
-          # Parse conventional commits and group by type
-          FEATURES=""
-          FIXES=""
-          CHORES=""
-          OTHER=""
-
-          while IFS= read -r commit; do
-            if [[ "$commit" =~ ^feat(\(.+\))?:\ (.+) ]]; then
-              FEATURES="${FEATURES}- ${BASH_REMATCH[2]}"$'\n'
-            elif [[ "$commit" =~ ^fix(\(.+\))?:\ (.+) ]]; then
-              FIXES="${FIXES}- ${BASH_REMATCH[2]}"$'\n'
-            elif [[ "$commit" =~ ^chore(\(.+\))?:\ (.+) ]]; then
-              CHORES="${CHORES}- ${BASH_REMATCH[2]}"$'\n'
-            elif [[ "$commit" =~ ^docs(\(.+\))?:\ (.+) ]]; then
-              CHORES="${CHORES}- ${BASH_REMATCH[2]}"$'\n'
-            elif [[ "$commit" =~ ^refactor(\(.+\))?:\ (.+) ]]; then
-              CHORES="${CHORES}- ${BASH_REMATCH[2]}"$'\n'
-            elif [ -n "$commit" ]; then
-              OTHER="${OTHER}- $commit"$'\n'
-            fi
-          done <<< "$COMMITS"
-
-          # Build release body
-          {
-            echo "## What's Changed"
-            echo ""
-
-            if [ -n "$FEATURES" ]; then
-              echo "### ✨ Features"
-              echo "$FEATURES"
-            fi
-
-            if [ -n "$FIXES" ]; then
-              echo "### 🐛 Bug Fixes"
-              echo "$FIXES"
-            fi
-
-            if [ -n "$CHORES" ]; then
-              echo "### 🔧 Maintenance"
-              echo "$CHORES"
-            fi
-
-            if [ -n "$OTHER" ]; then
-              echo "### 📝 Other"
-              echo "$OTHER"
-            fi
-
-            # Add download section
-            VERSION="${CURRENT_TAG#v}"
-            echo "## Download"
-            echo ""
-            echo "- **Windows Installer (recommended):** \`mprofile_${VERSION}_x64-setup.exe\`"
-            echo "- **Windows MSI:** \`mprofile_${VERSION}_x64_en-US.msi\`"
-          } > release_notes.md
-
-          echo "Generated release notes:"
-          cat release_notes.md
-        shell: bash
-
-      - name: Read release notes
-        id: read_notes
-        run: |
-          # Read the file and set as output using heredoc delimiter
-          {
-            echo 'body<<EOF'
-            cat release_notes.md
-            echo 'EOF'
-          } >> $GITHUB_OUTPUT
-        shell: bash
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+          node-version: 24
+      - uses: pnpm/action-setup@v4
         with:
-          node-version: 'lts/*'
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+          version: 10
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
         with:
-          version: latest
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      - name: Install frontend dependencies
-        run: pnpm install
-
-      - name: Build Tauri app
-        uses: tauri-apps/tauri-action@v0
+          workspaces: src-tauri -> target
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm tauri build --bundles nsis
+      - name: Publish installer
+        shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'mprofile ${{ github.ref_name }}'
-          releaseBody: ${{ steps.read_notes.outputs.body }}
-          releaseDraft: false
-          prerelease: false
-          updaterJsonKeepUniversal: true
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $tag = "v$version-zh"
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer was not generated.' }
+          $existing = gh release view $tag --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $publishedCommit = git ls-remote origin "refs/tags/$tag"
+            if ($publishedCommit -notmatch "^$($env:GITHUB_SHA)\s") {
+              throw "Release $tag already exists for a different commit. Increment the app version."
+            }
+            gh release upload $tag $installer.FullName --clobber
+          } else {
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "简体中文界面、改进的配置列表和工具栏。下载 EXE 安装到 Windows x64。"
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
