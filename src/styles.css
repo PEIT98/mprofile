@@ -28,3 +28,49 @@
 .dark ::-webkit-scrollbar-thumb {
   @apply bg-gray-700;
 }
+
+@layer base {
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+    color-scheme: light dark;
+  }
+
+  button:not(:disabled), summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-blue-500);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .primary-button {
+    @apply rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50;
+  }
+
+  .toolbar-button, .toolbar-menu summary {
+    @apply list-none rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-700;
+  }
+
+  .toolbar-menu {
+    @apply relative;
+  }
+
+  .toolbar-panel {
+    @apply absolute right-0 z-20 mt-2 flex w-56 gap-2 rounded-xl border border-gray-200 bg-white p-2 shadow-lg dark:border-gray-700 dark:bg-gray-800;
+  }
+
+  .toolbar-group {
+    @apply min-w-0 flex-1;
+  }
+
+  .toolbar-group p {
+    @apply px-2 py-1 text-xs font-semibold text-gray-500 dark:text-gray-400;
+  }
+
+  .toolbar-group button {
+    @apply block w-full rounded-md px-2 py-2 text-left text-sm hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-700;
+  }
+}
