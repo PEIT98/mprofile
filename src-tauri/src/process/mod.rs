@@ -14,8 +14,8 @@ pub enum RunningStatus {
 struct BrowserWindow {
     browser: BrowserType,
     app_id: Option<String>,
-    #[cfg(test)]
     pid: u32,
+    handle: isize,
 }
 
 pub fn get_running_statuses(profiles: &[BrowserProfile]) -> Vec<RunningStatus> {
@@ -194,9 +194,120 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
             CoTaskMemFree(Some(text.0.cast()));
             string
         }).flatten();
-        Some(BrowserWindow { browser, app_id, #[cfg(test)] pid })
+        Some(BrowserWindow { browser, app_id, pid, handle: window.0 as isize })
     }).collect())
 }
+
+#[derive(Serialize)]
+pub struct WindowChoice {
+    id: String,
+    title: String,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum OpenAction {
+    Launch,
+    Focused,
+    Choose { confirmed: bool, windows: Vec<WindowChoice> },
+}
+
+fn window_id(window: &BrowserWindow) -> String {
+    format!("{}:{}", window.pid, window.handle)
+}
+
+fn candidates<'a>(
+    windows: &'a [BrowserWindow],
+    profiles: &[BrowserProfile],
+    target: &BrowserProfile,
+) -> (Vec<&'a BrowserWindow>, Vec<&'a BrowserWindow>) {
+    let mut confirmed = Vec::new();
+    let mut unknown = Vec::new();
+    for window in windows.iter().filter(|window| window.browser == target.browser) {
+        let mut matches = profiles.iter().filter(|profile| {
+            profile.browser == target.browser && window.app_id.as_deref()
+                .is_some_and(|id| matches_app_id(profile, id))
+        });
+        match (matches.next(), matches.next()) {
+            (Some(profile), None) if profile.id == target.id => confirmed.push(window),
+            (Some(_), None) => {}
+            _ => unknown.push(window),
+        }
+    }
+    (confirmed, unknown)
+}
+
+pub fn open_or_choose(profiles: &[BrowserProfile], target: &BrowserProfile) -> Result<OpenAction, String> {
+    let windows = browser_windows().ok_or("无法检查当前浏览器窗口")?;
+    let (confirmed, unknown) = candidates(&windows, profiles, target);
+    match confirmed.as_slice() {
+        [window] => {
+            focus_window(window)?;
+            Ok(OpenAction::Focused)
+        }
+        [] if unknown.is_empty() => Ok(OpenAction::Launch),
+        _ => {
+            let is_confirmed = !confirmed.is_empty();
+            let choices = if is_confirmed { confirmed } else { unknown };
+            Ok(OpenAction::Choose {
+                confirmed: is_confirmed,
+                windows: choices.into_iter().map(|window| WindowChoice {
+                    id: window_id(window),
+                    title: window_title(window),
+                }).collect(),
+            })
+        }
+    }
+}
+
+pub fn focus_selected(
+    profiles: &[BrowserProfile], target: &BrowserProfile, id: &str, allow_unconfirmed: bool,
+) -> Result<(), String> {
+    let windows = browser_windows().ok_or("无法检查当前浏览器窗口")?;
+    let (confirmed, unknown) = candidates(&windows, profiles, target);
+    let window = confirmed.into_iter()
+        .chain(unknown.into_iter().filter(|_| allow_unconfirmed))
+        .find(|window| window_id(window) == id)
+        .ok_or("该窗口已关闭或归属已改变，请重新选择")?;
+    focus_window(window)
+}
+
+#[cfg(windows)]
+fn window_title(window: &BrowserWindow) -> String {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowTextW};
+    let mut text = [0u16; 512];
+    let length = unsafe { GetWindowTextW(HWND(window.handle as _), &mut text) };
+    if length > 0 { String::from_utf16_lossy(&text[..length as usize]) } else { "无标题窗口".into() }
+}
+
+#[cfg(not(windows))]
+fn window_title(_: &BrowserWindow) -> String { "无标题窗口".into() }
+
+#[cfg(windows)]
+fn focus_window(window: &BrowserWindow) -> Result<(), String> {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
+        ShowWindowAsync, SW_RESTORE,
+    }};
+    let handle = HWND(window.handle as _);
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(handle, Some(&mut pid));
+        if pid != window.pid {
+            return Err("该窗口已关闭，请重新点击账号".into());
+        }
+        if IsIconic(handle).as_bool() {
+            let _ = ShowWindowAsync(handle, SW_RESTORE);
+        }
+        if !SetForegroundWindow(handle).as_bool() && GetForegroundWindow() != handle {
+            return Err("Windows 未允许切换到该窗口，可从任务栏选择它".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn focus_window(_: &BrowserWindow) -> Result<(), String> { Err("切换窗口需要 Windows".into()) }
 
 #[cfg(test)]
 mod tests {
@@ -214,6 +325,30 @@ mod tests {
         profile.id = "Default".into();
         assert!(matches_app_id(&profile, "MSEdge"));
         assert!(!matches_app_id(&profile, "MSEdge.UserData.Profile2"));
+    }
+
+    #[test]
+    fn window_choices_exclude_other_confirmed_profiles() {
+        let profile = |id: &str| BrowserProfile {
+            id: id.into(), name: id.into(), browser: BrowserType::Edge,
+            user_email: None, avatar_icon: None, path: format!("User Data/{id}"),
+        };
+        let profiles = [profile("Default"), profile("Profile 2"), profile("Profile 3")];
+        let window = |handle, app_id: Option<&str>| BrowserWindow {
+            browser: BrowserType::Edge, app_id: app_id.map(str::to_owned), pid: 1, handle,
+        };
+        let windows = [
+            window(1, Some("MSEdge")),
+            window(2, Some("MSEdge.UserData.Profile2")),
+            window(3, Some("MSEdge.UserData.Profile2")),
+            window(4, None),
+        ];
+        let (confirmed, unknown) = candidates(&windows, &profiles, &profiles[1]);
+        assert_eq!(confirmed.iter().map(|w| w.handle).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(unknown.iter().map(|w| w.handle).collect::<Vec<_>>(), [4]);
+        let (confirmed, unknown) = candidates(&windows, &profiles, &profiles[2]);
+        assert!(confirmed.is_empty());
+        assert_eq!(unknown.iter().map(|w| w.handle).collect::<Vec<_>>(), [4]);
     }
 
     #[cfg(windows)]
