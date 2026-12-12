@@ -83,6 +83,28 @@ pub async fn get_profiles_with_status() -> Result<Vec<ProfileWithStatus>, String
     }).await.map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+pub fn open_or_focus_profile(browser: String, profile_id: String) -> Result<process::OpenAction, String> {
+    let browser = parse_browser_type(&browser)?;
+    let profiles = detect_all_profiles();
+    let profile = profiles.iter().find(|p| p.browser == browser && p.id == profile_id)
+        .ok_or("找不到此浏览器配置")?;
+    let action = process::open_or_choose(&profiles, profile)?;
+    if matches!(action, process::OpenAction::Launch) {
+        launcher::launch_profile(profile)?;
+    }
+    Ok(action)
+}
+
+#[tauri::command]
+pub fn focus_profile_window(browser: String, profile_id: String, window_id: String, allow_unconfirmed: bool) -> Result<(), String> {
+    let browser = parse_browser_type(&browser)?;
+    let profiles = detect_all_profiles();
+    let profile = profiles.iter().find(|p| p.browser == browser && p.id == profile_id)
+        .ok_or("找不到此浏览器配置")?;
+    process::focus_selected(&profiles, profile, &window_id, allow_unconfirmed)
+}
+
 /// Launch a browser profile
 #[tauri::command]
 pub fn launch_profile(browser: String, profile_id: String) -> Result<(), String> {
