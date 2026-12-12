@@ -13,4 +13,5 @@ export interface BrowserProfile {
 
 export interface ProfileWithStatus extends BrowserProfile {
   is_running: boolean
+  browser_running: boolean
 }
