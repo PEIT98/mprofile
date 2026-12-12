@@ -137,13 +137,16 @@ export function ProfileCard({ profile, onCopyBookmarks, onLaunched, onExported, 
             {profile.name}
           </span>
           <span
-            title={profile.is_running ? '检测到该配置的浏览器进程' : profile.browser_running
-              ? '浏览器已运行，但无法从进程确认此配置是否打开' : '未检测到此浏览器的进程'}
-            className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${profile.is_running
+            title={profile.probably_running ? '仅检测到一个浏览器窗口，按最近使用的配置推断'
+              : profile.is_running ? '根据窗口进程启动参数识别'
+              : profile.browser_running ? '有浏览器窗口，无法确认属于哪个配置'
+              : profile.background_only ? '没有浏览器窗口，仍有后台进程' : '未检测到浏览器进程'}
+            className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${(profile.is_running || profile.probably_running)
               ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300'
               : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}
           >
-            {profile.is_running ? '运行中' : profile.browser_running ? '状态待确认' : '未运行'}
+            {profile.probably_running ? '运行中（推测）' : profile.is_running ? '运行中'
+              : profile.browser_running ? '配置待确认' : profile.background_only ? '仅后台' : '未运行'}
           </span>
         </div>
         {profile.user_email && (
