@@ -11,6 +11,8 @@ export interface BrowserProfile {
   path: string
 }
 
+export type RunningStatus = 'running' | 'likely_running' | 'no_window' | 'unknown'
+
 export interface ProfileWithStatus extends BrowserProfile {
-  is_running: boolean
+  running_status: RunningStatus
 }
