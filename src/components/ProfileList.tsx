@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { ProfileCard } from './ProfileCard'
 import { SearchBar } from './SearchBar'
+import { copyProfileBookmarks } from '../lib/tauri'
 
 interface ProfileListProps {
   profiles: ProfileWithStatus[]
@@ -16,6 +17,32 @@ interface ProfileListProps {
 
 export function ProfileList({ profiles, loading, error, selectedBrowser, onRefresh, isOperating, onRename }: ProfileListProps) {
   const [search, setSearch] = useState('')
+  const [source, setSource] = useState<ProfileWithStatus | null>(null)
+  const [targetKey, setTargetKey] = useState('')
+  const [copying, setCopying] = useState(false)
+  const [copyMessage, setCopyMessage] = useState('')
+  const profileKey = (profile: ProfileWithStatus) => JSON.stringify([profile.browser, profile.id])
+  const targets = source ? profiles.filter(profile => profileKey(profile) !== profileKey(source)) : []
+  const target = targets.find(profile => profileKey(profile) === targetKey)
+
+  const copyBookmarks = async () => {
+    if (!source || !target || copying) return
+    setCopying(true)
+    setCopyMessage('')
+    try {
+      const count = await copyProfileBookmarks(source, target)
+      setCopyMessage(count
+        ? `已复制 ${count} 个收藏到 ${target.name} 的「其他收藏」`
+        : '没有可复制的新收藏，已有相同网址会跳过')
+      setSource(null)
+      onRefresh()
+    } catch (err) {
+      setCopyMessage(String(err))
+    } finally {
+      setCopying(false)
+    }
+  }
+
 
   const filtered = useMemo(() => {
     let result = profiles
@@ -97,6 +124,11 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
             <ProfileCard
               key={`${profile.browser}-${profile.id}`}
               profile={profile}
+              onCopyBookmarks={() => {
+                setSource(profile)
+                setTargetKey('')
+                setCopyMessage('')
+              }}
               onLaunched={onRefresh}
               onDeleted={onRefresh}
               isOperating={isOperating}
@@ -104,6 +136,40 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
             />
           ))}
         </div>
+      )}
+
+      {source ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="copy-bookmarks-title"
+            className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-xl dark:bg-gray-800">
+            <h2 id="copy-bookmarks-title" className="font-semibold">复制收藏</h2>
+            <p className="text-sm">来源：{source.browser} · {source.name}</p>
+            <label className="block space-y-1 text-sm">
+              <span>目标配置</span>
+              <select value={targetKey} onChange={event => setTargetKey(event.target.value)}
+                disabled={copying} className="w-full rounded-lg border border-gray-300 p-2 dark:border-gray-600 dark:bg-gray-900">
+                <option value="">选择另一份配置</option>
+                {targets.map(profile => (
+                  <option key={profileKey(profile)} value={profileKey(profile)}>
+                    {profile.browser} · {profile.name} ({profile.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="text-sm text-gray-600 dark:text-gray-300">
+              复制到目标的「其他收藏」，保留文件夹层级并跳过相同网址。请先完全退出目标浏览器，包括后台进程。
+            </p>
+            {copyMessage && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{copyMessage}</p>}
+            <div className="flex justify-end gap-2">
+              <button className="toolbar-button" disabled={copying} onClick={() => { setSource(null); setCopyMessage('') }}>取消</button>
+              <button className="primary-button" disabled={!target || copying || isOperating} onClick={() => void copyBookmarks()}>
+                {copying ? '正在复制…' : '复制收藏'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : copyMessage && (
+        <p role="status" className="text-sm text-blue-700 dark:text-blue-300">{copyMessage}</p>
       )}
 
       <p className="text-center text-xs text-gray-400 dark:text-gray-500">
