@@ -75,6 +75,9 @@ jobs:
           MPROFILE_TEST_LIVE_EDGE: 1
         run: cargo test --release --locked --lib process::tests
         working-directory: src-tauri
+      - name: Verify monitor and dock geometry
+        run: cargo test --release --locked --lib dock::tests
+        working-directory: src-tauri
       - name: Publish installer
         shell: pwsh
         env:
@@ -92,6 +95,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复两个 Edge 窗口同时打开时误报未打开。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增右侧贴边自动隐藏，支持鼠标唤出和固定面板。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
