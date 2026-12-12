@@ -100,6 +100,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "账号卡片支持启动浏览器、切回现有窗口和选择多个窗口。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "面板支持左右自由吸附和上下调整位置，展开时置顶，并新增普通窗口置顶选项。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
