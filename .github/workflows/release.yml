@@ -70,7 +70,8 @@ jobs:
               $env:MPROFILE_SHORTCUT_EXE, '"--profile-directory=测试 Profile 1"')) {
             throw 'Shortcut does not point to the expected executable and profile.'
           }
-      - run: cargo test --release --locked --lib bookmarks::tests
+      - name: Verify bookmark copy, deduplication and backup
+        run: cargo test --release --locked --lib bookmarks::tests
         working-directory: src-tauri
       - name: Publish installer
         shell: pwsh
