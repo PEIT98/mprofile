@@ -40,6 +40,8 @@ pub struct ProfileWithStatus {
     pub profile: BrowserProfile,
     pub is_running: bool,
     pub browser_running: bool,
+    pub background_only: bool,
+    pub probably_running: bool,
 }
 
 /// Result for bulk export operation
@@ -76,16 +78,32 @@ pub fn get_profiles() -> Vec<BrowserProfile> {
 #[tauri::command]
 pub fn get_profiles_with_status() -> Vec<ProfileWithStatus> {
     let profiles = detect_all_profiles();
-    let (running, browsers) = process::get_running_profiles();
+    let (running, windows, browsers) = process::get_running_profiles();
+    let last_profiles: Vec<_> = [BrowserType::Chrome, BrowserType::Edge].into_iter()
+        .filter(|browser| windows.iter().filter(|&window| window == browser).count() == 1)
+        .filter_map(|browser| {
+            let dir = get_browser_user_data_dir(&browser)?;
+            let data: serde_json::Value =
+                serde_json::from_str(&fs::read_to_string(dir.join("Local State")).ok()?).ok()?;
+            let id = data["profile"]["last_used"].as_str()?.to_owned();
+            Some((browser, id))
+        }).collect();
 
     profiles
         .into_iter()
         .map(|p| {
-            let is_running = running
+            let has_window = windows.contains(&p.browser);
+            let probably_running = last_profiles.iter()
+                .any(|(browser, id)| browser == &p.browser && id == &p.id);
+            let is_running = windows.iter().filter(|&browser| browser == &p.browser).count() == 1
+                && !last_profiles.iter().any(|(browser, _)| browser == &p.browser)
+                && running
                 .iter()
                 .any(|r| r.browser == p.browser && r.profile_id == p.id);
             ProfileWithStatus {
-                browser_running: browsers.contains(&p.browser),
+                browser_running: has_window,
+                background_only: browsers.contains(&p.browser) && !has_window,
+                probably_running,
                 profile: p,
                 is_running,
             }
@@ -105,6 +123,27 @@ pub async fn copy_profile_bookmarks(
         let target = find_profile(&parse_browser_type(&target_browser)?, &target_id)?;
         crate::bookmarks::copy(&source, &target)
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn export_bookmarks_for_import(
+    source_browser: String,
+    source_id: String,
+    target_browser: String,
+    target_id: String,
+    destination: String,
+) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = find_profile(&parse_browser_type(&source_browser)?, &source_id)?;
+        let target = find_profile(&parse_browser_type(&target_browser)?, &target_id)?;
+        crate::bookmarks::export_for_import(&source, &target, Path::new(&destination))
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn open_bookmark_manager(browser: String, profile_id: String) -> Result<(), String> {
+    let profile = find_profile(&parse_browser_type(&browser)?, &profile_id)?;
+    launcher::open_bookmark_manager(&profile)
 }
 
 /// Launch a browser profile
