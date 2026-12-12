@@ -11,6 +11,13 @@ const browserIcons: Record<BrowserType, string> = {
 }
 
 // Browser display names
+const runningLabels = {
+  running: ['运行中', '已检测到此配置的浏览器窗口'],
+  likely_running: ['运行中（推测）', '已检测到浏览器窗口，按最近使用的配置推断'],
+  no_window: ['未打开', '未发现此配置的窗口'],
+  unknown: ['配置待确认', '已检测到浏览器窗口，无法确认窗口属于此配置'],
+} as const
+
 const browserNames: Record<BrowserType, string> = {
   Chrome: 'Chrome',
   Edge: 'Microsoft Edge',
@@ -135,11 +142,16 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
           <span className="font-medium text-gray-900 dark:text-white truncate">
             {profile.name}
           </span>
-          {profile.is_running && (
-            <span className="px-1.5 py-0.5 text-xs bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300 rounded">
-              运行中
-            </span>
-          )}
+          <span
+            title={runningLabels[profile.running_status][1]}
+            className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
+              profile.running_status === 'running' || profile.running_status === 'likely_running'
+                ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300'
+                : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+            }`}
+          >
+            {runningLabels[profile.running_status][0]}
+          </span>
         </div>
         {profile.user_email && (
           <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
