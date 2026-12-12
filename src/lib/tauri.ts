@@ -17,6 +17,7 @@ const mockProfiles: ProfileWithStatus[] = [
     avatar_icon: null,
     path: 'C:\\Users\\User\\AppData\\Local\\Google\\Chrome\\User Data\\Default',
     is_running: false,
+    browser_running: false,
   },
   {
     id: 'Profile 1',
@@ -26,6 +27,7 @@ const mockProfiles: ProfileWithStatus[] = [
     avatar_icon: null,
     path: 'C:\\Users\\User\\AppData\\Local\\Microsoft\\Edge\\User Data\\Profile 1',
     is_running: true,
+    browser_running: true,
   },
 ]
 
@@ -177,4 +179,14 @@ export async function renameProfile(
     return `Profile_${newName.replace(/ /g, '_')}`
   }
   return invoke<string>('rename_profile', { browser, profileId, newName })
+}
+
+export async function copyProfileBookmarks(source: ProfileWithStatus, target: ProfileWithStatus) {
+  if (!isTauri()) throw new Error('请在 Windows 桌面版中使用此功能')
+  return invoke<number>('copy_profile_bookmarks', {
+    sourceBrowser: source.browser,
+    sourceId: source.id,
+    targetBrowser: target.browser,
+    targetId: target.id,
+  })
 }
