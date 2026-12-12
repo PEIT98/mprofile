@@ -16,7 +16,7 @@ const mockProfiles: ProfileWithStatus[] = [
     user_email: 'user@example.com',
     avatar_icon: null,
     path: 'C:\\Users\\User\\AppData\\Local\\Google\\Chrome\\User Data\\Default',
-    is_running: false,
+    running_status: 'no_window',
   },
   {
     id: 'Profile 1',
@@ -25,7 +25,7 @@ const mockProfiles: ProfileWithStatus[] = [
     user_email: 'work@company.com',
     avatar_icon: null,
     path: 'C:\\Users\\User\\AppData\\Local\\Microsoft\\Edge\\User Data\\Profile 1',
-    is_running: true,
+    running_status: 'running',
   },
 ]
 
