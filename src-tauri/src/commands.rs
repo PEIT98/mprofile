@@ -38,7 +38,7 @@ fn find_profile(browser: &BrowserType, profile_id: &str) -> Result<BrowserProfil
 pub struct ProfileWithStatus {
     #[serde(flatten)]
     pub profile: BrowserProfile,
-    pub is_running: bool,
+    pub running_status: process::RunningStatus,
 }
 
 /// Result for bulk export operation
@@ -73,22 +73,14 @@ pub fn get_profiles() -> Vec<BrowserProfile> {
 
 /// Get all profiles with their running status
 #[tauri::command]
-pub fn get_profiles_with_status() -> Vec<ProfileWithStatus> {
-    let profiles = detect_all_profiles();
-    let running = process::get_running_profiles();
-
-    profiles
-        .into_iter()
-        .map(|p| {
-            let is_running = running
-                .iter()
-                .any(|r| r.browser == p.browser && r.profile_id == p.id);
-            ProfileWithStatus {
-                profile: p,
-                is_running,
-            }
-        })
-        .collect()
+pub async fn get_profiles_with_status() -> Result<Vec<ProfileWithStatus>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let profiles = detect_all_profiles();
+        let statuses = process::get_running_statuses(&profiles);
+        profiles.into_iter().zip(statuses)
+            .map(|(profile, running_status)| ProfileWithStatus { profile, running_status })
+            .collect()
+    }).await.map_err(|error| error.to_string())
 }
 
 /// Launch a browser profile
