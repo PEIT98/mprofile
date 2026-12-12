@@ -70,6 +70,8 @@ jobs:
               $env:MPROFILE_SHORTCUT_EXE, '"--profile-directory=测试 Profile 1"')) {
             throw 'Shortcut does not point to the expected executable and profile.'
           }
+      - run: cargo test --release --locked --lib bookmarks::tests
+        working-directory: src-tauri
       - name: Publish installer
         shell: pwsh
         env:
@@ -87,6 +89,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增浏览器配置的桌面快捷方式及任务栏固定入口。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增自动刷新运行状态与跨配置复制收藏，保留收藏文件夹并跳过重复网址。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
