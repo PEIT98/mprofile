@@ -14,6 +14,10 @@ public static class DockWindow {
     public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr hwnd, int index);
 }
 '@
 
@@ -51,8 +55,8 @@ try {
     Wait-Until { $null -ne (Find-Control $main '设置' $types::Button) } 'Settings button was not found.'
     $settings = Find-Control $main '设置' $types::Button
     $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    Wait-Until { $null -ne (Find-Control $main '右侧贴边自动隐藏' $types::CheckBox) } 'Dock checkbox was not found.'
-    $toggle = Find-Control $main '右侧贴边自动隐藏' $types::CheckBox
+    Wait-Until { $null -ne (Find-Control $main '贴边自动隐藏' $types::CheckBox) } 'Dock checkbox was not found.'
+    $toggle = Find-Control $main '贴边自动隐藏' $types::CheckBox
     [void][DockWindow]::SetCursorPos(1, 1)
     $toggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 
@@ -68,6 +72,30 @@ try {
         Wait-Until { [DockWindow]::IsWindowVisible($handle) -and -not [DockWindow]::IsWindowVisible($main) } "Dock did not collapse in cycle $cycle."
     }
     Write-Host 'Dock opened and collapsed twice.'
+
+    [void][DockWindow]::GetWindowRect($handle, [ref] $bounds)
+    [void][DockWindow]::SetCursorPos([int](($bounds.Left + $bounds.Right) / 2), [int](($bounds.Top + $bounds.Bottom) / 2))
+    Wait-Until { [DockWindow]::IsWindowVisible($main) } 'Dock did not reopen for the snap test.'
+    if (([DockWindow]::GetWindowLong($main, -20) -band 8) -eq 0) { throw 'Expanded panel is not topmost.' }
+    $panel = [DockWindow+Rect]::new()
+    [void][DockWindow]::GetWindowRect($main, [ref] $panel)
+    if (-not [DockWindow]::MoveWindow($main, 12, 24, ($panel.Right - $panel.Left), 510, $true)) {
+        throw 'Could not move dock to the left edge.'
+    }
+    [void][DockWindow]::SetCursorPos(1, 1)
+    Wait-Until {
+        $edge = [DockWindow+Rect]::new()
+        [DockWindow]::IsWindowVisible($handle) -and
+            [DockWindow]::GetWindowRect($handle, [ref] $edge) -and $edge.Left -eq 0
+    } 'Dock did not snap to the left edge.'
+    [void][DockWindow]::GetWindowRect($handle, [ref] $bounds)
+    [void][DockWindow]::SetCursorPos([int](($bounds.Left + $bounds.Right) / 2), [int](($bounds.Top + $bounds.Bottom) / 2))
+    Wait-Until {
+        $actual = [DockWindow+Rect]::new()
+        [DockWindow]::IsWindowVisible($main) -and
+            [DockWindow]::GetWindowRect($main, [ref] $actual) -and $actual.Left -eq 0 -and $actual.Top -eq 24
+    } 'Dock did not reopen at the chosen height on the left.'
+    Write-Host 'Expanded dock is topmost and reopens at the chosen left-edge position.'
 } finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 }
