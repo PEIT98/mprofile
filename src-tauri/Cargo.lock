@@ -2206,7 +2206,7 @@ dependencies = [
 
 [[package]]
 name = "mprofile"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "log",
  "md5",
@@ -2225,6 +2225,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
