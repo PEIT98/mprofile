@@ -27,6 +27,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_profiles,
             commands::copy_profile_bookmarks,
+            commands::export_bookmarks_for_import,
+            commands::open_bookmark_manager,
             commands::get_profiles_with_status,
             commands::launch_profile,
             commands::launch_profile_incognito,
