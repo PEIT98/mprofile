@@ -1,7 +1,7 @@
 // Profile card component with toggle action menu
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
-import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut } from '../lib/tauri'
+import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut, openOrFocusProfile, focusProfileWindow, type ProfileWindowChoice } from '../lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
 
 // Browser icon paths
@@ -38,12 +38,41 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
   const [status, setStatus] = useState<string | null>(null)
   const iconSrc = browserIcons[profile.browser as BrowserType]
 
-  const handleLaunch = async () => {
+  const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
+  const [opening, setOpening] = useState(false)
+  const picker = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    if (windowChoice) picker.current?.showModal()
+  }, [windowChoice])
+
+  const handleOpen = async () => {
+    if (opening) return
+    setOpening(true)
+    setStatus(null)
     try {
-      await launchProfile(profile.browser.toLowerCase(), profile.id)
+      const result = await openOrFocusProfile(profile.browser, profile.id)
+      if (result.action === 'choose') setWindowChoice(result)
+      else onLaunched?.()
+    } catch (err) {
+      setStatus(`打开失败：${err}`)
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  const chooseWindow = async (id?: string) => {
+    if (!windowChoice || opening) return
+    setOpening(true)
+    try {
+      if (id) await focusProfileWindow(profile.browser, profile.id, id, !windowChoice.confirmed)
+      else await launchProfile(profile.browser, profile.id)
       onLaunched?.()
     } catch (err) {
-      setStatus(`启动失败：${err}`)
+      setStatus(`打开失败：${err}`)
+    } finally {
+      setWindowChoice(null)
+      setOpening(false)
     }
   }
 
@@ -131,6 +160,9 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
 
   return (
     <div className="flex items-center gap-3 p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-colors">
+      <button type="button" onClick={() => void handleOpen()}
+        disabled={isOperating || opening} title="打开或切回此配置"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left disabled:opacity-50">
       {/* Browser icon */}
       <div className="w-8 h-8 flex-shrink-0">
         <img src={iconSrc} alt={profile.browser} className="w-8 h-8" />
@@ -163,21 +195,36 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
         )}
       </div>
 
-      {/* Actions */}
-      <div className="flex gap-1 items-center">
-        {/* Launch button (always visible) */}
-        <button
-          onClick={handleLaunch}
-          disabled={isOperating}
-          className="p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          title="启动"
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-        </button>
+      </button>
 
+      {windowChoice && (
+        <dialog ref={picker} data-dock-hold aria-label="选择浏览器窗口"
+          className="m-auto w-[min(30rem,90vw)] rounded-xl bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-800 dark:text-white"
+          onCancel={() => setWindowChoice(null)}>
+          <h2 className="text-base font-semibold">选择窗口 · {profile.name}</h2>
+          {!windowChoice.confirmed && (
+            <p className="mt-2 text-sm">无法确认这些窗口属于哪个账号。请选择要切到的窗口，或打开当前配置。</p>
+          )}
+          <div className="my-4 flex max-h-[45vh] flex-col gap-2 overflow-auto">
+            {windowChoice.windows.map(window => (
+              <button key={window.id} type="button" disabled={opening}
+                onClick={() => void chooseWindow(window.id)} title={window.title}
+                className="toolbar-button truncate text-left">
+                {window.title}
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2">
+            {!windowChoice.confirmed && (
+              <button type="button" className="toolbar-button" disabled={opening}
+                onClick={() => void chooseWindow()}>打开当前配置</button>
+            )}
+            <button type="button" className="toolbar-button" onClick={() => setWindowChoice(null)}>取消</button>
+          </div>
+        </dialog>
+      )}
+
+      <div className="flex gap-1 items-center">
         {/* More actions dropdown */}
         <div className="relative" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) setShowMenu(false)
