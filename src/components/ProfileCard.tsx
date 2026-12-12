@@ -193,6 +193,7 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
             className="p-2 text-gray-600 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
             title="更多操作"
             aria-label="更多操作"
+            data-dock-menu
             aria-expanded={showMenu}
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
