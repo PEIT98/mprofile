@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "mprofile"
-version = "0.1.11"
+version = "0.1.14"
 dependencies = [
  "log",
  "serde",
@@ -2215,6 +2215,7 @@ dependencies = [
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "windows",
 ]
 
 [[package]]
