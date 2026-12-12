@@ -39,6 +39,7 @@ pub struct ProfileWithStatus {
     #[serde(flatten)]
     pub profile: BrowserProfile,
     pub is_running: bool,
+    pub browser_running: bool,
 }
 
 /// Result for bulk export operation
@@ -75,7 +76,7 @@ pub fn get_profiles() -> Vec<BrowserProfile> {
 #[tauri::command]
 pub fn get_profiles_with_status() -> Vec<ProfileWithStatus> {
     let profiles = detect_all_profiles();
-    let running = process::get_running_profiles();
+    let (running, browsers) = process::get_running_profiles();
 
     profiles
         .into_iter()
@@ -89,6 +90,20 @@ pub fn get_profiles_with_status() -> Vec<ProfileWithStatus> {
             }
         })
         .collect()
+}
+
+#[tauri::command]
+pub async fn copy_profile_bookmarks(
+    source_browser: String,
+    source_id: String,
+    target_browser: String,
+    target_id: String,
+) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = find_profile(&parse_browser_type(&source_browser)?, &source_id)?;
+        let target = find_profile(&parse_browser_type(&target_browser)?, &target_id)?;
+        crate::bookmarks::copy(&source, &target)
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Launch a browser profile
