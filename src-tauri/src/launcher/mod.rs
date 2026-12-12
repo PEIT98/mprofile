@@ -38,27 +38,17 @@ fn get_browser_path(browser: &BrowserType) -> Option<PathBuf> {
     possible_paths.into_iter().find(|p| p.exists())
 }
 
-/// Launch a browser profile.
+/// Launch a browser profile
 pub fn launch_profile(profile: &BrowserProfile) -> Result<(), String> {
-    launch_with_page(profile, None)
-}
-
-pub fn open_bookmark_manager(profile: &BrowserProfile) -> Result<(), String> {
-    let page = match profile.browser {
-        BrowserType::Chrome => "chrome://bookmarks/",
-        BrowserType::Edge => "edge://favorites/",
-    };
-    launch_with_page(profile, Some(page))
-}
-
-fn launch_with_page(profile: &BrowserProfile, page: Option<&str>) -> Result<(), String> {
     let executable = get_browser_path(&profile.browser)
         .ok_or_else(|| format!("Browser executable not found for {:?}", profile.browser))?;
+    let profile_arg = format!("--profile-directory={}", profile.id);
+
     Command::new(&executable)
-        .arg(format!("--profile-directory={}", profile.id))
-        .args(page)
+        .arg(&profile_arg)
         .spawn()
         .map_err(|e| format!("Failed to launch {:?}: {}", executable, e))?;
+
     Ok(())
 }
 
