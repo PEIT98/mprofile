@@ -43,7 +43,7 @@ export function SettingsPage({ onBack, dock }: SettingsPageProps) {
               onChange={event => void dock.setEnabled(event.target.checked)} />
           </label>
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            鼠标移到屏幕右侧的蓝色窄边即可展开。移开后约半秒收回。
+            鼠标移到屏幕右侧的灰色窄边即可展开。移开后约半秒收回。
           </p>
           {dock.enabled && (
             <button type="button" className="toolbar-button mt-3"
