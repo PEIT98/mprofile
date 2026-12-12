@@ -18,6 +18,8 @@ const mockProfiles: ProfileWithStatus[] = [
     path: 'C:\\Users\\User\\AppData\\Local\\Google\\Chrome\\User Data\\Default',
     is_running: false,
     browser_running: false,
+    background_only: true,
+    probably_running: false,
   },
   {
     id: 'Profile 1',
@@ -28,6 +30,8 @@ const mockProfiles: ProfileWithStatus[] = [
     path: 'C:\\Users\\User\\AppData\\Local\\Microsoft\\Edge\\User Data\\Profile 1',
     is_running: true,
     browser_running: true,
+    background_only: false,
+    probably_running: false,
   },
 ]
 
@@ -189,4 +193,16 @@ export async function copyProfileBookmarks(source: ProfileWithStatus, target: Pr
     targetBrowser: target.browser,
     targetId: target.id,
   })
+}
+
+export async function exportBookmarksForImport(source: ProfileWithStatus, target: ProfileWithStatus, destination: string) {
+  if (!isTauri()) throw new Error('请在 Windows 桌面版中使用此功能')
+  return invoke<number>('export_bookmarks_for_import', {
+    sourceBrowser: source.browser, sourceId: source.id,
+    targetBrowser: target.browser, targetId: target.id, destination,
+  })
+}
+
+export async function openBookmarkManager(profile: ProfileWithStatus) {
+  return invoke('open_bookmark_manager', { browser: profile.browser, profileId: profile.id })
 }
