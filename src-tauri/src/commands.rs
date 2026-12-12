@@ -85,6 +85,7 @@ pub fn get_profiles_with_status() -> Vec<ProfileWithStatus> {
                 .iter()
                 .any(|r| r.browser == p.browser && r.profile_id == p.id);
             ProfileWithStatus {
+                browser_running: browsers.contains(&p.browser),
                 profile: p,
                 is_running,
             }
