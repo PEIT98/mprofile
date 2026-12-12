@@ -4,6 +4,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 interface EdgeDockSettings {
   enabled: boolean
   pinned: boolean
+  alwaysOnTop: boolean
 }
 
 const settingsKey = 'mprofile.edgeDock'
@@ -11,9 +12,9 @@ const settingsKey = 'mprofile.edgeDock'
 function readSettings(): EdgeDockSettings {
   try {
     const settings = JSON.parse(localStorage.getItem(settingsKey) ?? '{}')
-    return { enabled: settings.enabled === true, pinned: settings.pinned === true }
+    return { enabled: settings.enabled === true, pinned: settings.pinned === true, alwaysOnTop: settings.alwaysOnTop === true }
   } catch {
-    return { enabled: false, pinned: false }
+    return { enabled: false, pinned: false, alwaysOnTop: false }
   }
 }
 
@@ -25,10 +26,10 @@ export function useEdgeDock() {
   useEffect(() => {
     if (!isTauri()) return
     const saved = readSettings()
-    if (saved.enabled) {
+    if (saved.enabled || saved.alwaysOnTop) {
       void invoke('set_edge_dock', { ...saved }).catch(err => {
         setError(String(err))
-        setSettings({ enabled: false, pinned: saved.pinned })
+        setSettings({ ...saved, enabled: false, alwaysOnTop: false })
       })
     }
   }, [])
@@ -76,7 +77,8 @@ export function useEdgeDock() {
     ...settings,
     error,
     busy,
-    setEnabled: (enabled: boolean) => change({ enabled, pinned: enabled && settings.pinned }),
+    setEnabled: (enabled: boolean) => change({ ...settings, enabled, pinned: enabled && settings.pinned }),
+    setAlwaysOnTop: (alwaysOnTop: boolean) => change({ ...settings, alwaysOnTop }),
     togglePinned: () => change({ ...settings, pinned: !settings.pinned }),
   }
 }
