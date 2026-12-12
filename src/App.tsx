@@ -3,6 +3,7 @@ import { ProfileList } from './components/ProfileList'
 import { BrowserTabs } from './components/BrowserTabs'
 import { CreateProfileModal } from './components/CreateProfileModal'
 import { SettingsPage } from './components/SettingsPage'
+import { useEdgeDock } from './hooks/useEdgeDock'
 import { useProfiles } from './hooks/useProfiles'
 import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles, importAllProfiles, launchProfile, renameProfile } from './lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -12,6 +13,7 @@ type Page = 'home' | 'settings'
 
 function App() {
   const { profiles, loading, error, refresh } = useProfiles()
+  const dock = useEdgeDock()
   const [currentPage, setCurrentPage] = useState<Page>('home')
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
   const [operationStatus, setOperationStatus] = useState<string | null>(null)
@@ -159,11 +161,11 @@ function App() {
 
   // Render Settings page
   if (currentPage === 'settings') {
-    return <SettingsPage onBack={() => setCurrentPage('home')} />
+    return <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} />
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div data-dock-hold={showCreateModal || isOperating ? true : undefined} className="min-h-screen bg-gray-50 dark:bg-gray-900">
       {/* Header */}
       <header className="sticky top-0 z-10 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3">
         <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
@@ -201,6 +203,12 @@ function App() {
                 ))}
               </div>
             </details>
+            {dock.enabled && (
+              <button className="toolbar-button" type="button" aria-pressed={dock.pinned}
+                disabled={dock.busy} onClick={() => void dock.togglePinned()}>
+                {dock.pinned ? '取消固定' : '固定面板'}
+              </button>
+            )}
             <button className="toolbar-button" onClick={() => setCurrentPage('settings')}>设置</button>
           </div>
         </div>
@@ -213,6 +221,8 @@ function App() {
           </div>
         )}
       </header>
+
+      {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
 
       {/* Content */}
       <main className="p-4 max-w-4xl mx-auto space-y-4">
