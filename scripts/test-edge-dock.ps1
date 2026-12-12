@@ -7,7 +7,7 @@ public static class DockWindow {
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    public static extern IntPtr FindWindow(string className, string title);
+    public static extern IntPtr FindWindow(IntPtr className, string title);
     [DllImport("user32.dll")]
     public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")]
@@ -41,8 +41,12 @@ function Find-Control([IntPtr] $window, [string] $name, $type) {
 
 $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
 try {
-    Wait-Until { [DockWindow]::FindWindow($null, 'mprofile · 浏览器多开管理') -ne [IntPtr]::Zero } 'Main window was not found.'
-    $main = [DockWindow]::FindWindow($null, 'mprofile · 浏览器多开管理')
+    Wait-Until {
+        $app.Refresh()
+        if ($app.HasExited) { throw "mprofile exited with code $($app.ExitCode)." }
+        $app.MainWindowHandle -ne [IntPtr]::Zero
+    } 'Main window was not found.'
+    $main = $app.MainWindowHandle
     $types = [System.Windows.Automation.ControlType]
     Wait-Until { $null -ne (Find-Control $main '设置' $types::Button) } 'Settings button was not found.'
     $settings = Find-Control $main '设置' $types::Button
@@ -52,7 +56,7 @@ try {
     [void][DockWindow]::SetCursorPos(1, 1)
     $toggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 
-    $handle = [DockWindow]::FindWindow($null, 'mprofile 贴边触发区')
+    $handle = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile 贴边触发区')
     if ($handle -eq [IntPtr]::Zero) { throw 'Dock handle was not found.' }
     Wait-Until { [DockWindow]::IsWindowVisible($handle) -and -not [DockWindow]::IsWindowVisible($main) } 'Dock did not initially collapse.'
     for ($cycle = 1; $cycle -le 2; $cycle++) {
