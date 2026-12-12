@@ -99,17 +99,6 @@ fn owned_dialog_visible(main: &WebviewWindow) -> bool {
     false
 }
 
-fn show_without_focus(main: &WebviewWindow) -> tauri::Result<()> {
-    #[cfg(windows)]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
-        unsafe { let _ = ShowWindow(main.hwnd()?, SW_SHOWNOACTIVATE); }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    main.show()
-}
-
 fn update(app: &AppHandle) -> tauri::Result<()> {
     let dock = app.state::<Dock>();
     if !dock.active.load(Ordering::Relaxed) { return Ok(()); }
@@ -130,7 +119,9 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
         place_handle(&handle, edge)?;
         if edge.contains(pointer.x, pointer.y) {
             main.set_position(PhysicalPosition::new(panel.x, panel.y))?;
-            show_without_focus(&main)?;
+            // Use the same window API for both transitions. A raw ShowWindow
+            // leaves Tao's visibility flag cleared, making the next hide a no-op.
+            main.show()?;
             handle.hide()?;
             mode.collapsed = false;
             mode.outside_since = None;
