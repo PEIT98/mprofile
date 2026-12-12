@@ -3,7 +3,8 @@ import { useState, useMemo } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { ProfileCard } from './ProfileCard'
 import { SearchBar } from './SearchBar'
-import { copyProfileBookmarks } from '../lib/tauri'
+import { copyProfileBookmarks, exportBookmarksForImport, openBookmarkManager } from '../lib/tauri'
+import { save } from '@tauri-apps/plugin-dialog'
 
 interface ProfileListProps {
   profiles: ProfileWithStatus[]
@@ -43,6 +44,37 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
     }
   }
 
+
+  const importThroughBrowser = async () => {
+    if (!source || !target || copying) return
+    setCopying(true)
+    setCopyMessage('')
+    try {
+      const destination = await save({
+        title: '保存要导入的收藏 HTML',
+        defaultPath: 'mprofile-bookmarks.html',
+        filters: [{ name: '收藏 HTML', extensions: ['html'] }],
+      })
+      if (!destination) return
+      const count = await exportBookmarksForImport(source, target, destination)
+      if (!count) {
+        setCopyMessage('没有可导出的新收藏')
+        return
+      }
+      setSource(null)
+      const instruction = `已保存 ${count} 个收藏到 ${destination}。在 ${target.name} 的收藏管理页面点「导入收藏」，选择此 HTML 文件。`
+      try {
+        await openBookmarkManager(target)
+        setCopyMessage(instruction)
+      } catch {
+        setCopyMessage(`${instruction} 无法自动打开目标配置，请从浏览器打开。`)
+      }
+    } catch (err) {
+      setCopyMessage(String(err))
+    } finally {
+      setCopying(false)
+    }
+  }
 
   const filtered = useMemo(() => {
     let result = profiles
@@ -157,11 +189,14 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
               </select>
             </label>
             <p className="text-sm text-gray-600 dark:text-gray-300">
-              复制到目标的「其他收藏」，保留文件夹层级并跳过相同网址。请先完全退出目标浏览器，包括后台进程。
+              直接复制会将收藏放到目标的「其他收藏」。目标浏览器仍有窗口或后台进程时，可用 HTML 导入，浏览器可以保持打开。
             </p>
             {copyMessage && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{copyMessage}</p>}
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <button className="toolbar-button" disabled={copying} onClick={() => { setSource(null); setCopyMessage('') }}>取消</button>
+              <button className="toolbar-button" disabled={!target || copying || isOperating} onClick={() => void importThroughBrowser()}>
+                保存 HTML 并打开目标
+              </button>
               <button className="primary-button" disabled={!target || copying || isOperating} onClick={() => void copyBookmarks()}>
                 {copying ? '正在复制…' : '复制收藏'}
               </button>
