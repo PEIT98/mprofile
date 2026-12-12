@@ -5,6 +5,7 @@ use tauri::Manager;
 
 mod browser;
 mod commands;
+mod dock;
 mod launcher;
 mod process;
 mod tray;
@@ -12,6 +13,7 @@ mod tray;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(dock::Dock::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // When a second instance is launched, show and focus the existing window
             if let Some(window) = app.get_webview_window("main") {
@@ -24,6 +26,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
+            dock::set_edge_dock,
+            dock::hold_edge_dock,
             commands::get_profiles,
             commands::get_profiles_with_status,
             commands::launch_profile,
@@ -50,6 +54,7 @@ pub fn run() {
 
             // Setup system tray
             tray::setup_tray(app)?;
+            dock::start(app.handle().clone());
 
             Ok(())
         })
