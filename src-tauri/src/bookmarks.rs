@@ -140,27 +140,16 @@ fn copy_files(
     for node in destination["roots"].as_object().into_iter().flat_map(|roots| roots.values()) {
         scan(node, &mut urls, &mut id);
     }
-    if id > i64::MAX / 2 {
-        return Err("目标收藏编号超出支持范围".into());
-    }
     if let Some(account) = read(&target_dir.join("AccountBookmarks"))? {
-        let mut account_id = 0;
         for key in ROOTS {
-            scan(&account["roots"][key], &mut urls, &mut account_id);
+            scan(&account["roots"][key], &mut urls, &mut id);
         }
     }
 
-    let mut count = 0;
-    let mut copied = Vec::new();
-    for file in ["Bookmarks", "AccountBookmarks"] {
-        if let Some(bookmarks) = read(&source_dir.join(file))? {
-            for key in ROOTS {
-                if let Some(node) = copy_node(&bookmarks["roots"][key], &mut urls, &mut id, &mut count) {
-                    copied.push(node);
-                }
-            }
-        }
+    if id > i64::MAX / 2 {
+        return Err("目标收藏编号超出支持范围".into());
     }
+    let (copied, count) = collect_bookmarks(source_dir, &mut urls, &mut id)?;
     if copied.is_empty() {
         return Ok(0);
     }
@@ -193,10 +182,85 @@ fn copy_files(
     Ok(count)
 }
 
+fn collect_bookmarks(
+    source: &Path,
+    urls: &mut HashSet<String>,
+    id: &mut i64,
+) -> Result<(Vec<Value>, usize), String> {
+    let mut count = 0;
+    let mut copied = Vec::new();
+    for file in ["Bookmarks", "AccountBookmarks"] {
+        if let Some(bookmarks) = read(&source.join(file))? {
+            for key in ROOTS {
+                if let Some(node) = copy_node(&bookmarks["roots"][key], urls, id, &mut count) {
+                    copied.push(node);
+                }
+            }
+        }
+    }
+    Ok((copied, count))
+}
+
+fn escape_html(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+fn write_html_node(html: &mut String, node: &Value) {
+    let name = escape_html(node["name"].as_str().unwrap_or_default());
+    if let Some(url) = node["url"].as_str() {
+        html.push_str(&format!("<DT><A HREF=\"{}\">{name}</A>\n", escape_html(url)));
+    } else {
+        html.push_str(&format!("<DT><H3>{name}</H3>\n<DL><p>\n"));
+        for child in children(node) {
+            write_html_node(html, child);
+        }
+        html.push_str("</DL><p>\n");
+    }
+}
+
+pub fn export_for_import(source: &BrowserProfile, target: &BrowserProfile, path: &Path) -> Result<usize, String> {
+    if path.extension().and_then(|ext| ext.to_str()).map(|ext| ext.to_ascii_lowercase()).as_deref() != Some("html") {
+        return Err("请选择以 .html 结尾的文件名".into());
+    }
+    let mut urls = HashSet::new();
+    let mut id = 0;
+    for file in ["Bookmarks", "AccountBookmarks"] {
+        if let Some(existing) = read(&Path::new(&target.path).join(file))? {
+            for key in ROOTS {
+                scan(&existing["roots"][key], &mut urls, &mut id);
+            }
+        }
+    }
+    let mut new_id = 0;
+    let (copied, count) = collect_bookmarks(Path::new(&source.path), &mut urls, &mut new_id)?;
+    if count == 0 { return Ok(0); }
+
+    let mut html = String::from(concat!(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n",
+        "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n",
+        "<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    ));
+    write_html_node(&mut html, &folder(&format!("从 {} · {} 复制", source.browser.display_name(), source.name), 0, copied));
+    html.push_str("</DL><p>\n");
+    fs::write(path, html).map_err(|e| format!("无法保存收藏 HTML：{e}"))?;
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::browser::BrowserType;
+
+    #[test]
+    fn html_escapes_bookmark_labels_and_urls() {
+        let mut html = String::new();
+        write_html_node(&mut html, &json!({
+            "type": "url", "name": "店铺 <A>",
+            "url": "https://example.org/?a=1&b=2"
+        }));
+        assert_eq!(html, "<DT><A HREF=\"https://example.org/?a=1&amp;b=2\">店铺 &lt;A&gt;</A>\n");
+    }
 
     #[test]
     fn copies_bookmarks_without_overwriting_or_duplicating() {
