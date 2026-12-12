@@ -2,7 +2,7 @@ use crate::browser::{BrowserProfile, BrowserType};
 use serde::Serialize;
 use std::{fs, path::Path};
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunningStatus {
     Running,
@@ -14,12 +14,18 @@ pub enum RunningStatus {
 struct BrowserWindow {
     browser: BrowserType,
     app_id: Option<String>,
+    #[cfg(test)]
+    pid: u32,
 }
 
 pub fn get_running_statuses(profiles: &[BrowserProfile]) -> Vec<RunningStatus> {
     let Some(windows) = browser_windows() else {
         return vec![RunningStatus::Unknown; profiles.len()];
     };
+    classify_windows(profiles, &windows)
+}
+
+fn classify_windows(profiles: &[BrowserProfile], windows: &[BrowserWindow]) -> Vec<RunningStatus> {
     let mut statuses = vec![RunningStatus::NoWindow; profiles.len()];
     for browser in [BrowserType::Chrome, BrowserType::Edge] {
         let candidates: Vec<_> = profiles.iter().enumerate()
@@ -43,17 +49,31 @@ pub fn get_running_statuses(profiles: &[BrowserProfile]) -> Vec<RunningStatus> {
                 }
             }
         }
-        if browser_windows.len() == 1 && unmatched == 1 {
-            // Use the last selected profile only as an estimate after seeing a real window.
-            let last_used = candidates.first().and_then(|(_, profile)| {
-                let directory = Path::new(&profile.path).parent()?;
-                let state: serde_json::Value = serde_json::from_slice(
-                    &fs::read(directory.join("Local State")).ok()?
-                ).ok()?;
-                Some(state["profile"]["last_used"].as_str()?.to_owned())
-            });
+        if unmatched == 0 {
+            continue;
+        }
+        // Read Chromium's last-active profile list only when there are actual windows.
+        let state = candidates.first().and_then(|(_, profile)| {
+            let directory = Path::new(&profile.path).parent()?;
+            serde_json::from_slice::<serde_json::Value>(
+                &fs::read(directory.join("Local State")).ok()?
+            ).ok()
+        });
+        let Some(state) = state else { continue };
+        let profile_state = &state["profile"];
+        let active: Vec<_> = candidates.iter().filter(|(index, profile)| {
+            statuses[*index] != RunningStatus::Running
+                && profile_state["last_active_profiles"].as_array().is_some_and(|ids| {
+                    ids.iter().any(|id| id.as_str() == Some(profile.id.as_str()))
+                })
+        }).collect();
+        if active.len() == unmatched {
+            for (index, _) in active {
+                statuses[*index] = RunningStatus::LikelyRunning;
+            }
+        } else if browser_windows.len() == 1 {
             if let Some((index, _)) = candidates.iter().find(|(_, profile)| {
-                last_used.as_deref() == Some(profile.id.as_str())
+                profile_state["last_used"].as_str() == Some(profile.id.as_str())
             }) {
                 statuses[*index] = RunningStatus::LikelyRunning;
             }
@@ -90,15 +110,18 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
 
 #[cfg(windows)]
 fn browser_windows() -> Option<Vec<BrowserWindow>> {
-    use sysinfo::{Pid, ProcessesToUpdate, System};
+    use std::collections::HashMap;
     use windows::{
-        core::BOOL,
+        core::{BOOL, PWSTR},
         Win32::{
-            Foundation::{HWND, LPARAM, TRUE},
+            Foundation::{CloseHandle, HWND, LPARAM, TRUE},
             Storage::EnhancedStorage::PKEY_AppUserModel_ID,
-            System::Com::{
+            System::{
+                Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
+                Com::{
                 CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
                 StructuredStorage::{PropVariantClear, PropVariantToStringAlloc},
+                },
             },
             UI::{
                 Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
@@ -121,7 +144,7 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
                 return TRUE;
             }
             let size = GetClassNameW(window, &mut class);
-            if size <= 0 || String::from_utf16_lossy(&class[..size as usize]) != "Chrome_WidgetWin_1" {
+            if size <= 0 || !String::from_utf16_lossy(&class[..size as usize]).starts_with("Chrome_WidgetWin_") {
                 return TRUE;
             }
             let mut pid = 0;
@@ -139,16 +162,28 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
     let apartment_available = apartment.is_ok() || apartment.0 == 0x80010106u32 as i32;
     let mut handles = Vec::<(HWND, u32)>::new();
     unsafe { EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize)).ok()?; }
-    let pids: Vec<_> = handles.iter().map(|(_, pid)| Pid::from_u32(*pid)).collect();
-    let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::Some(&pids), true);
+    fn browser_for_pid(pid: u32) -> Option<BrowserType> {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut image = [0u16; 1024];
+            let mut length = image.len() as u32;
+            let result = QueryFullProcessImageNameW(
+                process, PROCESS_NAME_WIN32, PWSTR(image.as_mut_ptr()), &mut length,
+            );
+            let _ = CloseHandle(process);
+            result.ok()?;
+            let image = String::from_utf16_lossy(&image[..length as usize]);
+            match Path::new(&image).file_name()?.to_str()?.to_ascii_lowercase().as_str() {
+                "chrome.exe" => Some(BrowserType::Chrome),
+                "msedge.exe" => Some(BrowserType::Edge),
+                _ => None,
+            }
+        }
+    }
+
+    let mut browsers = HashMap::new();
     Some(handles.into_iter().filter_map(|(window, pid)| {
-        let process = system.process(Pid::from_u32(pid))?;
-        let browser = match process.name().to_string_lossy().to_ascii_lowercase().as_str() {
-            "chrome.exe" => BrowserType::Chrome,
-            "msedge.exe" => BrowserType::Edge,
-            _ => return None,
-        };
+        let browser = browsers.entry(pid).or_insert_with(|| browser_for_pid(pid)).clone()?;
         let app_id = apartment_available.then(|| unsafe {
             let store: IPropertyStore = SHGetPropertyStoreForWindow(window).ok()?;
             let mut value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
@@ -159,7 +194,7 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
             CoTaskMemFree(Some(text.0.cast()));
             string
         }).flatten();
-        Some(BrowserWindow { browser, app_id })
+        Some(BrowserWindow { browser, app_id, #[cfg(test)] pid })
     }).collect())
 }
 
@@ -179,5 +214,61 @@ mod tests {
         profile.id = "Default".into();
         assert!(matches_app_id(&profile, "MSEdge"));
         assert!(!matches_app_id(&profile, "MSEdge.UserData.Profile2"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn detects_two_live_edge_profiles() {
+        use std::{process::{Child, Command}, thread, time::{Duration, Instant}};
+        if std::env::var_os("MPROFILE_TEST_LIVE_EDGE").is_none() {
+            return;
+        }
+
+        let executable = ["ProgramFiles(x86)", "ProgramFiles"].into_iter()
+            .filter_map(std::env::var_os)
+            .map(|dir| Path::new(&dir).join("Microsoft/Edge/Application/msedge.exe"))
+            .find(|path| path.is_file()).expect("Edge must be installed on the Windows runner");
+        let user_data = std::env::temp_dir().join(format!("MprofileEdgeTest{}", std::process::id()));
+        let launch = |id| Command::new(&executable)
+            .arg(format!("--user-data-dir={}", user_data.display()))
+            .arg(format!("--profile-directory={id}"))
+            .args(["--no-first-run", "--no-default-browser-check",
+                "--disable-features=msEdgeFre,msEdgeFirstRunExperience",
+                "--new-window", "about:blank"])
+            .spawn().expect("Edge could not be started");
+
+        struct TestBrowser(Child);
+        impl Drop for TestBrowser {
+            fn drop(&mut self) {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &self.0.id().to_string(), "/T", "/F"]).output();
+                let _ = self.0.wait();
+            }
+        }
+        let browser = TestBrowser(launch("Default"));
+        let windows = || browser_windows().unwrap_or_default().into_iter()
+            .filter(|window| window.pid == browser.0.id()).collect::<Vec<_>>();
+        let wait_for = |condition: &dyn Fn() -> bool| {
+            let timeout = Instant::now() + Duration::from_secs(45);
+            while Instant::now() < timeout {
+                if condition() { return true; }
+                thread::sleep(Duration::from_millis(500));
+            }
+            false
+        };
+        assert!(wait_for(&|| !windows().is_empty()), "No visible Edge window was detected");
+
+        let _second = launch("Profile 2");
+        let profiles: Vec<_> = ["Default", "Profile 2"].into_iter().map(|id| BrowserProfile {
+            id: id.into(), name: id.into(), browser: BrowserType::Edge,
+            user_email: None, avatar_icon: None, path: user_data.join(id).to_string_lossy().into_owned(),
+        }).collect();
+        assert!(wait_for(&|| {
+            let open = windows();
+            open.len() >= 2 && classify_windows(&profiles, &open).iter()
+                .all(|state| matches!(state, RunningStatus::Running | RunningStatus::LikelyRunning))
+        }), "Could not classify both Edge profiles. Window AppIDs: {:?}; status: {:?}",
+            windows().into_iter().map(|window| window.app_id).collect::<Vec<_>>(),
+            classify_windows(&profiles, &windows()));
     }
 }
