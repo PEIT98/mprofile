@@ -3,6 +3,7 @@
 
 use tauri::Manager;
 
+mod bookmarks;
 mod browser;
 mod commands;
 mod launcher;
@@ -25,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
             commands::get_profiles,
+            commands::copy_profile_bookmarks,
             commands::get_profiles_with_status,
             commands::launch_profile,
             commands::launch_profile_incognito,
