@@ -78,7 +78,7 @@ jobs:
       - name: Verify monitor and dock geometry
         run: cargo test --release --locked --lib dock::tests
         working-directory: src-tauri
-      - name: Verify dock can collapse after hover
+      - name: Verify two dock hover and collapse cycles
         shell: powershell
         run: |
           $script = Get-Content scripts/test-edge-dock.ps1 -Raw -Encoding UTF8
