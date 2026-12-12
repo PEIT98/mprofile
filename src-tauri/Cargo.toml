@@ -1,6 +1,6 @@
 [package]
 name = "mprofile"
-version = "0.1.12"
+version = "0.1.13"
 description = "Browser Profile Manager"
 authors = ["Minh"]
 license = "MIT"
@@ -31,6 +31,9 @@ md5 = "0.8"
 sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 strip = true
