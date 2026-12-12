@@ -12,27 +12,39 @@ pub struct RunningProfile {
     pub profile_id: String,
 }
 
-/// Get all currently running browser profiles
-pub fn get_running_profiles() -> Vec<RunningProfile> {
+fn browser_for_process(name: &str) -> Option<BrowserType> {
+    match name.to_ascii_lowercase().as_str() {
+        "chrome.exe" | "chrome" => Some(BrowserType::Chrome),
+        "msedge.exe" | "msedge" => Some(BrowserType::Edge),
+        _ => None,
+    }
+}
+
+fn snapshot() -> System {
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys
+}
+
+pub fn browser_is_running(browser: &BrowserType) -> bool {
+    snapshot().processes().values().any(|process| {
+        browser_for_process(&process.name().to_string_lossy()).as_ref() == Some(browser)
+    })
+}
+
+/// Get all currently running browser profiles
+pub fn get_running_profiles() -> (Vec<RunningProfile>, Vec<BrowserType>) {
+    let sys = snapshot();
+    let mut browsers = Vec::new();
 
     let mut running = Vec::new();
     let mut seen = HashSet::new();
 
     for (_pid, process) in sys.processes() {
-        let name = process.name().to_string_lossy().to_lowercase();
-
-        // Determine browser type from process name
-        let browser_type = if name.contains("chrome") && !name.contains("edge") {
-            Some(BrowserType::Chrome)
-        } else if name.contains("msedge") {
-            Some(BrowserType::Edge)
-        } else {
-            None
-        };
-
-        if let Some(browser) = browser_type {
+        if let Some(browser) = browser_for_process(&process.name().to_string_lossy()) {
+            if !browsers.contains(&browser) {
+                browsers.push(browser.clone());
+            }
             // Check command line for profile directory
             for arg in process.cmd() {
                 let arg_str = arg.to_string_lossy();
@@ -56,13 +68,13 @@ pub fn get_running_profiles() -> Vec<RunningProfile> {
         }
     }
 
-    running
+    (running, browsers)
 }
 
 /// Check if a specific profile is running
 #[allow(dead_code)]
 pub fn is_profile_running(browser: &BrowserType, profile_id: &str) -> bool {
-    get_running_profiles()
+    get_running_profiles().0
         .iter()
         .any(|r| &r.browser == browser && r.profile_id == profile_id)
 }
