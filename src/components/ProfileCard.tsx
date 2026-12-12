@@ -18,7 +18,6 @@ const browserNames: Record<BrowserType, string> = {
 
 interface ProfileCardProps {
   profile: ProfileWithStatus
-  onCopyBookmarks: () => void
   onLaunched?: () => void
   onExported?: (path: string) => void
   onDeleted?: () => void
@@ -26,7 +25,7 @@ interface ProfileCardProps {
   onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileCard({ profile, onCopyBookmarks, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
+export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
@@ -136,18 +135,11 @@ export function ProfileCard({ profile, onCopyBookmarks, onLaunched, onExported, 
           <span className="font-medium text-gray-900 dark:text-white truncate">
             {profile.name}
           </span>
-          <span
-            title={profile.probably_running ? '仅检测到一个浏览器窗口，按最近使用的配置推断'
-              : profile.is_running ? '根据窗口进程启动参数识别'
-              : profile.browser_running ? '有浏览器窗口，无法确认属于哪个配置'
-              : profile.background_only ? '没有浏览器窗口，仍有后台进程' : '未检测到浏览器进程'}
-            className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${(profile.is_running || profile.probably_running)
-              ? 'bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300'
-              : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}
-          >
-            {profile.probably_running ? '运行中（推测）' : profile.is_running ? '运行中'
-              : profile.browser_running ? '配置待确认' : profile.background_only ? '仅后台' : '未运行'}
-          </span>
+          {profile.is_running && (
+            <span className="px-1.5 py-0.5 text-xs bg-green-100 text-green-700 dark:bg-green-900 dark:text-green-300 rounded">
+              运行中
+            </span>
+          )}
         </div>
         {profile.user_email && (
           <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
@@ -215,13 +207,6 @@ export function ProfileCard({ profile, onCopyBookmarks, onLaunched, onExported, 
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
                 </svg>
                 导出
-              </button>
-              <button
-                onClick={() => { setShowMenu(false); onCopyBookmarks() }}
-                disabled={isOperating}
-                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50"
-              >
-                复制收藏到…
               </button>
               <button
                 onClick={() => void handleShortcut(false)}
