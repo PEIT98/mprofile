@@ -178,3 +178,18 @@ export async function renameProfile(
   }
   return invoke<string>('rename_profile', { browser, profileId, newName })
 }
+
+export type ProfileWindowChoice = {
+  action: 'choose'
+  confirmed: boolean
+  windows: { id: string; title: string }[]
+}
+
+export async function openOrFocusProfile(browser: string, profileId: string) {
+  if (!isTauri()) return { action: 'launch' } as const
+  return invoke<ProfileWindowChoice | { action: 'launch' | 'focused' }>('open_or_focus_profile', { browser, profileId })
+}
+
+export async function focusProfileWindow(browser: string, profileId: string, windowId: string, allowUnconfirmed: boolean) {
+  return invoke<void>('focus_profile_window', { browser, profileId, windowId, allowUnconfirmed })
+}
