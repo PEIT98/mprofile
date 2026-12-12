@@ -31,6 +31,8 @@ pub fn run() {
             commands::get_profiles,
             commands::get_profiles_with_status,
             commands::launch_profile,
+            commands::open_or_focus_profile,
+            commands::focus_profile_window,
             commands::launch_profile_incognito,
             commands::create_profile_shortcut,
             commands::export_profile,
