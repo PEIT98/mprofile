@@ -59,16 +59,17 @@ try {
     $startup = Find-Control $main '开机自启' $types::CheckBox
     if ($null -eq $startup) { throw 'Startup checkbox was not found.' }
     $startupToggle = $startup.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $runKey = 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run'
     $expectedCommand = '"' + (Resolve-Path src-tauri/target/release/mprofile.exe).Path + '"'
+    Wait-Until { $startup.Current.IsEnabled } 'Startup checkbox did not finish loading.'
     $startupToggle.Toggle()
     Wait-Until {
-        (Get-ItemPropertyValue -LiteralPath $runKey -Name mprofile -ErrorAction SilentlyContinue) -eq $expectedCommand
+        ([Microsoft.Win32.Registry]::GetValue($runKey, 'mprofile', $null)) -eq $expectedCommand
     } 'Windows startup entry was not registered with the correct executable path.'
     Wait-Until { $startup.Current.IsEnabled } 'Startup checkbox stayed disabled.'
     $startupToggle.Toggle()
     Wait-Until {
-        $null -eq (Get-ItemPropertyValue -LiteralPath $runKey -Name mprofile -ErrorAction SilentlyContinue)
+        $null -eq ([Microsoft.Win32.Registry]::GetValue($runKey, 'mprofile', $null))
     } 'Windows startup entry was not removed.'
 
     $originalPanel = [DockWindow+Rect]::new()
