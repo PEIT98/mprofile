@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { open } from '@tauri-apps/plugin-shell'
 import type { useEdgeDock } from '../hooks/useEdgeDock'
@@ -10,6 +11,31 @@ interface SettingsPageProps {
 
 export function SettingsPage({ onBack, dock }: SettingsPageProps) {
   const [appVersion, setAppVersion] = useState<string>('...')
+  const [launchAtLogin, setLaunchAtLogin] = useState(false)
+  const [startupBusy, setStartupBusy] = useState(true)
+  const [startupError, setStartupError] = useState('')
+
+  useEffect(() => {
+    if (!isTauri()) return
+    void invoke<boolean>('get_launch_at_login')
+      .then(setLaunchAtLogin)
+      .catch(error => setStartupError(String(error)))
+      .finally(() => setStartupBusy(false))
+  }, [])
+
+  async function changeStartup(enabled: boolean) {
+    setStartupBusy(true)
+    setStartupError('')
+    try {
+      await invoke('set_launch_at_login', { enabled })
+      setLaunchAtLogin(enabled)
+    } catch (error) {
+      setStartupError(String(error))
+    } finally {
+      setStartupBusy(false)
+    }
+  }
+
   useEffect(() => {
     getVersion().then(setAppVersion).catch(() => setAppVersion('—'))
   }, [])
@@ -57,6 +83,16 @@ export function SettingsPage({ onBack, dock }: SettingsPageProps) {
               onChange={event => void dock.setAlwaysOnTop(event.target.checked)} />
           </label>
           {dock.error && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
+        </section>
+
+        <section className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+          <label className="flex items-center justify-between gap-3 font-medium">
+            开机自启
+            <input type="checkbox" checked={launchAtLogin} disabled={startupBusy}
+              onChange={event => void changeStartup(event.target.checked)} />
+          </label>
+          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">登录 Windows 后自动启动 mprofile。</p>
+          {startupError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{startupError}</p>}
         </section>
 
         {/* About Section */}

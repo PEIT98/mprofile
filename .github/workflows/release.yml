@@ -78,7 +78,7 @@ jobs:
       - name: Verify monitor and dock geometry
         run: cargo test --release --locked --lib dock::tests
         working-directory: src-tauri
-      - name: Verify two dock hover and collapse cycles
+      - name: Verify Windows startup registration and dock restoration
         shell: powershell
         run: |
           $script = Get-Content scripts/test-edge-dock.ps1 -Raw -Encoding UTF8
@@ -100,6 +100,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "面板支持左右自由吸附和上下调整位置，展开时置顶，并新增普通窗口置顶选项。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增 Windows 登录自启开关，并恢复上次吸附的屏幕边缘和上下位置。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

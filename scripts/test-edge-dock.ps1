@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -56,6 +56,26 @@ try {
     $settings = Find-Control $main '设置' $types::Button
     $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-Until { $null -ne (Find-Control $main '贴边自动隐藏' $types::CheckBox) } 'Dock checkbox was not found.'
+    $startup = Find-Control $main '开机自启' $types::CheckBox
+    if ($null -eq $startup) { throw 'Startup checkbox was not found.' }
+    $startupToggle = $startup.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $expectedCommand = '"' + (Resolve-Path src-tauri/target/release/mprofile.exe).Path + '"'
+    $startupToggle.Toggle()
+    Wait-Until {
+        (Get-ItemPropertyValue -LiteralPath $runKey -Name mprofile -ErrorAction SilentlyContinue) -eq $expectedCommand
+    } 'Windows startup entry was not registered with the correct executable path.'
+    Wait-Until { $startup.Current.IsEnabled } 'Startup checkbox stayed disabled.'
+    $startupToggle.Toggle()
+    Wait-Until {
+        $null -eq (Get-ItemPropertyValue -LiteralPath $runKey -Name mprofile -ErrorAction SilentlyContinue)
+    } 'Windows startup entry was not removed.'
+
+    $originalPanel = [DockWindow+Rect]::new()
+    [void][DockWindow]::GetWindowRect($main, [ref] $originalPanel)
+    $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $restoredTop = [Math]::Min(24, [Math]::Max(0, $workArea.Bottom - ($originalPanel.Bottom - $originalPanel.Top)))
+
     $toggle = Find-Control $main '贴边自动隐藏' $types::CheckBox
     [void][DockWindow]::SetCursorPos(1, 1)
     $toggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
@@ -96,6 +116,27 @@ try {
             [DockWindow]::GetWindowRect($main, [ref] $actual) -and $actual.Left -eq 0 -and $actual.Top -eq 24
     } 'Dock did not reopen at the chosen height on the left.'
     Write-Host 'Expanded dock is topmost and reopens at the chosen left-edge position.'
+
+    Stop-Process -Id $app.Id
+    $app.WaitForExit()
+    [void][DockWindow]::SetCursorPos(1000, 1)
+    $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
+    Wait-Until {
+        $handle = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile 贴边触发区')
+        $edge = [DockWindow+Rect]::new()
+        [DockWindow]::IsWindowVisible($handle) -and
+            [DockWindow]::GetWindowRect($handle, [ref] $edge) -and $edge.Left -eq 0
+    } 'Dock did not restore the saved left edge after restarting.'
+    $handle = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile 贴边触发区')
+    $main = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile · 浏览器多开管理')
+    [void][DockWindow]::GetWindowRect($handle, [ref] $bounds)
+    [void][DockWindow]::SetCursorPos([int](($bounds.Left + $bounds.Right) / 2), [int](($bounds.Top + $bounds.Bottom) / 2))
+    Wait-Until {
+        $actual = [DockWindow+Rect]::new()
+        [DockWindow]::IsWindowVisible($main) -and
+            [DockWindow]::GetWindowRect($main, [ref] $actual) -and $actual.Left -eq 0 -and $actual.Top -eq $restoredTop
+    } 'Dock did not restore the saved vertical position after restarting.'
+    Write-Host 'Windows startup registration and dock position restoration passed.'
 } finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 }

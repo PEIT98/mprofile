@@ -9,6 +9,7 @@ mod dock;
 mod launcher;
 mod process;
 mod tray;
+mod startup;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -26,6 +27,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
+            startup::get_launch_at_login,
+            startup::set_launch_at_login,
             dock::set_edge_dock,
             dock::hold_edge_dock,
             commands::get_profiles,

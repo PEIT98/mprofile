@@ -1,4 +1,6 @@
 use std::{
+    fs,
+    path::PathBuf,
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
     time::{Duration, Instant},
 };
@@ -22,6 +24,40 @@ struct Mode {
     previous_position: Option<PhysicalPosition<i32>>,
     was_maximized: bool,
     observed_position: Option<PhysicalPosition<i32>>,
+    saved_position: Option<DockPosition>,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct DockPosition {
+    edge_x: i32,
+    y: i32,
+    left: bool,
+}
+
+fn position_file(app: &AppHandle) -> tauri::Result<PathBuf> {
+    Ok(app.path().app_config_dir()?.join("dock-position.json"))
+}
+
+fn read_position(app: &AppHandle) -> Option<DockPosition> {
+    let bytes = fs::read(position_file(app).ok()?).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn save_position(app: &AppHandle, mode: &mut Mode, panel: Bounds, edge: Bounds) {
+    let position = DockPosition { edge_x: edge.x, y: panel.y, left: panel.x == edge.x };
+    if mode.saved_position == Some(position) { return; }
+    let save = || -> Result<(), Box<dyn std::error::Error>> {
+        let path = position_file(app)?;
+        fs::create_dir_all(path.parent().expect("dock position has a directory"))?;
+        let temp = path.with_extension("tmp");
+        fs::write(&temp, serde_json::to_vec(&position)?)?;
+        fs::rename(temp, path)?;
+        Ok(())
+    };
+    match save() {
+        Ok(()) => mode.saved_position = Some(position),
+        Err(error) => log::warn!("Could not save dock position: {error}"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -79,6 +115,27 @@ fn layout(
         main.outer_size()?,
         monitor.scale_factor(),
         position,
+    )))
+}
+
+fn restore_layout(
+    main: &WebviewWindow, saved: Option<DockPosition>,
+) -> tauri::Result<Option<(Bounds, Bounds)>> {
+    let Some(saved) = saved else { return layout(main, None); };
+    let monitor = main.monitor_from_point(f64::from(saved.edge_x), f64::from(saved.y))?
+        .or(main.primary_monitor()?);
+    let Some(monitor) = monitor else { return Ok(None); };
+    let work = monitor.work_area();
+    let area = Bounds {
+        x: work.position.x,
+        y: work.position.y,
+        width: work.size.width,
+        height: work.size.height,
+    };
+    let x = if saved.left { area.x } else { area.x + area.width.saturating_sub(1) as i32 };
+    Ok(Some(dock_bounds(
+        area, main.outer_size()?, monitor.scale_factor(),
+        Some(PhysicalPosition::new(x, saved.y)),
     )))
 }
 
@@ -183,11 +240,12 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
     }
     let mut position = main.outer_position()?;
     if mode.observed_position != Some(position) && !main.is_maximized()? {
-        if let Some((snap, _)) = layout(&main, Some(position))? {
+        if let Some((snap, edge)) = layout(&main, Some(position))? {
             if position.x.abs_diff(snap.x) <= 28 {
                 let snapped = PhysicalPosition::new(snap.x, snap.y);
                 if snapped != position { main.set_position(snapped)?; }
                 position = snapped;
+                save_position(app, &mut mode, snap, edge);
             }
         }
     }
@@ -204,6 +262,7 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
             // Show the handle first so a failure cannot leave both windows hidden.
             place_handle(&handle, edge)?;
             main.hide()?;
+            save_position(app, &mut mode, snap, edge);
             mode.collapsed = true;
             mode.outside_since = None;
         }
@@ -239,8 +298,12 @@ pub fn set_edge_dock(app: AppHandle, enabled: bool, pinned: bool, always_on_top:
             mode.was_maximized = main.is_maximized()?;
             if mode.was_maximized { main.unmaximize()?; }
             mode.previous_position = Some(main.outer_position()?);
-            if let Some((panel, _)) = layout(&main, None)? {
-                main.set_position(PhysicalPosition::new(panel.x, panel.y))?;
+            mode.saved_position = read_position(&app);
+            if let Some((panel, edge)) = restore_layout(&main, mode.saved_position)? {
+                let position = PhysicalPosition::new(panel.x, panel.y);
+                main.set_position(position)?;
+                mode.observed_position = Some(position);
+                save_position(&app, &mut mode, panel, edge);
             }
         } else if !enabled && was_enabled {
             if mode.collapsed { main.show()?; }
