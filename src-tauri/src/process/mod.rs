@@ -14,6 +14,7 @@ pub enum RunningStatus {
 struct BrowserWindow {
     browser: BrowserType,
     app_id: Option<String>,
+    title: String,
     pid: u32,
     handle: isize,
 }
@@ -33,11 +34,8 @@ fn classify_windows(profiles: &[BrowserProfile], windows: &[BrowserWindow]) -> V
         let browser_windows: Vec<_> = windows.iter().filter(|w| w.browser == browser).collect();
         let mut unmatched = 0;
         for window in &browser_windows {
-            let matches: Vec<_> = candidates.iter().filter(|(_, profile)| {
-                window.app_id.as_deref().is_some_and(|id| matches_app_id(profile, id))
-            }).collect();
-            if let [(index, _)] = matches.as_slice() {
-                statuses[*index] = RunningStatus::Running;
+            if let Some(index) = match_window_profile(profiles, window) {
+                statuses[index] = RunningStatus::Running;
             } else {
                 unmatched += 1;
             }
@@ -95,12 +93,50 @@ fn matches_app_id(profile: &BrowserProfile, app_id: &str) -> bool {
         return false;
     };
     let suffix: String = format!(".{}.{}", directory.to_string_lossy(), profile.id)
-        .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').collect();
-    // A profile name made entirely of non-ASCII characters has no unique suffix.
+        .chars().filter(|c| c.is_alphanumeric() || matches!(*c, '.' | '_')).collect();
+    // Preserve Unicode and underscores so distinct directories keep distinct identities.
     if !suffix.ends_with('.') && id.ends_with(&suffix.to_ascii_lowercase()) {
         return true;
     }
+    let legacy_suffix = suffix.replace('_', "").to_ascii_lowercase();
+    if profile.id.is_ascii() && !legacy_suffix.ends_with('.') && id.ends_with(&legacy_suffix) {
+        return true;
+    }
     profile.id == "Default" && (id == "chrome" || id == "msedge")
+}
+
+fn match_window_profile(profiles: &[BrowserProfile], window: &BrowserWindow) -> Option<usize> {
+    let mut app_matches = profiles.iter().enumerate().filter(|(_, profile)| {
+        profile.browser == window.browser && window.app_id.as_deref()
+            .is_some_and(|id| matches_app_id(profile, id))
+    });
+    if let (Some((index, _)), None) = (app_matches.next(), app_matches.next()) {
+        return Some(index);
+    }
+
+    // Edge can encode a custom directory into an opaque AppUserModelID.
+    // Use the profile label from the browser's title suffix as a fallback.
+    if window.browser != BrowserType::Edge || window.app_id.as_deref()
+        .is_some_and(|id| id.to_ascii_lowercase().contains("._crx_"))
+    {
+        return None;
+    }
+    let (title, product) = window.title.rsplit_once(" - ")?;
+    if !matches!(product, "Microsoft Edge" | "Microsoft Edge Beta" |
+        "Microsoft Edge Dev" | "Microsoft Edge Canary")
+    {
+        return None;
+    }
+    let (page, name) = title.rsplit_once(" - ")?;
+    if page.is_empty() || name.is_empty() {
+        return None;
+    }
+    let mut named = profiles.iter().enumerate()
+        .filter(|(_, profile)| profile.browser == window.browser && profile.name == name);
+    match (named.next(), named.next()) {
+        (Some((index, profile)), None) if !profile.id.is_ascii() => Some(index),
+        _ => None,
+    }
 }
 
 #[cfg(not(windows))]
@@ -194,7 +230,8 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
             CoTaskMemFree(Some(text.0.cast()));
             string
         }).flatten();
-        Some(BrowserWindow { browser, app_id, pid, handle: window.0 as isize })
+        let handle = window.0 as isize;
+        Some(BrowserWindow { browser, app_id, title: read_window_title(handle), pid, handle })
     }).collect())
 }
 
@@ -224,14 +261,10 @@ fn candidates<'a>(
     let mut confirmed = Vec::new();
     let mut unknown = Vec::new();
     for window in windows.iter().filter(|window| window.browser == target.browser) {
-        let mut matches = profiles.iter().filter(|profile| {
-            profile.browser == target.browser && window.app_id.as_deref()
-                .is_some_and(|id| matches_app_id(profile, id))
-        });
-        match (matches.next(), matches.next()) {
-            (Some(profile), None) if profile.id == target.id => confirmed.push(window),
-            (Some(_), None) => {}
-            _ => unknown.push(window),
+        match match_window_profile(profiles, window) {
+            Some(index) if profiles[index].id == target.id => confirmed.push(window),
+            Some(_) => {}
+            None => unknown.push(window),
         }
     }
     (confirmed, unknown)
@@ -253,7 +286,7 @@ pub fn open_or_choose(profiles: &[BrowserProfile], target: &BrowserProfile) -> R
                 confirmed: is_confirmed,
                 windows: choices.into_iter().map(|window| WindowChoice {
                     id: window_id(window),
-                    title: window_title(window),
+                    title: window.title.clone(),
                 }).collect(),
             })
         }
@@ -273,15 +306,12 @@ pub fn focus_selected(
 }
 
 #[cfg(windows)]
-fn window_title(window: &BrowserWindow) -> String {
+fn read_window_title(handle: isize) -> String {
     use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowTextW};
     let mut text = [0u16; 512];
-    let length = unsafe { GetWindowTextW(HWND(window.handle as _), &mut text) };
+    let length = unsafe { GetWindowTextW(HWND(handle as _), &mut text) };
     if length > 0 { String::from_utf16_lossy(&text[..length as usize]) } else { "无标题窗口".into() }
 }
-
-#[cfg(not(windows))]
-fn window_title(_: &BrowserWindow) -> String { "无标题窗口".into() }
 
 #[cfg(windows)]
 fn focus_window(window: &BrowserWindow) -> Result<(), String> {
@@ -335,7 +365,7 @@ mod tests {
         };
         let profiles = [profile("Default"), profile("Profile 2"), profile("Profile 3")];
         let window = |handle, app_id: Option<&str>| BrowserWindow {
-            browser: BrowserType::Edge, app_id: app_id.map(str::to_owned), pid: 1, handle,
+            browser: BrowserType::Edge, app_id: app_id.map(str::to_owned), title: String::new(), pid: 1, handle,
         };
         let windows = [
             window(1, Some("MSEdge")),
@@ -349,6 +379,39 @@ mod tests {
         let (confirmed, unknown) = candidates(&windows, &profiles, &profiles[2]);
         assert!(confirmed.is_empty());
         assert_eq!(unknown.iter().map(|w| w.handle).collect::<Vec<_>>(), [4]);
+    }
+
+    #[test]
+    fn distinguishes_custom_chinese_edge_profiles() {
+        let profile = |id: &str, name: &str| BrowserProfile {
+            id: id.into(), name: name.into(), browser: BrowserType::Edge,
+            user_email: None, avatar_icon: None, path: format!("User Data/{id}"),
+        };
+        let mut profiles = [
+            profile("Default", "个人"), profile("Profile 2", "小号"),
+            profile("Profile_主账号", "主账号"), profile("Profile_大号", "大号"),
+        ];
+        let window = |handle, app_id: &str, title: &str| BrowserWindow {
+            browser: BrowserType::Edge, app_id: Some(app_id.into()), title: title.into(),
+            pid: 1, handle,
+        };
+        let windows = [
+            window(1, "MSEdge", "首页 - Microsoft Edge"),
+            window(2, "MSEdge.UserData.Profile2", "首页 - 小号 - Microsoft Edge"),
+            window(3, "MSEdge.UserData.Profile", "订单 - 主账号 - Microsoft Edge Beta"),
+            window(4, "MSEdge.OpaqueId", "店小秘--全部订单 和另外 2 个页面 - 大号 - Microsoft Edge Beta"),
+        ];
+        assert_eq!(classify_windows(&profiles, &windows), vec![RunningStatus::Running; 4]);
+        for index in [2, 3] {
+            let (confirmed, unknown) = candidates(&windows, &profiles, &profiles[index]);
+            assert_eq!(confirmed.iter().map(|w| w.handle).collect::<Vec<_>>(), [index as isize + 1]);
+            assert!(unknown.is_empty());
+        }
+        assert_eq!(match_window_profile(&profiles, &window(5, "MSEdge.UserData.Profile_大号", "")), Some(3));
+        assert_eq!(match_window_profile(&profiles, &window(6, "MSEdge.UserData.Profile", "订单 - Microsoft Edge Beta")), None);
+        assert_eq!(match_window_profile(&profiles, &window(7, "MSEdge._crx_sample", "订单 - 大号 - Microsoft Edge Beta")), None);
+        profiles[2].name = "大号".into();
+        assert_eq!(match_window_profile(&profiles, &windows[3]), None);
     }
 
     #[cfg(windows)]
