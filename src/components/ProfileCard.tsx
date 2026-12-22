@@ -1,5 +1,5 @@
 // Profile card component with toggle action menu
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut, openOrFocusProfile, focusProfileWindow, type ProfileWindowChoice } from '../lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -25,6 +25,7 @@ const browserNames: Record<BrowserType, string> = {
 
 interface ProfileCardProps {
   profile: ProfileWithStatus
+  sortHandle?: ReactNode
   onLaunched?: () => void
   onExported?: (path: string) => void
   onDeleted?: () => void
@@ -32,7 +33,7 @@ interface ProfileCardProps {
   onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
+export function ProfileCard({ profile, sortHandle, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
@@ -160,6 +161,7 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
 
   return (
     <div className="flex items-center gap-3 p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-colors">
+      {sortHandle}
       <button type="button" onClick={() => void handleOpen()}
         disabled={isOperating || opening} title="打开或切回此配置"
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left disabled:opacity-50">

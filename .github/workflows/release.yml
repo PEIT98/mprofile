@@ -28,6 +28,7 @@ jobs:
           workspaces: src-tauri -> target
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
+      - run: node --test scripts/test-profile-order.mjs
       - run: pnpm tauri build --bundles nsis
       - name: Verify app opens on Windows
         shell: pwsh
@@ -100,6 +101,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "兼容 Edge Beta 窗口标题中的隐藏字符及不同窗口标识，增加待确认窗口检测信息。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增账号拖拽排序，自动保存排列顺序，支持筛选列表排序和重命名后保留位置。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

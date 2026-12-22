@@ -12,7 +12,7 @@ import type { BrowserType } from './types/profile'
 type Page = 'home' | 'settings'
 
 function App() {
-  const { profiles, loading, error, refresh } = useProfiles()
+  const { profiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError } = useProfiles()
   const dock = useEdgeDock()
   const [currentPage, setCurrentPage] = useState<Page>('home')
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
@@ -147,7 +147,8 @@ function App() {
     try {
       setIsOperating(true)
       setOperationStatus('正在重命名…')
-      await renameProfile(browser.toLowerCase(), profileId, newName)
+      const newId = await renameProfile(browser.toLowerCase(), profileId, newName)
+      renameOrder(browser, profileId, newId)
       setOperationStatus(`已重命名为「${newName}」`)
       refresh()
       setTimeout(() => setOperationStatus(null), 3000)
@@ -236,7 +237,10 @@ function App() {
           />
         )}
 
+        {orderError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{orderError}</p>}
         <ProfileList
+          onReorder={reorder}
+          onForgetOrder={forgetOrder}
           profiles={profiles}
           loading={loading}
           error={error}

@@ -1,8 +1,9 @@
 // Profile list with search and browser filtering
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef, useEffect, type PointerEvent } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { ProfileCard } from './ProfileCard'
 import { SearchBar } from './SearchBar'
+import { profileKey } from '../lib/profileOrder'
 
 interface ProfileListProps {
   profiles: ProfileWithStatus[]
@@ -10,12 +11,45 @@ interface ProfileListProps {
   error: string | null
   selectedBrowser: BrowserType | 'all'
   onRefresh: () => void
+  onReorder: (visible: string[], from: string, to: string) => void
+  onForgetOrder: (key: string) => void
   isOperating?: boolean
   onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileList({ profiles, loading, error, selectedBrowser, onRefresh, isOperating, onRename }: ProfileListProps) {
+interface ProfileDrag {
+  key: string
+  pointerId: number
+  x: number
+  y: number
+}
+
+function dropTarget(grid: HTMLElement | null, x: number, y: number): string | null {
+  if (!grid || !grid.contains(document.elementFromPoint(x, y))) return null
+  const bounds = grid.getBoundingClientRect()
+  if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return null
+  let closest: string | null = null
+  let distance = Infinity
+  // Include the gaps between cards so dropping between rows works too.
+  for (const item of grid.querySelectorAll<HTMLElement>('[data-profile-key]')) {
+    const rect = item.getBoundingClientRect()
+    const dx = Math.max(rect.left - x, 0, x - rect.right)
+    const dy = Math.max(rect.top - y, 0, y - rect.bottom)
+    const nextDistance = dx * dx + dy * dy
+    if (nextDistance < distance) {
+      closest = item.dataset.profileKey ?? null
+      distance = nextDistance
+    }
+  }
+  return closest
+}
+
+export function ProfileList({ profiles, loading, error, selectedBrowser, onRefresh, onReorder, onForgetOrder, isOperating, onRename }: ProfileListProps) {
   const [search, setSearch] = useState('')
+  const grid = useRef<HTMLDivElement>(null)
+  const drag = useRef<ProfileDrag | null>(null)
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [hovered, setHovered] = useState<string | null>(null)
 
   const filtered = useMemo(() => {
     let result = profiles
@@ -37,6 +71,56 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
 
     return result
   }, [profiles, selectedBrowser, search])
+
+  const visibleKeys = filtered.map(profileKey)
+
+  function beginDrag(event: PointerEvent<HTMLButtonElement>, key: string) {
+    if (event.button !== 0 || drag.current || !grid.current || isOperating) return
+    event.preventDefault()
+    grid.current.setPointerCapture(event.pointerId)
+    drag.current = { key, pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+    setDragging(key)
+    setHovered(key)
+  }
+
+  function updateDrag(event: PointerEvent<HTMLDivElement>) {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    current.x = event.clientX
+    current.y = event.clientY
+    setHovered(dropTarget(grid.current, current.x, current.y))
+  }
+
+  function endDrag(event: PointerEvent<HTMLDivElement>, commit: boolean) {
+    const current = drag.current
+    if (!current || current.pointerId !== event.pointerId) return
+    const target = commit && !isOperating ? dropTarget(grid.current, event.clientX, event.clientY) : null
+    drag.current = null
+    setDragging(null)
+    setHovered(null)
+    if (grid.current?.hasPointerCapture(event.pointerId)) {
+      grid.current.releasePointerCapture(event.pointerId)
+    }
+    if (target) onReorder(visibleKeys, current.key, target)
+  }
+
+  useEffect(() => {
+    if (!dragging) return
+    let frame = 0
+    const scroll = () => {
+      const current = drag.current
+      if (!current) return
+      const threshold = Math.min(100, window.innerHeight / 4)
+      const delta = current.y < threshold ? -10 : current.y > window.innerHeight - threshold ? 10 : 0
+      if (delta) {
+        window.scrollBy(0, delta)
+        setHovered(dropTarget(grid.current, current.x, current.y))
+      }
+      frame = requestAnimationFrame(scroll)
+    }
+    frame = requestAnimationFrame(scroll)
+    return () => cancelAnimationFrame(frame)
+  }, [dragging])
 
   // Count for current browser filter
   const browserFilteredCount = selectedBrowser === 'all'
@@ -92,17 +176,55 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
           没有符合「{search.trim()}」的配置
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {filtered.map((profile) => (
-            <ProfileCard
-              key={`${profile.browser}-${profile.id}`}
-              profile={profile}
-              onLaunched={onRefresh}
-              onDeleted={onRefresh}
-              isOperating={isOperating}
-              onRename={onRename}
-            />
-          ))}
+        <div ref={grid}
+          data-dock-hold={dragging ? true : undefined}
+          className={`grid grid-cols-1 gap-3 md:grid-cols-2 ${dragging ? 'select-none cursor-grabbing' : ''}`}
+          onPointerMove={updateDrag}
+          onPointerUp={event => endDrag(event, true)}
+          onPointerCancel={event => endDrag(event, false)}
+          onLostPointerCapture={event => endDrag(event, false)}
+        >
+          {filtered.map((profile, index) => {
+            const key = profileKey(profile)
+            return (
+              <div key={key} data-profile-key={key}
+                className={`min-w-0 rounded-xl ${dragging === key ? 'opacity-50' :
+                  dragging && hovered === key ? 'ring-2 ring-blue-500 ring-offset-1' : ''}`}>
+                <ProfileCard
+                  profile={profile}
+                  onLaunched={onRefresh}
+                  onDeleted={() => {
+                    onForgetOrder(key)
+                    onRefresh()
+                  }}
+                  isOperating={isOperating}
+                  onRename={onRename}
+                  sortHandle={filtered.length > 1 && (
+                    <button type="button"
+                      className="shrink-0 -ml-1 px-1 py-2 rounded text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-grab active:cursor-grabbing touch-none"
+                      aria-label={`拖动排序：${profile.name}`}
+                      title="拖动排序（方向键也可移动）"
+                      disabled={isOperating}
+                      onPointerDown={event => beginDrag(event, key)}
+                      onKeyDown={event => {
+                        if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
+                        event.preventDefault()
+                        const offset = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1
+                        const target = visibleKeys[index + offset]
+                        if (target) onReorder(visibleKeys, key, target)
+                      }}
+                    >
+                      <svg className="h-5 w-4" viewBox="0 0 16 20" fill="currentColor" aria-hidden="true">
+                        <circle cx="5" cy="5" r="1.5" /><circle cx="11" cy="5" r="1.5" />
+                        <circle cx="5" cy="10" r="1.5" /><circle cx="11" cy="10" r="1.5" />
+                        <circle cx="5" cy="15" r="1.5" /><circle cx="11" cy="15" r="1.5" />
+                      </svg>
+                    </button>
+                  )}
+                />
+              </div>
+            )
+          })}
         </div>
       )}
 
