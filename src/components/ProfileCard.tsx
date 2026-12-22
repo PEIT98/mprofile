@@ -214,6 +214,20 @@ export function ProfileCard({ profile, onLaunched, onExported, onDeleted, isOper
               </button>
             ))}
           </div>
+          {!windowChoice.confirmed && (
+            <details className="mb-3 text-xs text-gray-500 dark:text-gray-400">
+              <summary className="cursor-pointer">检测信息（可复制）</summary>
+              <textarea readOnly rows={5} className="mt-2 w-full rounded border p-2 font-mono"
+                aria-label="窗口检测信息"
+                onFocus={event => event.currentTarget.select()}
+                value={JSON.stringify({
+                  profile: { id: profile.id, name: profile.name, browser: profile.browser },
+                  windows: windowChoice.windows,
+                }, null, 2).replace(/[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
+                  ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))}
+              />
+            </details>
+          )}
           <div className="flex justify-end gap-2">
             {!windowChoice.confirmed && (
               <button type="button" className="toolbar-button" disabled={opening}

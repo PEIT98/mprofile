@@ -182,7 +182,7 @@ export async function renameProfile(
 export type ProfileWindowChoice = {
   action: 'choose'
   confirmed: boolean
-  windows: { id: string; title: string }[]
+  windows: { id: string; title: string; app_id: string | null }[]
 }
 
 export async function openOrFocusProfile(browser: string, profileId: string) {

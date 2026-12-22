@@ -100,6 +100,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复同一 Edge 安装下中文配置的运行状态和窗口切换。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "兼容 Edge Beta 窗口标题中的隐藏字符及不同窗口标识，增加待确认窗口检测信息。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
