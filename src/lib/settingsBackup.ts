@@ -28,10 +28,14 @@ export function parseBackup(value: unknown): SettingsBackup {
     const p = value.dockPosition
     if (!isRecord(p) || typeof p.edge_x !== 'number' || typeof p.y !== 'number' ||
         !Number.isInteger(p.edge_x) || !Number.isInteger(p.y) ||
+        (p.attached !== undefined && typeof p.attached !== 'boolean') ||
+        (p.x !== undefined && (typeof p.x !== 'number' || !Number.isInteger(p.x) || Math.abs(p.x) > 100000)) ||
         Math.abs(p.edge_x) > 100000 || Math.abs(p.y) > 100000 || typeof p.left !== 'boolean') {
       throw new Error('备份中的吸附位置无效')
     }
     dockPosition = { edge_x: p.edge_x, y: p.y, left: p.left }
+    if (typeof p.attached === 'boolean') dockPosition.attached = p.attached
+    if (typeof p.x === 'number') dockPosition.x = p.x
   }
   return {
     format: 'mprofile-settings', version: 1,

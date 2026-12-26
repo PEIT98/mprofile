@@ -4,14 +4,16 @@ use std::{
     sync::{atomic::{AtomicBool, Ordering}, Mutex},
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
+const SNAP_DISTANCE: u32 = 28;
 const HIDE_DELAY: Duration = Duration::from_millis(500);
 const HANDLE_LABEL: &str = "edge-handle";
 
 #[derive(Default)]
 pub struct Dock {
     active: AtomicBool,
+    initialized: AtomicBool,
     mode: Mutex<Mode>,
 }
 
@@ -21,8 +23,9 @@ struct Mode {
     held: bool,
     collapsed: bool,
     outside_since: Option<Instant>,
-    previous_position: Option<PhysicalPosition<i32>>,
-    was_maximized: bool,
+    attached: bool,
+    always_on_top: bool,
+    observed_size: Option<PhysicalSize<u32>>,
     observed_position: Option<PhysicalPosition<i32>>,
     saved_position: Option<DockPosition>,
 }
@@ -32,7 +35,13 @@ pub struct DockPosition {
     edge_x: i32,
     y: i32,
     left: bool,
+    #[serde(default = "legacy_attached")]
+    attached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    x: Option<i32>,
 }
+
+fn legacy_attached() -> bool { true }
 
 fn position_file(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(app.path().app_config_dir()?.join("dock-position.json"))
@@ -43,8 +52,12 @@ fn read_position(app: &AppHandle) -> Option<DockPosition> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn save_position(app: &AppHandle, mode: &mut Mode, panel: Bounds, edge: Bounds) {
-    let position = DockPosition { edge_x: edge.x, y: panel.y, left: panel.x == edge.x };
+fn save_position(app: &AppHandle, mode: &mut Mode, panel: Bounds, edge: Option<Bounds>) {
+    let position = DockPosition {
+        x: Some(panel.x), y: panel.y, attached: edge.is_some(),
+        edge_x: edge.map_or(panel.x, |handle| handle.x),
+        left: edge.is_some_and(|handle| panel.x == handle.x),
+    };
     if mode.saved_position == Some(position) { return; }
     let save = || -> Result<(), Box<dyn std::error::Error>> {
         let path = position_file(app)?;
@@ -139,6 +152,27 @@ fn restore_layout(
     )))
 }
 
+fn restore_floating(main: &WebviewWindow, saved: DockPosition) -> tauri::Result<()> {
+    let x = saved.x.unwrap_or(saved.edge_x);
+    let Some(monitor) = main.monitor_from_point(f64::from(x), f64::from(saved.y))?
+        .or(main.primary_monitor()?) else { return Ok(()); };
+    let work = monitor.work_area();
+    let size = main.outer_size()?;
+    let right = work.position.x + work.size.width.saturating_sub(size.width) as i32;
+    let bottom = work.position.y + work.size.height.saturating_sub(size.height) as i32;
+    main.set_position(PhysicalPosition::new(x.clamp(work.position.x, right), saved.y.clamp(work.position.y, bottom)))
+}
+
+fn change_attachment(main: &WebviewWindow, mode: &mut Mode, attached: bool) -> tauri::Result<()> {
+    if mode.attached != attached {
+        main.set_always_on_top(attached || mode.always_on_top)?;
+        mode.attached = attached;
+        mode.outside_since = None;
+        let _ = main.emit("mprofile-dock-attached", attached);
+    }
+    Ok(())
+}
+
 fn raise_without_focus(main: &WebviewWindow) {
     #[cfg(windows)]
     {
@@ -200,7 +234,7 @@ fn owned_dialog_visible(main: &WebviewWindow) -> bool {
 
 fn update(app: &AppHandle) -> tauri::Result<()> {
     let dock = app.state::<Dock>();
-    if !dock.active.load(Ordering::Relaxed) { return Ok(()); }
+    let enabled = dock.active.load(Ordering::Relaxed);
     let Some(main) = app.get_webview_window("main") else { return Ok(()); };
     let Some(handle) = app.get_webview_window(HANDLE_LABEL) else { return Ok(()); };
     let Ok(mut mode) = dock.mode.lock() else { return Ok(()); };
@@ -211,6 +245,11 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
 
+    if main.is_maximized()? || main.is_fullscreen()? {
+        mode.outside_since = None;
+        if handle.is_visible()? { handle.hide()?; }
+        return Ok(());
+    }
     let pointer = main.cursor_position()?;
     let visible = main.is_visible()?;
     if mode.collapsed && !visible {
@@ -239,18 +278,31 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
     let mut position = main.outer_position()?;
-    if mode.observed_position != Some(position) && !main.is_maximized()? {
-        if let Some((snap, edge)) = layout(&main, Some(position))? {
-            if position.x.abs_diff(snap.x) <= 28 {
-                let snapped = PhysicalPosition::new(snap.x, snap.y);
-                if snapped != position { main.set_position(snapped)?; }
-                position = snapped;
-                save_position(app, &mut mode, snap, edge);
-            }
-        }
-    }
-    mode.observed_position = Some(position);
     let size = main.outer_size()?;
+    let moved = mode.observed_position != Some(position);
+    let resized = mode.observed_size != Some(size);
+    if moved || resized {
+        mode.outside_since = None;
+        // Only a move can engage snapping. Resizing a floating window or ticking
+        // the preference does not by itself attach or hide the window.
+        let candidate = if enabled && (moved || mode.attached) {
+            layout(&main, Some(position))?.filter(|(panel, _)| position.x.abs_diff(panel.x) <= SNAP_DISTANCE)
+        } else { None };
+        if let Some((snap, edge)) = candidate {
+            let snapped = PhysicalPosition::new(snap.x, snap.y);
+            if snapped != position { main.set_position(snapped)?; }
+            position = snapped;
+            change_attachment(&main, &mut mode, true)?;
+            save_position(app, &mut mode, snap, Some(edge));
+        } else {
+            change_attachment(&main, &mut mode, false)?;
+            if handle.is_visible()? { handle.hide()?; }
+            save_position(app, &mut mode, Bounds { x: position.x, y: position.y, width: size.width, height: size.height }, None);
+        }
+        mode.observed_position = Some(position);
+        mode.observed_size = Some(size);
+    }
+    if !enabled || !mode.attached { return Ok(()); }
     let panel = Bounds { x: position.x, y: position.y, width: size.width, height: size.height };
     if mode.pinned || mode.held || panel.contains(pointer.x, pointer.y) || owned_dialog_visible(&main) {
         mode.outside_since = None;
@@ -258,11 +310,16 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
     }
     if mode.outside_since.get_or_insert_with(Instant::now).elapsed() >= HIDE_DELAY {
         if let Some((snap, edge)) = layout(&main, Some(position))? {
-            main.set_position(PhysicalPosition::new(snap.x, snap.y))?;
+            // Do not pull a newly detached window back to an edge.
+            if snap.x != position.x || main.outer_position()? != position || dragging() {
+                mode.outside_since = None;
+                mode.observed_position = None;
+                return Ok(());
+            }
             // Show the handle first so a failure cannot leave both windows hidden.
             place_handle(&handle, edge)?;
             main.hide()?;
-            save_position(app, &mut mode, snap, edge);
+            save_position(app, &mut mode, snap, Some(edge));
             mode.collapsed = true;
             mode.outside_since = None;
         }
@@ -272,8 +329,9 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(100));
-        if !app.state::<Dock>().active.load(Ordering::Relaxed) { continue; }
+        let active = app.state::<Dock>().active.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(if active { 100 } else { 300 }));
+        if !app.state::<Dock>().initialized.load(Ordering::Relaxed) { continue; }
         let (done, finished) = std::sync::mpsc::channel();
         let on_main = app.clone();
         if app.run_on_main_thread(move || {
@@ -286,40 +344,50 @@ pub fn start(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn set_edge_dock(app: AppHandle, enabled: bool, pinned: bool, always_on_top: Option<bool>) -> Result<(), String> {
-    let result = || -> tauri::Result<()> {
+pub fn set_edge_dock(app: AppHandle, enabled: bool, pinned: bool, always_on_top: Option<bool>, restore: Option<bool>) -> Result<bool, String> {
+    let result = || -> tauri::Result<bool> {
         let dock = app.state::<Dock>();
-        let Some(main) = app.get_webview_window("main") else { return Ok(()); };
-        let Some(handle) = app.get_webview_window(HANDLE_LABEL) else { return Ok(()); };
-        let Ok(mut mode) = dock.mode.lock() else { return Ok(()); };
+        let Some(main) = app.get_webview_window("main") else { return Ok(false); };
+        let Some(handle) = app.get_webview_window(HANDLE_LABEL) else { return Ok(false); };
+        let Ok(mut mode) = dock.mode.lock() else { return Ok(false); };
         let was_enabled = dock.active.load(Ordering::Relaxed);
-        if enabled && !was_enabled {
-            // Restoring first prevents the dock from inheriting a maximized window.
-            mode.was_maximized = main.is_maximized()?;
-            if mode.was_maximized { main.unmaximize()?; }
-            mode.previous_position = Some(main.outer_position()?);
-            mode.saved_position = read_position(&app);
-            if let Some((panel, edge)) = restore_layout(&main, mode.saved_position)? {
-                let position = PhysicalPosition::new(panel.x, panel.y);
-                main.set_position(position)?;
-                mode.observed_position = Some(position);
-                save_position(&app, &mut mode, panel, edge);
-            }
-        } else if !enabled && was_enabled {
+        let restoring = restore.unwrap_or(false);
+        mode.always_on_top = always_on_top.unwrap_or(false);
+        if restoring || enabled != was_enabled {
             if mode.collapsed { main.show()?; }
-            handle.hide()?;
-            if let Some(position) = mode.previous_position.take() {
-                main.set_position(position)?;
-            }
-            if mode.was_maximized { main.maximize()?; }
+            if handle.is_visible()? { handle.hide()?; }
             mode.collapsed = false;
+            mode.attached = false;
+            if restoring {
+                mode.saved_position = read_position(&app);
+                if let Some(saved) = mode.saved_position {
+                    if enabled && saved.attached {
+                        if let Some((panel, edge)) = restore_layout(&main, Some(saved))? {
+                            main.set_position(PhysicalPosition::new(panel.x, panel.y))?;
+                            mode.attached = true;
+                            save_position(&app, &mut mode, panel, Some(edge));
+                        }
+                    } else if saved.x.is_some() || !saved.attached {
+                        restore_floating(&main, saved)?;
+                    }
+                }
+            }
+            let position = main.outer_position()?;
+            let size = main.outer_size()?;
+            mode.observed_position = Some(position);
+            mode.observed_size = Some(size);
+            if !mode.attached && !main.is_maximized()? && !main.is_minimized()? {
+                save_position(&app, &mut mode, Bounds { x: position.x, y: position.y, width: size.width, height: size.height }, None);
+            }
         }
-        main.set_always_on_top(enabled || always_on_top.unwrap_or(false))?;
-        if enabled || always_on_top.unwrap_or(false) { raise_without_focus(&main); }
+        let top = mode.attached || mode.always_on_top;
+        main.set_always_on_top(top)?;
+        if top { raise_without_focus(&main); }
         mode.pinned = pinned;
         mode.outside_since = None;
         dock.active.store(enabled, Ordering::Relaxed);
-        Ok(())
+        dock.initialized.store(true, Ordering::Relaxed);
+        Ok(mode.attached)
     };
     result().map_err(|error| error.to_string())
 }
@@ -338,7 +406,7 @@ pub fn restore_saved_dock_position(app: AppHandle, position: Option<DockPosition
     }
     let path = position_file(&app).map_err(|e| e.to_string())?;
     if let Some(position) = position {
-        if position.edge_x.unsigned_abs() > 100_000 || position.y.unsigned_abs() > 100_000 {
+        if position.edge_x.unsigned_abs() > 100_000 || position.y.unsigned_abs() > 100_000 || position.x.is_some_and(|x| x.unsigned_abs() > 100_000) {
             return Err("备份中的吸附位置超出有效范围。".to_string());
         }
         fs::create_dir_all(path.parent().ok_or("无配置目录")?).map_err(|e| e.to_string())?;

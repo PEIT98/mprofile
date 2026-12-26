@@ -232,7 +232,7 @@ function App() {
                 ))}
               </div>
             </details>
-            {dock.enabled && (
+            {dock.enabled && dock.attached && (
               <button className="toolbar-button" type="button" aria-pressed={dock.pinned}
                 disabled={dock.busy} onClick={() => void dock.togglePinned()}>
                 {dock.pinned ? '取消固定' : '固定面板'}

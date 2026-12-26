@@ -76,9 +76,9 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
               onChange={event => void dock.setEnabled(event.target.checked)} />
           </label>
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            拖动标题栏靠近屏幕左侧或右侧即可吸附，可上下调整位置。移到灰色窄边展开，移开后约半秒收回。
+            拖到屏幕左侧或右侧才会吸附，拖离边缘即可解除。重启后恢复上次位置和吸附状态。
           </p>
-          {dock.enabled && (
+          {dock.enabled && dock.attached && (
             <button type="button" className="toolbar-button mt-3"
               aria-pressed={dock.pinned} disabled={dock.busy} onClick={() => void dock.togglePinned()}>
               {dock.pinned ? '取消固定' : '固定面板'}

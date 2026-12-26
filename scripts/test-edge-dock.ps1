@@ -56,6 +56,7 @@ try {
     $settings = Find-Control $main '设置' $types::Button
     $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-Until { $null -ne (Find-Control $main '贴边自动隐藏' $types::CheckBox) } 'Dock checkbox was not found.'
+    if ($env:MPROFILE_DOCK_ONLY -ne '1') {
     $startup = Find-Control $main '开机自启' $types::CheckBox
     if ($null -eq $startup) { throw 'Startup checkbox was not found.' }
     $startupToggle = $startup.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
@@ -72,6 +73,7 @@ try {
         $null -eq ([Microsoft.Win32.Registry]::GetValue($runKey, 'mprofile', $null))
     } 'Windows startup entry was not removed.'
 
+    }
     $originalPanel = [DockWindow+Rect]::new()
     [void][DockWindow]::GetWindowRect($main, [ref] $originalPanel)
     $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -83,7 +85,18 @@ try {
 
     $handle = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile 贴边触发区')
     if ($handle -eq [IntPtr]::Zero) { throw 'Dock handle was not found.' }
-    Wait-Until { [DockWindow]::IsWindowVisible($handle) -and -not [DockWindow]::IsWindowVisible($main) } 'Dock did not initially collapse.'
+    Start-Sleep -Milliseconds 1100
+    $unchanged = [DockWindow+Rect]::new()
+    [void][DockWindow]::GetWindowRect($main, [ref] $unchanged)
+    if (-not [DockWindow]::IsWindowVisible($main) -or [DockWindow]::IsWindowVisible($handle) -or
+        $unchanged.Left -ne $originalPanel.Left -or $unchanged.Top -ne $originalPanel.Top) {
+        throw 'Checking the feature moved or hid the ordinary window.'
+    }
+    Write-Host 'Enabling snapping left the floating window untouched.'
+    if (-not [DockWindow]::MoveWindow($main, ($workArea.Right - 620 - 12), 24, 620, 510, $true)) {
+        throw 'Could not move the panel near the right edge.'
+    }
+    Wait-Until { [DockWindow]::IsWindowVisible($handle) -and -not [DockWindow]::IsWindowVisible($main) } 'Dock did not collapse near the right edge.'
     for ($cycle = 1; $cycle -le 2; $cycle++) {
         $bounds = [DockWindow+Rect]::new()
         if (-not [DockWindow]::GetWindowRect($handle, [ref] $bounds)) { throw 'Dock bounds are unavailable.' }
@@ -137,7 +150,35 @@ try {
         [DockWindow]::IsWindowVisible($main) -and
             [DockWindow]::GetWindowRect($main, [ref] $actual) -and $actual.Left -eq 0 -and $actual.Top -eq $restoredTop
     } 'Dock did not restore the saved vertical position after restarting.'
-    Write-Host 'Windows startup registration and dock position restoration passed.'
+    Write-Host 'Docked position restored.'
+    $floatX = [int](($workArea.Width - 620) / 2)
+    if (-not [DockWindow]::MoveWindow($main, $floatX, 0, 620, 510, $true)) {
+        throw 'Could not detach the panel.'
+    }
+    [void][DockWindow]::SetCursorPos(1, 1)
+    Start-Sleep -Milliseconds 1350
+    $floating = [DockWindow+Rect]::new()
+    [void][DockWindow]::GetWindowRect($main, [ref] $floating)
+    if (-not [DockWindow]::IsWindowVisible($main) -or [DockWindow]::IsWindowVisible($handle) -or
+        $floating.Left -ne $floatX -or $floating.Top -ne 0 -or ([DockWindow]::GetWindowLong($main, -20) -band 8) -ne 0) {
+        throw 'Detached panel was moved, hidden or left topmost.'
+    }
+    Stop-Process -Id $app.Id
+    $app.WaitForExit()
+    $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
+    Wait-Until {
+        $main = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile · 浏览器多开管理')
+        $actual = [DockWindow+Rect]::new()
+        [DockWindow]::IsWindowVisible($main) -and [DockWindow]::GetWindowRect($main, [ref] $actual) -and
+            $actual.Left -eq $floatX -and $actual.Top -eq 0
+    } 'Detached panel was not restored in its saved position.'
+    Start-Sleep -Milliseconds 1150
+    $main = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile · 浏览器多开管理')
+    $handle = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile 贴边触发区')
+    if (-not [DockWindow]::IsWindowVisible($main) -or [DockWindow]::IsWindowVisible($handle)) {
+        throw 'Floating window collapsed after restarting.'
+    }
+    Write-Host 'Restored floating state after restart and remained visible away from edges.'
 } finally {
     if (-not $app.HasExited) { Stop-Process -Id $app.Id }
 }

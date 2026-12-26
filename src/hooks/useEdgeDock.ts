@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { listen } from '@tauri-apps/api/event'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 export interface EdgeDockSettings {
@@ -7,7 +8,7 @@ export interface EdgeDockSettings {
   alwaysOnTop: boolean
 }
 
-export interface DockPosition { edge_x: number; y: number; left: boolean }
+export interface DockPosition { edge_x: number; y: number; left: boolean; attached?: boolean; x?: number }
 const settingsKey = 'mprofile.edgeDock'
 
 function readSettings(): EdgeDockSettings {
@@ -21,17 +22,28 @@ function readSettings(): EdgeDockSettings {
 
 export function useEdgeDock() {
   const [settings, setSettings] = useState(readSettings)
+  const [attached, setAttached] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     if (!isTauri()) return
     const saved = readSettings()
-    if (saved.enabled || saved.alwaysOnTop) {
-      void invoke('set_edge_dock', { ...saved }).catch(err => {
-        setError(String(err))
-        setSettings({ ...saved, enabled: false, alwaysOnTop: false })
-      })
+    let disposed = false
+    const subscription = listen<boolean>('mprofile-dock-attached', event => {
+      if (!disposed) setAttached(event.payload)
+    })
+    void subscription.catch(err => { if (!disposed) setError(String(err)) })
+    void invoke<boolean>('set_edge_dock', { ...saved, restore: true }).then(result => {
+      if (!disposed) setAttached(result)
+    }).catch(err => {
+      if (disposed) return
+      setError(String(err))
+      setSettings({ ...saved, enabled: false, alwaysOnTop: false })
+    })
+    return () => {
+      disposed = true
+      void subscription.then(unlisten => unlisten()).catch(() => {})
     }
   }, [])
 
@@ -39,7 +51,7 @@ export function useEdgeDock() {
     if (!settings.enabled || !isTauri()) return
     let lastHold: boolean | undefined
     const updateHold = () => {
-      const hold = Boolean(document.querySelector('[data-dock-hold], details.toolbar-menu[open], [data-dock-menu][aria-expanded="true"]'))
+      const hold = Boolean(document.querySelector('[data-dock-hold]:not(dialog), dialog[data-dock-hold][open], details.toolbar-menu[open], [data-dock-menu][aria-expanded="true"]'))
       if (lastHold === hold) return
       lastHold = hold
       void invoke('hold_edge_dock', { hold }).catch(console.error)
@@ -64,7 +76,7 @@ export function useEdgeDock() {
     setError('')
     try {
       if (!isTauri()) throw new Error('请在 Windows 桌面版中使用贴边功能')
-      await invoke('set_edge_dock', { ...next })
+      setAttached(await invoke<boolean>('set_edge_dock', { ...next, restore: false }))
       setSettings(next)
       localStorage.setItem(settingsKey, JSON.stringify(next))
     } catch (err) {
@@ -79,9 +91,9 @@ export function useEdgeDock() {
     if (!isTauri()) throw new Error('请在桌面版恢复配置')
     setBusy(true)
     try {
-      await invoke('set_edge_dock', { enabled: false, pinned: false, alwaysOnTop: false })
+      setAttached(await invoke<boolean>('set_edge_dock', { enabled: false, pinned: false, alwaysOnTop: false, restore: false }))
       await invoke('restore_saved_dock_position', { position })
-      await invoke('set_edge_dock', { ...next })
+      setAttached(await invoke<boolean>('set_edge_dock', { ...next, restore: true }))
       localStorage.setItem(settingsKey, JSON.stringify(next))
       setSettings(next)
       setError('')
@@ -92,7 +104,7 @@ export function useEdgeDock() {
   }
 
   return {
-    ...settings, restoreSettings,
+    ...settings, attached, restoreSettings,
     error,
     busy,
     setEnabled: (enabled: boolean) => change({ ...settings, enabled, pinned: enabled && settings.pinned }),
