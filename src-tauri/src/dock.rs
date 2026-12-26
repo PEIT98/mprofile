@@ -28,7 +28,7 @@ struct Mode {
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
-struct DockPosition {
+pub struct DockPosition {
     edge_x: i32,
     y: i32,
     left: bool,
@@ -322,6 +322,38 @@ pub fn set_edge_dock(app: AppHandle, enabled: bool, pinned: bool, always_on_top:
         Ok(())
     };
     result().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn get_saved_dock_position(app: AppHandle) -> Option<DockPosition> {
+    read_position(&app)
+}
+
+#[tauri::command]
+pub fn restore_saved_dock_position(app: AppHandle, position: Option<DockPosition>) -> Result<(), String> {
+    let dock = app.state::<Dock>();
+    let mut mode = dock.mode.lock().map_err(|_| "贴边状态不可用".to_string())?;
+    if dock.active.load(Ordering::Relaxed) {
+        return Err("请先关闭贴边功能再恢复位置。".to_string());
+    }
+    let path = position_file(&app).map_err(|e| e.to_string())?;
+    if let Some(position) = position {
+        if position.edge_x.unsigned_abs() > 100_000 || position.y.unsigned_abs() > 100_000 {
+            return Err("备份中的吸附位置超出有效范围。".to_string());
+        }
+        fs::create_dir_all(path.parent().ok_or("无配置目录")?).map_err(|e| e.to_string())?;
+        let temp = path.with_extension("tmp");
+        fs::write(&temp, serde_json::to_vec(&position).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+    } else {
+        match fs::remove_file(&path) {
+            Ok(()) => {},
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    mode.saved_position = position;
+    Ok(())
 }
 
 #[tauri::command]

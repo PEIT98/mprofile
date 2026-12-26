@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
-interface EdgeDockSettings {
+export interface EdgeDockSettings {
   enabled: boolean
   pinned: boolean
   alwaysOnTop: boolean
 }
 
+export interface DockPosition { edge_x: number; y: number; left: boolean }
 const settingsKey = 'mprofile.edgeDock'
 
 function readSettings(): EdgeDockSettings {
@@ -73,8 +74,25 @@ export function useEdgeDock() {
     }
   }
 
+  async function restoreSettings(next: EdgeDockSettings, position: DockPosition | null) {
+    if (busy) throw new Error('贴边设置正在修改，请稍后再试')
+    if (!isTauri()) throw new Error('请在桌面版恢复配置')
+    setBusy(true)
+    try {
+      await invoke('set_edge_dock', { enabled: false, pinned: false, alwaysOnTop: false })
+      await invoke('restore_saved_dock_position', { position })
+      await invoke('set_edge_dock', { ...next })
+      localStorage.setItem(settingsKey, JSON.stringify(next))
+      setSettings(next)
+      setError('')
+    } catch (err) {
+      setError(String(err))
+      throw err
+    } finally { setBusy(false) }
+  }
+
   return {
-    ...settings,
+    ...settings, restoreSettings,
     error,
     busy,
     setEnabled: (enabled: boolean) => change({ ...settings, enabled, pinned: enabled && settings.pinned }),

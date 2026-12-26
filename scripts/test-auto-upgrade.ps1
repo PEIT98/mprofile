@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:RUNNER_TEMP ("mprofile-upgrade-" + [guid]::NewGuid().ToString('N'))
 $installDir = Join-Path $root 'installed'
 $exe = Join-Path $installDir 'mprofile.exe'
-$previousInstaller = Join-Path $root 'mprofile_0.1.24_x64-setup.exe'
+$previousInstaller = Join-Path $root 'mprofile_0.1.25_x64-setup.exe'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\mprofile'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $marker = Join-Path $env:LOCALAPPDATA ('com.mprofile.app\upgrade-test-' + [guid]::NewGuid().ToString('N') + '.txt')
@@ -30,19 +30,19 @@ if (Test-Path -LiteralPath $uninstallKey) {
 }
 try {
     New-Item -ItemType Directory -Path $root -Force | Out-Null
-    gh release download v0.1.24-zh --repo $env:GITHUB_REPOSITORY --pattern 'mprofile_0.1.24_x64-setup.exe' --dir $root
+    gh release download v0.1.25-zh --repo $env:GITHUB_REPOSITORY --pattern 'mprofile_0.1.25_x64-setup.exe' --dir $root
     if ($LASTEXITCODE -ne 0) { throw 'Unable to download the previous release.' }
     # /D must be the final argument. Exercise restoration of a non-default path.
     $setup = Start-Process -FilePath $previousInstaller -ArgumentList @('/S', '/NS', "/D=$installDir") -PassThru
     $ownsInstall = $true
     Wait-Setup $setup 'Previous version installation'
-    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne '0.1.24') {
-        throw 'Expected previous version 0.1.24.'
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).DisplayVersion -ne '0.1.25') {
+        throw 'Expected previous version 0.1.25.'
     }
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Previous executable not installed.' }
 
     $runValue = '"' + $exe + '"'
-    if (-not (Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
+    New-Item -Path $runKey -Force | Out-Null
     Set-ItemProperty -LiteralPath $runKey -Name 'mprofile' -Value $runValue
     New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force | Out-Null
     Set-Content -LiteralPath $marker -Value 'preserve existing application data'

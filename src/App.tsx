@@ -5,6 +5,9 @@ import { CreateProfileModal } from './components/CreateProfileModal'
 import { SettingsPage } from './components/SettingsPage'
 import { useEdgeDock } from './hooks/useEdgeDock'
 import { useProfiles } from './hooks/useProfiles'
+import { useOrganization } from './hooks/useOrganization'
+import { useAppUpdate } from './hooks/useAppUpdate'
+import { profileKey } from './lib/profileOrder'
 import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles, importAllProfiles, launchProfile, renameProfile } from './lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
 import type { BrowserType } from './types/profile'
@@ -12,7 +15,10 @@ import type { BrowserType } from './types/profile'
 type Page = 'home' | 'settings'
 
 function App() {
-  const { profiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError } = useProfiles()
+  const profileState = useProfiles()
+  const { profiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError } = profileState
+  const organization = useOrganization()
+  const update = useAppUpdate()
   const dock = useEdgeDock()
   const [currentPage, setCurrentPage] = useState<Page>('home')
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
@@ -168,6 +174,7 @@ function App() {
       setOperationStatus('正在重命名…')
       const newId = await renameProfile(browser.toLowerCase(), profileId, newName)
       renameOrder(browser, profileId, newId)
+      try { organization.renameAccount(profileKey({ browser, id: profileId }), profileKey({ browser, id: newId })) } catch { /* show organization save error */ }
       setOperationStatus(`已重命名为「${newName}」`)
       refresh()
       setTimeout(() => setOperationStatus(null), 3000)
@@ -181,7 +188,7 @@ function App() {
 
   // Render Settings page
   if (currentPage === 'settings') {
-    return <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} />
+    return <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} organization={organization} profiles={profileState} update={update} />
   }
 
   return (
@@ -229,7 +236,7 @@ function App() {
                 {dock.pinned ? '取消固定' : '固定面板'}
               </button>
             )}
-            <button className="toolbar-button" onClick={() => setCurrentPage('settings')}>设置</button>
+            <button className="toolbar-button" onClick={() => setCurrentPage('settings')}>设置{update.available && <span className="ml-1 inline-block h-2 w-2 rounded-full bg-blue-600" title="有可用更新" />}</button>
           </div>
         </div>
         {operationStatus && (
@@ -259,7 +266,8 @@ function App() {
         {orderError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{orderError}</p>}
         <ProfileList
           onReorder={reorder}
-          onForgetOrder={forgetOrder}
+          onForgetOrder={key => { forgetOrder(key); try { organization.forgetAccount(key) } catch { /* shown on list */ } }}
+          organization={organization}
           profiles={profiles}
           loading={loading}
           error={error}

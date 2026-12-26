@@ -4,9 +4,13 @@ import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { ProfileCard } from './ProfileCard'
 import { SearchBar } from './SearchBar'
 import { profileKey } from '../lib/profileOrder'
+import { defaultStyle } from '../lib/organization'
+import type { useOrganization } from '../hooks/useOrganization'
+import { AppearanceModal, GroupManager } from './ProfileOrganization'
 
 interface ProfileListProps {
   profiles: ProfileWithStatus[]
+  organization: ReturnType<typeof useOrganization>
   loading: boolean
   error: string | null
   selectedBrowser: BrowserType | 'all'
@@ -44,8 +48,12 @@ function dropTarget(grid: HTMLElement | null, x: number, y: number): string | nu
   return closest
 }
 
-export function ProfileList({ profiles, loading, error, selectedBrowser, onRefresh, onReorder, onForgetOrder, isOperating, onRename }: ProfileListProps) {
+export function ProfileList({ profiles, organization, loading, error, selectedBrowser, onRefresh, onReorder, onForgetOrder, isOperating, onRename }: ProfileListProps) {
   const [search, setSearch] = useState('')
+  const [showGroups, setShowGroups] = useState(false)
+  const [editingProfile, setEditingProfile] = useState<ProfileWithStatus | null>(null)
+  const groupOf = (key: string) => organization.value.accounts[key]?.groupId ?? null
+
   const grid = useRef<HTMLDivElement>(null)
   const drag = useRef<ProfileDrag | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
@@ -72,7 +80,24 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
     return result
   }, [profiles, selectedBrowser, search])
 
-  const visibleKeys = filtered.map(profileKey)
+  const sections = [
+    ...organization.value.groups.map(group => ({ id: group.id, name: group.name, collapsed: group.collapsed && !search.trim(), profiles: filtered.filter(p => groupOf(profileKey(p)) === group.id) })),
+    { id: null, name: '未分组', collapsed: false, profiles: filtered.filter(p => !groupOf(profileKey(p))) },
+  ].filter(section => section.profiles.length || (section.id && selectedBrowser === 'all' && !search.trim()))
+  const visibleKeys = filtered.filter(p => sections.some(s => !s.collapsed && s.id === groupOf(profileKey(p)))).map(profileKey)
+  const moveProfile = (from: string, target: string) => {
+    const fromGroup = groupOf(from)
+    const targetGroup = groupOf(target)
+    if (from === target) return
+    try {
+      if (fromGroup !== targetGroup) {
+        organization.setStyle(from, { ...(organization.value.accounts[from] ?? defaultStyle), groupId: targetGroup })
+        onReorder(visibleKeys, from, target)
+      } else {
+        onReorder(visibleKeys.filter(key => groupOf(key) === fromGroup), from, target)
+      }
+    } catch { /* Hook exposes a persistence error. */ }
+  }
 
   function beginDrag(event: PointerEvent<HTMLButtonElement>, key: string) {
     if (event.button !== 0 || drag.current || !grid.current || isOperating) return
@@ -101,7 +126,7 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
     if (grid.current?.hasPointerCapture(event.pointerId)) {
       grid.current.releasePointerCapture(event.pointerId)
     }
-    if (target) onReorder(visibleKeys, current.key, target)
+    if (target) moveProfile(current.key, target)
   }
 
   useEffect(() => {
@@ -155,6 +180,7 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
         <div className="flex-1">
           <SearchBar value={search} onChange={setSearch} />
         </div>
+        <button type="button" className="toolbar-button shrink-0" onClick={() => setShowGroups(true)} disabled={isOperating}>分组</button>
         <button
           onClick={onRefresh}
           className="p-2 text-gray-600 hover:text-blue-600 dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
@@ -178,13 +204,26 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
       ) : (
         <div ref={grid}
           data-dock-hold={dragging ? true : undefined}
-          className={`grid grid-cols-1 gap-3 md:grid-cols-2 ${dragging ? 'select-none cursor-grabbing' : ''}`}
+          className={`space-y-4 ${dragging ? 'select-none cursor-grabbing' : ''}`}
           onPointerMove={updateDrag}
           onPointerUp={event => endDrag(event, true)}
           onPointerCancel={event => endDrag(event, false)}
           onLostPointerCapture={event => endDrag(event, false)}
         >
-          {filtered.map((profile, index) => {
+          {sections.map(section => (
+            <section key={section.id ?? 'ungrouped'} className="space-y-2">
+              {(organization.value.groups.length > 0 || section.id) && (
+                <div className="flex items-center justify-between gap-2">
+                  {section.id ? <button type="button" className="flex min-w-0 items-center gap-2 rounded-md px-1 py-1 text-sm font-semibold text-gray-700 dark:text-gray-200"
+                    aria-expanded={!section.collapsed} onClick={() => { try { organization.toggleGroup(section.id!) } catch { /* error is shown */ } }}>
+                    <span aria-hidden="true">{section.collapsed ? '▸' : '▾'}</span><span className="truncate">{section.name}</span>
+                    <span className="text-xs font-normal text-gray-500">({section.profiles.length})</span>
+                  </button> : <span className="px-1 text-sm text-gray-600 dark:text-gray-400">{section.name} ({section.profiles.length})</span>}
+                </div>
+              )}
+              {!section.collapsed && <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {section.profiles.length === 0 && <p className="px-2 text-xs text-gray-400">通过账号的更多菜单添加到此分组</p>}
+              {section.profiles.map((profile, index) => {
             const key = profileKey(profile)
             return (
               <div key={key} data-profile-key={key}
@@ -192,6 +231,8 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
                   dragging && hovered === key ? 'ring-2 ring-blue-500 ring-offset-1' : ''}`}>
                 <ProfileCard
                   profile={profile}
+                  appearance={organization.value.accounts[key]}
+                  onCustomize={() => setEditingProfile(profile)}
                   onLaunched={onRefresh}
                   onDeleted={() => {
                     onForgetOrder(key)
@@ -203,15 +244,15 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
                     <button type="button"
                       className="shrink-0 -ml-1 px-1 py-2 rounded text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-grab active:cursor-grabbing touch-none"
                       aria-label={`拖动排序：${profile.name}`}
-                      title="拖动排序（方向键也可移动）"
+                      title="拖动排序，也可以拖到其他分组的账号上"
                       disabled={isOperating}
                       onPointerDown={event => beginDrag(event, key)}
                       onKeyDown={event => {
                         if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
                         event.preventDefault()
                         const offset = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1
-                        const target = visibleKeys[index + offset]
-                        if (target) onReorder(visibleKeys, key, target)
+                        const target = section.profiles[index + offset]
+                        if (target) moveProfile(key, profileKey(target))
                       }}
                     >
                       <svg className="h-5 w-4" viewBox="0 0 16 20" fill="currentColor" aria-hidden="true">
@@ -224,10 +265,18 @@ export function ProfileList({ profiles, loading, error, selectedBrowser, onRefre
                 />
               </div>
             )
-          })}
+              })}
+              </div>}
+            </section>
+          ))}
         </div>
       )}
 
+      {organization.error && <p role="alert" className="text-sm text-red-600">{organization.error}</p>}
+      {showGroups && <GroupManager organization={organization} profiles={profiles} onClose={() => setShowGroups(false)}/>}
+      {editingProfile && <AppearanceModal profile={editingProfile} groups={organization.value.groups}
+        current={organization.value.accounts[profileKey(editingProfile)]} onClose={() => setEditingProfile(null)}
+        onSave={style => organization.setStyle(profileKey(editingProfile), style)}/>}
       <p className="text-center text-xs text-gray-400 dark:text-gray-500">
         显示 {filtered.length} / {browserFilteredCount} 个配置
         {selectedBrowser !== 'all' && ` (${selectedBrowser})`}

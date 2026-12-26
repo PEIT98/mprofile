@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
 import { getProfilesWithStatus } from '../lib/tauri'
+import { validAccountKey } from '../lib/organization'
 import { appendProfiles, moveVisibleProfile, orderProfiles, profileKey, renameProfileKey } from '../lib/profileOrder'
 
 const orderKey = 'mprofile.profileOrder'
@@ -35,6 +36,15 @@ export function useProfiles() {
       setOrderError('保存排序失败，请检查软件数据存储。')
     }
   }, [])
+
+  const restoreOrder = useCallback((next: string[]) => {
+    const valid = [...new Set(next.filter(validAccountKey))]
+    const merged = appendProfiles(valid, profiles)
+    localStorage.setItem(orderKey, JSON.stringify(merged))
+    orderRef.current = merged
+    setOrder(merged)
+    setOrderError(null)
+  }, [profiles])
 
   const reorder = useCallback((visible: string[], from: string, to: string) => {
     saveOrder(moveVisibleProfile(orderRef.current, visible, from, to))
@@ -88,5 +98,5 @@ export function useProfiles() {
   }, [refresh])
 
   const sortedProfiles = useMemo(() => orderProfiles(profiles, order), [profiles, order])
-  return { profiles: sortedProfiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError }
+  return { profiles: sortedProfiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError, order, restoreOrder }
 }

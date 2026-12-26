@@ -3,13 +3,20 @@ import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { open } from '@tauri-apps/plugin-shell'
 import type { useEdgeDock } from '../hooks/useEdgeDock'
+import type { useOrganization } from '../hooks/useOrganization'
+import type { useProfiles } from '../hooks/useProfiles'
+import type { useAppUpdate } from '../hooks/useAppUpdate'
+import { SettingsBackupPanel } from './SettingsBackupPanel'
 
 interface SettingsPageProps {
   onBack: () => void
   dock: ReturnType<typeof useEdgeDock>
+  organization: ReturnType<typeof useOrganization>
+  profiles: ReturnType<typeof useProfiles>
+  update: ReturnType<typeof useAppUpdate>
 }
 
-export function SettingsPage({ onBack, dock }: SettingsPageProps) {
+export function SettingsPage({ onBack, dock, organization, profiles, update }: SettingsPageProps) {
   const [appVersion, setAppVersion] = useState<string>('...')
   const [launchAtLogin, setLaunchAtLogin] = useState(false)
   const [startupBusy, setStartupBusy] = useState(true)
@@ -41,7 +48,7 @@ export function SettingsPage({ onBack, dock }: SettingsPageProps) {
   }, [])
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900" data-dock-hold={update.installing ? true : undefined}>
       {/* Header */}
       <header className="sticky top-0 z-10 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3">
         <div className="flex items-center gap-3">
@@ -95,6 +102,8 @@ export function SettingsPage({ onBack, dock }: SettingsPageProps) {
           {startupError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{startupError}</p>}
         </section>
 
+        <SettingsBackupPanel organization={organization} profiles={profiles} dock={dock} update={update} onStartupRestored={setLaunchAtLogin}/>
+
         {/* About Section */}
         <section className="bg-white dark:bg-gray-800 rounded-lg border border-gray-200 dark:border-gray-700 p-4">
           <h2 className="text-sm font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-3">
@@ -116,9 +125,31 @@ export function SettingsPage({ onBack, dock }: SettingsPageProps) {
             {/* Divider */}
             <div className="border-t border-gray-200 dark:border-gray-700" />
 
-            <p className="text-sm text-gray-600 dark:text-gray-300">
-              在发布页面查看并下载安装新版本。
-            </p>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              启动时自动检查更新
+              <input type="checkbox" checked={update.autoCheck} disabled={update.installing}
+                onChange={e => { try { update.setAutoCheck(e.target.checked) } catch { /* local storage unavailable */ } }}/>
+            </label>
+            {update.available && (
+              <div className="rounded-lg bg-blue-50 p-3 dark:bg-blue-950/60">
+                <p className="font-semibold text-blue-800 dark:text-blue-300">可更新到 v{update.available.version}</p>
+                {update.available.notes && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700 dark:text-gray-300">{update.available.notes}</p>}
+                <p className="mt-2 text-xs text-gray-500">{(update.available.size / 1024 / 1024).toFixed(1)} MB</p>
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button className="toolbar-button" disabled={update.checking || update.installing} onClick={() => void update.check()}>
+                {update.checking ? '检查中…' : '检查更新'}
+              </button>
+              {update.available && <button className="primary-button" disabled={update.checking || update.installing}
+                onClick={() => void update.install()}>{update.installing ? '下载更新中…' : '立即更新'}</button>}
+            </div>
+            {update.installing && update.progress && (
+              <div><progress className="h-2 w-full" value={update.progress.downloaded} max={update.progress.total}/>
+                <p className="mt-1 text-xs text-gray-500">{Math.floor(update.progress.downloaded * 100 / Math.max(1, update.progress.total))}%</p></div>
+            )}
+            {update.status && <p role="status" className="break-words text-sm text-gray-600 dark:text-gray-300">{update.status}</p>}
+            <p className="text-xs text-gray-500">通过 GitHub 官方发布页下载，并在安装前校验安装包的 SHA-256。升级时保留原设置和浏览器窗口。</p>
           </div>
         </section>
 

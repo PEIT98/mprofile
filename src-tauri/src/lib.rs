@@ -10,6 +10,7 @@ mod launcher;
 mod process;
 mod tray;
 mod startup;
+mod update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -31,6 +32,10 @@ pub fn run() {
             startup::set_launch_at_login,
             dock::set_edge_dock,
             dock::hold_edge_dock,
+            dock::get_saved_dock_position,
+            dock::restore_saved_dock_position,
+            update::check_update,
+            update::install_update,
             commands::get_profiles,
             commands::get_profiles_with_status,
             commands::launch_profile,

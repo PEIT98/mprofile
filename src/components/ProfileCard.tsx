@@ -3,12 +3,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut, openOrFocusProfile, focusProfileWindow, type ProfileWindowChoice } from '../lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
-
-// Browser icon paths
-const browserIcons: Record<BrowserType, string> = {
-  Chrome: '/icons/chrome.png',
-  Edge: '/icons/edge.png',
-}
+import { AccountIcon } from './ProfileOrganization'
+import type { AccountStyle } from '../lib/organization'
 
 // Browser display names
 const runningLabels = {
@@ -26,6 +22,8 @@ const browserNames: Record<BrowserType, string> = {
 interface ProfileCardProps {
   profile: ProfileWithStatus
   sortHandle?: ReactNode
+  appearance?: AccountStyle
+  onCustomize?: () => void
   onLaunched?: () => void
   onExported?: (path: string) => void
   onDeleted?: () => void
@@ -33,11 +31,10 @@ interface ProfileCardProps {
   onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileCard({ profile, sortHandle, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
+export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
-  const iconSrc = browserIcons[profile.browser as BrowserType]
 
   const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
   const [opening, setOpening] = useState(false)
@@ -160,15 +157,14 @@ export function ProfileCard({ profile, sortHandle, onLaunched, onExported, onDel
   }
 
   return (
-    <div className="flex items-center gap-3 p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-colors">
+    <div className="flex items-center gap-3 p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-colors"
+      style={appearance?.color ? { borderLeft: '3px solid ' + appearance.color } : undefined}>
       {sortHandle}
       <button type="button" onClick={() => void handleOpen()}
         disabled={isOperating || opening} title="打开或切回此配置"
         className="flex min-w-0 flex-1 items-center gap-3 rounded-md text-left disabled:opacity-50">
       {/* Browser icon */}
-      <div className="w-8 h-8 flex-shrink-0">
-        <img src={iconSrc} alt={profile.browser} className="w-8 h-8" />
-      </div>
+      <AccountIcon profile={profile} appearance={appearance}/>
 
       {/* Profile info */}
       <div className="flex-1 min-w-0">
@@ -266,6 +262,8 @@ export function ProfileCard({ profile, sortHandle, onLaunched, onExported, onDel
 
           {showMenu && (
             <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
+              <button type="button" disabled={isOperating} onClick={() => { setShowMenu(false); onCustomize?.() }}
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg">分组 / 图标 / 颜色</button>
               <button
                 onClick={handleIncognito}
                 className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg"
