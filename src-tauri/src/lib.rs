@@ -54,6 +54,8 @@ pub fn run() {
             commands::rename_profile,
             dianxiaomi::open_dianxiaomi,
             dianxiaomi::close_dianxiaomi,
+            dianxiaomi::start_dianxiaomi_auto_check,
+            dianxiaomi::finish_dianxiaomi_auto_check,
         ])
         .setup(|app| {
             // Debug logging in development
@@ -68,6 +70,17 @@ pub fn run() {
             // Setup system tray
             tray::setup_tray(app)?;
             dock::start(app.handle().clone());
+            #[cfg(windows)]
+            if std::env::var_os("MPROFILE_TEST_DXM_AUTO").is_some() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let code = match dianxiaomi::verify_auto_lifecycle(&handle) {
+                        Ok(()) => 0,
+                        Err(error) => { eprintln!("店小秘自动检测测试失败: {error}"); 1 }
+                    };
+                    handle.exit(code);
+                });
+            }
             #[cfg(windows)]
             if std::env::var_os("MPROFILE_TEST_DXM_WINDOW").is_some() {
                 let handle = app.handle().clone();

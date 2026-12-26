@@ -7,6 +7,7 @@ import { useEdgeDock } from './hooks/useEdgeDock'
 import { useProfiles } from './hooks/useProfiles'
 import { useOrganization } from './hooks/useOrganization'
 import { useAppUpdate } from './hooks/useAppUpdate'
+import { useDianxiaomiAuto } from './hooks/useDianxiaomiAuto'
 import { profileKey } from './lib/profileOrder'
 import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles, importAllProfiles, launchProfile, renameProfile } from './lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -18,6 +19,7 @@ function App() {
   const profileState = useProfiles()
   const { profiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError } = profileState
   const organization = useOrganization()
+  useDianxiaomiAuto(profiles, organization.value)
   const update = useAppUpdate()
   const dock = useEdgeDock()
   const [currentPage, setCurrentPage] = useState<Page>('home')

@@ -37,10 +37,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
       - name: Verify Dianxiaomi login response and retry
-        if: ${{ !contains(github.event.head_commit.message || '', '[status-only]') }}
+        if: ${{ !contains(github.event.head_commit.message || '', '[status-only]') && !contains(github.event.head_commit.message || '', '[auto-only]') }}
         run: node --test scripts/test-dianxiaomi-login.mjs
       - name: Verify Dianxiaomi status survives closing and restarting
+        if: ${{ !contains(github.event.head_commit.message || '', '[auto-only]') }}
         run: node --test scripts/test-dianxiaomi-status.mjs
+      - name: Verify automatic Dianxiaomi session reuse and cleanup
+        run: node --test scripts/test-dianxiaomi-auto.mjs
       - if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
@@ -124,7 +127,7 @@ jobs:
           if (-not $installer) { throw 'Windows installer was not generated.' }
           & ./scripts/test-auto-upgrade.ps1 -Installer $installer.FullName -Version $version
       - name: Verify Dianxiaomi window lifecycle on Windows
-        if: ${{ !contains(github.event.head_commit.message || '', '[login-only]') && !contains(github.event.head_commit.message || '', '[status-only]') }}
+        if: ${{ !contains(github.event.head_commit.message || '', '[login-only]') && !contains(github.event.head_commit.message || '', '[status-only]') && !contains(github.event.head_commit.message || '', '[auto-only]') }}
         shell: pwsh
         env:
           MPROFILE_TEST_DXM_WINDOW: '1'
@@ -136,6 +139,18 @@ jobs:
           }
           if ($app.ExitCode -ne 0) { throw "Dianxiaomi window lifecycle test failed: $($app.ExitCode)" }
           Write-Host 'Verified open, visible, restore, close, reopen, and native close.'
+      - name: Verify automatic hidden window lifecycle on Windows
+        shell: pwsh
+        env:
+          MPROFILE_TEST_DXM_AUTO: '1'
+        run: |
+          $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
+          if (-not $app.WaitForExit(90000)) {
+            Stop-Process -Id $app.Id -Force
+            throw 'Automatic Dianxiaomi window test timed out.'
+          }
+          if ($app.ExitCode -ne 0) { throw "Automatic Dianxiaomi window test failed: $($app.ExitCode)" }
+          Write-Host 'Verified hidden window, cleanup, login prompt, and manual takeover.'
       - name: Publish installer
         shell: pwsh
         env:
@@ -153,7 +168,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "关闭店小秘子环境后保留最后一次明确登录检测结果，重新打开时自动验证；重启软件后保留各账号状态。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "启动时自动逐个验证已标记店小秘账号，每30分钟复查；复用独立持久化登录会话，成功后释放临时子环境；会话需要登录时才弹出页面。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

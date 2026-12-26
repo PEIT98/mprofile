@@ -70,10 +70,11 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     }).then(register).catch(err => { if (!disposed) setStatus('无法接收检测结果：' + err) })
     void listen<string>('mprofile-dianxiaomi-closed', event => {
       if (disposed || event.payload !== dxmKey) return
+      const wasManuallyOpened = dxmActive.current
       dxmActive.current = false
       clearTimeout(dxmTimeout.current)
       setDxmState(previous => updateDxmState(previous, { type: 'closed' }))
-      setStatus('店小秘子环境已关闭')
+      if (wasManuallyOpened) setStatus('店小秘子环境已关闭')
     }).then(register).catch(err => { if (!disposed) setStatus('无法接收关闭状态：' + err) })
     return () => { disposed = true; unsubscribers.forEach(fn => fn()); clearTimeout(dxmTimeout.current); dxmActive.current = false }
   }, [dxmKey, appearance?.dianxiaomi])

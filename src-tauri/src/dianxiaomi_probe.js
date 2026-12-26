@@ -2,20 +2,23 @@
 (() => {
   if (location.origin !== 'https://www.dianxiaomi.com') return;
   const accountKey = __MPROFILE_ACCOUNT_KEY__;
+  const background = __MPROFILE_BACKGROUND__;
   if (typeof window.__mprofileDxmProbe === 'function') {
-    return window.__mprofileDxmProbe();
+    return window.__mprofileDxmProbe(background);
   }
+  let allowHidden = background;
   let timer;
   let pending = false;
   const schedule = delay => {
     clearTimeout(timer);
-    timer = setTimeout(probe, delay);
+    timer = setTimeout(() => probe(), delay);
   };
 
-  async function probe() {
+  async function probe(mode = allowHidden) {
+    allowHidden = mode;
     if (pending || location.origin !== 'https://www.dianxiaomi.com') return;
     clearTimeout(timer);
-    if (document.hidden) {
+    if (document.hidden && !allowHidden) {
       schedule(10000);
       return;
     }
@@ -36,12 +39,15 @@
         result.loggedIn = false;
       } else if (response.type === 'opaqueredirect' || response.redirected) {
         result.error = '接口重定向，暂时无法确认登录状态';
+        // A redirect is not proof of logout; surface the existing webview to verify.
+        if (allowHidden) result.needsLogin = true;
       } else {
         let data;
         try {
           data = await response.json();
         } catch {
           result.error = '接口未返回有效 JSON，请确认已进入店小秘';
+
         }
         if (data !== undefined) {
           const shopMap = data?.data?.shopMap;
@@ -69,6 +75,12 @@
     } catch {
       result.error = '网络或接口暂不可用，登录状态待确认';
     } finally {
+      if (allowHidden && !result.loggedIn && result.error) {
+        const loginRoute = /(?:^|\/)(?:login|sign[-_]?in)(?:[/.]|$)/i.test(location.pathname ?? '');
+        // Detect the presence of a login form only; never read any form values.
+        const loginForm = Boolean(document.querySelector?.('input[type="password"]'));
+        if (loginRoute || loginForm) result.needsLogin = true;
+      }
       clearTimeout(deadline);
       // Report only the boolean and a fixed, non-sensitive diagnostic.
       try {

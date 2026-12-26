@@ -5,7 +5,8 @@ import vm from 'node:vm';
 
 const key = 'edge:Profile 1';
 const script = readFileSync(new URL('../src-tauri/src/dianxiaomi_probe.js', import.meta.url), 'utf8')
-  .replace('__MPROFILE_ACCOUNT_KEY__', JSON.stringify(key));
+  .replace('__MPROFILE_ACCOUNT_KEY__', JSON.stringify(key))
+  .replace('__MPROFILE_BACKGROUND__', 'false');
 
 function harness(replies, origin = 'https://www.dianxiaomi.com') {
   const results = [], requests = [], scheduled = new Map();
