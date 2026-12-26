@@ -7,7 +7,7 @@ export interface AccountStyle {
   groupId: string | null
   color: string
   icon: string
-  dianxiaomi: boolean
+  dianxiaomi?: boolean
 }
 export interface Organization {
   groups: AccountGroup[]
@@ -16,7 +16,7 @@ export interface Organization {
 
 export const organizationKey = 'mprofile.organization.v1'
 export const emptyOrganization = (): Organization => ({ groups: [], accounts: {} })
-export const defaultStyle: AccountStyle = { groupId: null, color: '', icon: '', dianxiaomi: false }
+export const defaultStyle: AccountStyle = { groupId: null, color: '', icon: '' }
 export const palette = ['#2563eb', '#0891b2', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#7c3aed', '#475569']
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,12 +36,13 @@ function normalizeIcon(value: unknown): string {
 }
 export function normalizeStyle(value: unknown, groupIds: Set<string>): AccountStyle {
   const v = isRecord(value) ? value : {}
-  return {
+  const style: AccountStyle = {
     groupId: typeof v.groupId === 'string' && groupIds.has(v.groupId) ? v.groupId : null,
     color: typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color.toLowerCase() : '',
     icon: normalizeIcon(v.icon),
-    dianxiaomi: v.dianxiaomi === true,
   }
+  if (v.dianxiaomi === true) style.dianxiaomi = true
+  return style
 }
 export function normalizeOrganization(value: unknown): Organization {
   if (!isRecord(value)) return emptyOrganization()
