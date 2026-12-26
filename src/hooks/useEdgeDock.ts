@@ -8,7 +8,7 @@ export interface EdgeDockSettings {
   alwaysOnTop: boolean
 }
 
-export interface DockPosition { edge_x: number; y: number; left: boolean; attached?: boolean; x?: number }
+export interface DockPosition { edge_x: number; y: number; left: boolean; attached?: boolean; x?: number; enabled?: boolean }
 const settingsKey = 'mprofile.edgeDock'
 
 function readSettings(): EdgeDockSettings {
@@ -34,13 +34,22 @@ export function useEdgeDock() {
       if (!disposed) setAttached(event.payload)
     })
     void subscription.catch(err => { if (!disposed) setError(String(err)) })
-    void invoke<boolean>('set_edge_dock', { ...saved, restore: true }).then(result => {
-      if (!disposed) setAttached(result)
-    }).catch(err => {
+    setBusy(true)
+    void (async () => {
+      // Keep the feature switch and attachment state consistent even on forced exit.
+      const position = await invoke<DockPosition | null>('get_saved_dock_position')
+      if (disposed) return
+      const next = { ...saved, enabled: position?.enabled ?? saved.enabled }
+      const result = await invoke<boolean>('set_edge_dock', { ...next, restore: true })
+      if (!disposed) {
+        setSettings(next)
+        setAttached(result)
+      }
+    })().catch(err => {
       if (disposed) return
       setError(String(err))
       setSettings({ ...saved, enabled: false, alwaysOnTop: false })
-    })
+    }).finally(() => { if (!disposed) setBusy(false) })
     return () => {
       disposed = true
       void subscription.then(unlisten => unlisten()).catch(() => {})

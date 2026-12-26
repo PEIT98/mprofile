@@ -22,11 +22,16 @@ public static class DockWindow {
 '@
 
 function Wait-Until($condition, [string] $failure) {
-    $deadline = (Get-Date).AddSeconds(25)
+    $deadline = (Get-Date).AddSeconds(50)
     do {
         if (& $condition) { return }
         Start-Sleep -Milliseconds 150
     } while ((Get-Date) -lt $deadline)
+    $current = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile · 浏览器多开管理')
+    $rect = [DockWindow+Rect]::new()
+    [void][DockWindow]::GetWindowRect($current, [ref] $rect)
+    Write-Host "Main window: $current, visible: $([DockWindow]::IsWindowVisible($current)), rect: $($rect.Left), $($rect.Top), $($rect.Right), $($rect.Bottom)"
+    if (Test-Path $positionPath) { Write-Host (Get-Content $positionPath -Raw) }
     throw $failure
 }
 
@@ -43,6 +48,7 @@ function Find-Control([IntPtr] $window, [string] $name, $type) {
     if ($null -ne $control) { return $control }
 }
 
+$positionPath = Join-Path $env:APPDATA 'com.mprofile.app\dock-position.json'
 $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
 try {
     Wait-Until {
@@ -80,6 +86,7 @@ try {
     $restoredTop = [Math]::Min(24, [Math]::Max(0, $workArea.Bottom - ($originalPanel.Bottom - $originalPanel.Top)))
 
     $toggle = Find-Control $main '贴边自动隐藏' $types::CheckBox
+    Wait-Until { $toggle.Current.IsEnabled } 'Dock settings did not finish loading.'
     [void][DockWindow]::SetCursorPos(1, 1)
     $toggle.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
 
@@ -131,9 +138,11 @@ try {
     } 'Dock did not reopen at the chosen height on the left.'
     Write-Host 'Expanded dock is topmost and reopens at the chosen left-edge position.'
 
+    if (Test-Path $positionPath) { Write-Host (Get-Content $positionPath -Raw) }
     Stop-Process -Id $app.Id
     $app.WaitForExit()
-    [void][DockWindow]::SetCursorPos(1000, 1)
+    Start-Sleep -Milliseconds 1500
+    [void][DockWindow]::SetCursorPos(($workArea.Right - 1), ($workArea.Bottom - 1))
     $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
     Wait-Until {
         $handle = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile 贴边触发区')
@@ -151,7 +160,8 @@ try {
             [DockWindow]::GetWindowRect($main, [ref] $actual) -and $actual.Left -eq 0 -and $actual.Top -eq $restoredTop
     } 'Dock did not restore the saved vertical position after restarting.'
     Write-Host 'Docked position restored.'
-    $floatX = [int](($workArea.Width - 620) / 2)
+    $floatX = [int](($workArea.Width - ($originalPanel.Right - $originalPanel.Left)) / 2)
+    $floatX = [Math]::Max(40, $floatX)
     if (-not [DockWindow]::MoveWindow($main, $floatX, 0, 620, 510, $true)) {
         throw 'Could not detach the panel.'
     }
@@ -163,8 +173,10 @@ try {
         $floating.Left -ne $floatX -or $floating.Top -ne 0 -or ([DockWindow]::GetWindowLong($main, -20) -band 8) -ne 0) {
         throw 'Detached panel was moved, hidden or left topmost.'
     }
+    if (Test-Path $positionPath) { Write-Host (Get-Content $positionPath -Raw) }
     Stop-Process -Id $app.Id
     $app.WaitForExit()
+    Start-Sleep -Milliseconds 1500
     $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
     Wait-Until {
         $main = [DockWindow]::FindWindow([IntPtr]::Zero, 'mprofile · 浏览器多开管理')

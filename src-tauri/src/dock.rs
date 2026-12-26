@@ -25,6 +25,7 @@ struct Mode {
     outside_since: Option<Instant>,
     attached: bool,
     always_on_top: bool,
+    enabled: bool,
     observed_size: Option<PhysicalSize<u32>>,
     observed_position: Option<PhysicalPosition<i32>>,
     saved_position: Option<DockPosition>,
@@ -37,6 +38,8 @@ pub struct DockPosition {
     left: bool,
     #[serde(default = "legacy_attached")]
     attached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     x: Option<i32>,
 }
@@ -54,7 +57,7 @@ fn read_position(app: &AppHandle) -> Option<DockPosition> {
 
 fn save_position(app: &AppHandle, mode: &mut Mode, panel: Bounds, edge: Option<Bounds>) {
     let position = DockPosition {
-        x: Some(panel.x), y: panel.y, attached: edge.is_some(),
+        x: Some(panel.x), y: panel.y, attached: edge.is_some(), enabled: Some(mode.enabled),
         edge_x: edge.map_or(panel.x, |handle| handle.x),
         left: edge.is_some_and(|handle| panel.x == handle.x),
     };
@@ -353,6 +356,7 @@ pub fn set_edge_dock(app: AppHandle, enabled: bool, pinned: bool, always_on_top:
         let was_enabled = dock.active.load(Ordering::Relaxed);
         let restoring = restore.unwrap_or(false);
         mode.always_on_top = always_on_top.unwrap_or(false);
+        mode.enabled = enabled;
         if restoring || enabled != was_enabled {
             if mode.collapsed { main.show()?; }
             if handle.is_visible()? { handle.hide()?; }
