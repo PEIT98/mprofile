@@ -87,6 +87,15 @@ jobs:
         run: |
           $script = Get-Content scripts/test-edge-dock.ps1 -Raw -Encoding UTF8
           & ([scriptblock]::Create($script))
+      - name: Verify automatic upgrade from v0.1.24
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'Windows installer was not generated.' }
+          & ./scripts/test-auto-upgrade.ps1 -Installer $installer.FullName -Version $version
       - name: Publish installer
         shell: pwsh
         env:
@@ -104,6 +113,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复新建配置时空目录残留导致的重复名称错误，创建后立即可见；保护已有配置数据，统一单个和批量创建逻辑。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "支持双击新版安装包直接覆盖升级，自动关闭并重新打开 mprofile，保留原安装路径、账号配置、吸附位置及开机自启设置。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
