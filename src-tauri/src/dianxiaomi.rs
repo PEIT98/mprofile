@@ -1,7 +1,7 @@
 //! Isolated store sessions; only the main application can create or destroy them.
 use sha2::{Digest, Sha256};
 use std::{fs, thread, time::Duration};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri::webview::PageLoadEvent;
 
 fn identity(browser: &str, profile_id: &str) -> Result<(String, String), String> {
@@ -38,6 +38,7 @@ fn open_child(app: &AppHandle, browser: &str, profile_id: &str, name: &str) -> R
         .join("dianxiaomi").join(&label);
     fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let url = "https://www.dianxiaomi.com/".parse().map_err(|_| "店小秘网址无效".to_string())?;
+    let closed_key = key.clone();
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .title(format!("店小秘 · {name}"))
         .data_directory(directory)
@@ -52,6 +53,12 @@ fn open_child(app: &AppHandle, browser: &str, profile_id: &str, name: &str) -> R
             }
         })
         .build().map_err(|e| e.to_string())?;
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            let _ = handle.emit("mprofile-dianxiaomi-closed", &closed_key);
+        }
+    });
     window.show().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
     Ok(window)

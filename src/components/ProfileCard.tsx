@@ -6,6 +6,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { AccountIcon } from './ProfileOrganization'
 import type { AccountStyle } from '../lib/organization'
 import { listen } from '@tauri-apps/api/event'
+import { readDxmCheck, saveDxmCheck, updateDxmState, displayDxmStatus, type DxmState, type DxmCheck } from '../lib/dianxiaomiStatus'
 import { openDianxiaomi, closeDianxiaomi as closeDianxiaomiWindow } from '../lib/tauri'
 
 // Browser display names
@@ -37,7 +38,9 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
-  const [dxmStatus, setDxmStatus] = useState<'unknown' | 'checking' | 'logged_in' | 'logged_out' | 'unconfirmed'>('unknown')
+  const dxmKey = `${profile.browser.toLowerCase()}:${profile.id}`
+  const [dxmState, setDxmState] = useState<DxmState>(() => ({ last: readDxmCheck(dxmKey), phase: 'idle' }))
+  const dxmStatus = displayDxmStatus(dxmState)
 
   const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
   const [opening, setOpening] = useState(false)
@@ -45,19 +48,34 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
   const [dxmBusy, setDxmBusy] = useState(false)
   const dxmActive = useRef(false)
   const dxmTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const dxmKey = `${profile.browser.toLowerCase()}:${profile.id}`
-
   useEffect(() => {
     let disposed = false
-    let unsubscribe: (() => void) | undefined
+    const unsubscribers: (() => void)[] = []
     if (!appearance?.dianxiaomi) return
+    const register = (fn: () => void) => { if (disposed) fn(); else unsubscribers.push(fn) }
     void listen<{ accountKey: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
-      if (disposed || !dxmActive.current || event.payload.accountKey !== dxmKey) return
+      if (disposed || event.payload.accountKey !== dxmKey) return
       clearTimeout(dxmTimeout.current)
-      setDxmStatus(event.payload.error ? 'unconfirmed' : event.payload.loggedIn ? 'logged_in' : 'logged_out')
-      setStatus(event.payload.error ? event.payload.error : null)
-    }).then(fn => { if (disposed) fn(); else unsubscribe = fn }).catch(err => setStatus('无法接收检测结果：' + err))
-    return () => { disposed = true; unsubscribe?.(); clearTimeout(dxmTimeout.current); dxmActive.current = false }
+      if (event.payload.error || typeof event.payload.loggedIn !== 'boolean') {
+        if (dxmActive.current) {
+          setDxmState(previous => updateDxmState(previous, { type: 'unconfirmed' }))
+          setStatus(event.payload.error ?? '登录状态暂时无法确认')
+        }
+        return
+      }
+      const check: DxmCheck = { status: event.payload.loggedIn ? 'logged_in' : 'logged_out', checkedAt: Date.now() }
+      saveDxmCheck(dxmKey, check)
+      setDxmState(previous => updateDxmState(previous, { type: 'result', check }))
+      setStatus(null)
+    }).then(register).catch(err => { if (!disposed) setStatus('无法接收检测结果：' + err) })
+    void listen<string>('mprofile-dianxiaomi-closed', event => {
+      if (disposed || event.payload !== dxmKey) return
+      dxmActive.current = false
+      clearTimeout(dxmTimeout.current)
+      setDxmState(previous => updateDxmState(previous, { type: 'closed' }))
+      setStatus('店小秘子环境已关闭')
+    }).then(register).catch(err => { if (!disposed) setStatus('无法接收关闭状态：' + err) })
+    return () => { disposed = true; unsubscribers.forEach(fn => fn()); clearTimeout(dxmTimeout.current); dxmActive.current = false }
   }, [dxmKey, appearance?.dianxiaomi])
 
   useEffect(() => {
@@ -111,11 +129,11 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     setDxmBusy(true)
     dxmActive.current = true
     clearTimeout(dxmTimeout.current)
-    setDxmStatus('checking')
+    setDxmState(previous => updateDxmState(previous, { type: 'start' }))
     setStatus('正在打开店小秘子环境…')
     try {
       dxmTimeout.current = setTimeout(() => {
-        setDxmStatus('unconfirmed')
+        setDxmState(previous => updateDxmState(previous, { type: 'unconfirmed' }))
         setStatus('登录检测暂未返回，子环境会自动重试')
       }, 20000)
       await openDianxiaomi(profile.browser, profile.id, profile.name)
@@ -123,7 +141,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     } catch (err) {
       clearTimeout(dxmTimeout.current)
       dxmActive.current = false
-      setDxmStatus('unknown')
+      setDxmState(previous => updateDxmState(previous, { type: 'closed' }))
       setStatus(`店小秘子环境打开失败：${err}`)
     } finally {
       setDxmBusy(false)
@@ -138,7 +156,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
       const closed = await closeDianxiaomiWindow(profile.browser, profile.id)
       dxmActive.current = false
       clearTimeout(dxmTimeout.current)
-      setDxmStatus('unknown')
+      setDxmState(previous => updateDxmState(previous, { type: 'closed' }))
       setStatus(closed ? '店小秘子环境已关闭' : '店小秘子环境未打开')
     } catch (err) {
       setStatus(`关闭店小秘子环境失败：${err}`)
@@ -244,7 +262,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
           >
             {runningLabels[profile.running_status][0]}
           </span>
-          {appearance?.dianxiaomi && <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
+          {appearance?.dianxiaomi && <span title={dxmState.last ? `上次检测：${new Date(dxmState.last.checkedAt).toLocaleString()}；关闭子环境后保留上次结果，重新打开时验证登录状态。` : undefined} className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
             店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : dxmStatus === 'checking' ? '检测中' : dxmStatus === 'unconfirmed' ? '待确认' : '未检测'}
           </span>}
         </div>
