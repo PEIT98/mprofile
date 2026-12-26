@@ -26,12 +26,31 @@ pub fn get_running_statuses(profiles: &[BrowserProfile]) -> Vec<RunningStatus> {
     classify_windows(profiles, &windows)
 }
 
+// Edge-installed sites can share the browser PID and window class. Never use
+// an app window as evidence that another browser profile is running.
+fn edge_app_command(command: &str) -> bool {
+    command.split_ascii_whitespace().any(|arg| {
+        let flag = arg.trim_matches('"').to_ascii_lowercase();
+        flag.starts_with("--app-id=") || flag.starts_with("--app=")
+    })
+}
+
+fn is_profile_window(window: &BrowserWindow) -> bool {
+    if window.browser != BrowserType::Edge { return true; }
+    let Some(id) = window.app_id.as_deref() else { return true; };
+    let id = id.to_ascii_lowercase();
+    if !id.split('.').any(|part| part.starts_with("_crx_")) { return true; }
+    // Some normal Edge windows have an app-style ID but a full browser caption.
+    // A definite --app-id/--app command was already filtered at enumeration.
+    edge_caption_prefix(&normalize_title(&window.title)).is_some()
+}
+
 fn classify_windows(profiles: &[BrowserProfile], windows: &[BrowserWindow]) -> Vec<RunningStatus> {
     let mut statuses = vec![RunningStatus::NoWindow; profiles.len()];
     for browser in [BrowserType::Chrome, BrowserType::Edge] {
         let candidates: Vec<_> = profiles.iter().enumerate()
             .filter(|(_, profile)| profile.browser == browser).collect();
-        let browser_windows: Vec<_> = windows.iter().filter(|w| w.browser == browser).collect();
+        let browser_windows: Vec<_> = windows.iter().filter(|w| w.browser == browser && is_profile_window(w)).collect();
         let mut unmatched = 0;
         for window in &browser_windows {
             if let Some(index) = match_window_profile(profiles, window) {
@@ -117,15 +136,19 @@ fn normalize_title(text: &str) -> String {
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
+fn edge_caption_prefix(title: &str) -> Option<&str> {
+    let product = ["microsoft edge beta", "microsoft edge dev",
+        "microsoft edge canary", "microsoft edge"]
+        .into_iter().find(|product| title.ends_with(*product))?;
+    Some(title.strip_suffix(product)?.trim_end().strip_suffix('-')?.trim_end())
+}
+
 fn edge_title_profile(profiles: &[BrowserProfile], window: &BrowserWindow) -> Option<usize> {
     if window.browser != BrowserType::Edge {
         return None;
     }
     let title = normalize_title(&window.title);
-    let product = ["microsoft edge beta", "microsoft edge dev",
-        "microsoft edge canary", "microsoft edge"]
-        .into_iter().find(|product| title.ends_with(*product))?;
-    let prefix = title.strip_suffix(product)?.trim_end().strip_suffix('-')?.trim_end();
+    let prefix = edge_caption_prefix(&title)?;
     let mut named = profiles.iter().enumerate().filter(|(_, profile)| {
         if profile.browser != window.browser {
             return false;
@@ -179,7 +202,7 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
         core::{BOOL, PWSTR},
         Win32::{
             Foundation::{CloseHandle, HWND, LPARAM, TRUE},
-            Storage::EnhancedStorage::PKEY_AppUserModel_ID,
+            Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchCommand},
             System::{
                 Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
                 Com::{
@@ -248,16 +271,28 @@ fn browser_windows() -> Option<Vec<BrowserWindow>> {
     let mut browsers = HashMap::new();
     Some(handles.into_iter().filter_map(|(window, pid)| {
         let browser = browsers.entry(pid).or_insert_with(|| browser_for_pid(pid)).clone()?;
-        let app_id = apartment_available.then(|| unsafe {
-            let store: IPropertyStore = SHGetPropertyStoreForWindow(window).ok()?;
-            let mut value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
-            let text = PropVariantToStringAlloc(&value);
-            let _ = PropVariantClear(&mut value);
-            let text = text.ok()?;
-            let string = text.to_string().ok();
-            CoTaskMemFree(Some(text.0.cast()));
-            string
+        let store: Option<IPropertyStore> = apartment_available.then(|| unsafe {
+            SHGetPropertyStoreForWindow(window).ok()
         }).flatten();
+        let property = |key: &windows::Win32::Foundation::PROPERTYKEY| -> Option<String> {
+            let store = store.as_ref()?;
+            unsafe {
+                let mut value = store.GetValue(key).ok()?;
+                let text = PropVariantToStringAlloc(&value);
+                let _ = PropVariantClear(&mut value);
+                let text = text.ok()?;
+                let string = text.to_string().ok();
+                CoTaskMemFree(Some(text.0.cast()));
+                string
+            }
+        };
+        // Check only the window's own relaunch flags. The shared browser process
+        // command line cannot distinguish an installed site from normal tabs.
+        if browser == BrowserType::Edge && property(&PKEY_AppUserModel_RelaunchCommand)
+            .as_deref().is_some_and(edge_app_command) {
+            return None;
+        }
+        let app_id = property(&PKEY_AppUserModel_ID);
         let handle = window.0 as isize;
         Some(BrowserWindow { browser, app_id, title: read_window_title(handle), pid, handle })
     }).collect())
@@ -289,7 +324,7 @@ fn candidates<'a>(
 ) -> (Vec<&'a BrowserWindow>, Vec<&'a BrowserWindow>) {
     let mut confirmed = Vec::new();
     let mut unknown = Vec::new();
-    for window in windows.iter().filter(|window| window.browser == target.browser) {
+    for window in windows.iter().filter(|window| window.browser == target.browser && is_profile_window(window)) {
         match match_window_profile(profiles, window) {
             Some(index) if profiles[index].id == target.id => confirmed.push(window),
             Some(_) => {}
@@ -374,6 +409,45 @@ fn focus_window(_: &BrowserWindow) -> Result<(), String> { Err("切换窗口需�
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn edge_installed_app_does_not_pollute_status_or_window_picker() {
+        let profile = |id: &str, name: &str| BrowserProfile {
+            id: id.into(), name: name.into(), browser: BrowserType::Edge,
+            user_email: None, avatar_icon: None, path: format!("User Data/{id}"),
+        };
+        let profiles = [profile("Default", "个人"), profile("Profile 2", "小号"), profile("Profile_大号", "大号")];
+        let window = |handle, id: &str, title: &str| BrowserWindow {
+            browser: BrowserType::Edge, app_id: Some(id.into()), title: title.into(), pid: 123, handle,
+        };
+        let mut windows = vec![
+            window(1, "MSEdge._crx_example", "WhatsApp 网页版"),
+            window(2, "MSEdgeBeta._CRX_store.UserData.Default", "店小秘"),
+            window(3, "_crx_other", ""),
+        ];
+        assert_eq!(classify_windows(&profiles, &windows), vec![RunningStatus::NoWindow; 3]);
+        for profile in &profiles {
+            let (known, unknown) = candidates(&windows, &profiles, profile);
+            assert!(known.is_empty() && unknown.is_empty());
+        }
+        windows.push(window(4, "MSEdge", "首页 - Microsoft Edge"));
+        windows.push(window(5, "MSEdge._crx_sample", "订单 - 大号 - Microsoft Edge Beta"));
+        assert_eq!(classify_windows(&profiles, &windows), vec![RunningStatus::Running, RunningStatus::NoWindow, RunningStatus::Running]);
+        let (known, unknown) = candidates(&windows, &profiles, &profiles[1]);
+        assert!(known.is_empty() && unknown.is_empty());
+        let (known, unknown) = candidates(&windows, &profiles, &profiles[2]);
+        assert_eq!(known.iter().map(|w| w.handle).collect::<Vec<_>>(), [5]);
+        assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn edge_installed_app_command_flags_only() {
+        assert!(edge_app_command(r#""C:\Program Files\Edge\msedge_proxy.exe" --profile-directory=Default --app-id=abcd"#));
+        assert!(edge_app_command(r#"msedge.exe "--APP=https://example.com""#));
+        assert!(!edge_app_command("msedge.exe --profile-directory=Default https://example.com/?q=--app-id=abcd"));
+        assert!(!edge_app_command("msedge.exe --app-user-model-id=foo"));
+        assert!(!edge_app_command(""));
+    }
 
     #[test]
     fn matches_chromium_profile_suffix() {
