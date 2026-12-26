@@ -8,6 +8,33 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+/// Run the login probe inside the lazily-created Dianxiaomi webview.
+/// The browser session's cookies are used by fetch and never leave the webview.
+#[tauri::command]
+pub fn check_dianxiaomi_login(app: AppHandle, window_label: String) -> Result<(), String> {
+    let window: WebviewWindow = app
+        .get_webview_window(&window_label)
+        .ok_or_else(|| "店小秘子环境尚未打开".to_string())?;
+    let script = r#"(async()=>{
+      const result = { windowLabel: %LABEL%, loggedIn: false, error: null };
+      try {
+        const response = await fetch('/api/userIn.json', { credentials: 'include', cache: 'no-store' });
+        const data = await response.json();
+        const text = JSON.stringify(data || {}).toLowerCase();
+        result.loggedIn = response.ok && !/(login|未登录|请先登录|unauth|not.?login)/.test(text)
+          && !((data && data.success === false) || (data && data.code === 401));
+      } catch (error) {
+        result.error = String(error);
+      }
+      if (window.__TAURI__?.event?.emit) {
+        await window.__TAURI__.event.emit('mprofile-dianxiaomi-login', result);
+      }
+    })();"#
+        .replace("%LABEL%", &serde_json::to_string(&window_label).unwrap_or_else(|_| "\"\"".into()));
+    window.eval(&script).map_err(|error| error.to_string())
+}
 
 /// Parse browser string to BrowserType
 fn parse_browser_type(browser: &str) -> Result<BrowserType, String> {
@@ -1091,3 +1118,4 @@ mod creation_tests {
         assert!(detected(&data.0, "B"));
     }
 }
+
