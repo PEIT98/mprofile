@@ -4,7 +4,7 @@ import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut, openOrFocusProfile, focusProfileWindow, type ProfileWindowChoice } from '../lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
 import { AccountIcon } from './ProfileOrganization'
-import type { AccountStyle } from '../lib/organization'
+import { displayNameFor, displayNameLimit, validDisplayName, type AccountStyle } from '../lib/organization'
 import { listen } from '@tauri-apps/api/event'
 import { getBadge, subscribeDxm, requestDxmCheck, setBadge } from '../lib/dianxiaomiAuto'
 import { readDxmCheck, saveDxmCheck, updateDxmState, displayDxmStatus, type DxmState, type DxmCheck } from '../lib/dianxiaomiStatus'
@@ -28,6 +28,7 @@ interface ProfileCardProps {
   sortHandle?: ReactNode
   appearance?: AccountStyle
   onCustomize?: () => void
+  onSetEdgeName: (name: string | null) => void
   onLaunched?: () => void
   onExported?: (path: string) => void
   onDeleted?: () => void
@@ -35,7 +36,12 @@ interface ProfileCardProps {
   onRename?: (browser: string, profileId: string, newName: string) => void
 }
 
-export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
+export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, onCustomize, onLaunched, onExported, onDeleted, isOperating, onRename }: ProfileCardProps) {
+  const displayName = displayNameFor(profile, appearance)
+  const edgeNameDialog = useRef<HTMLDialogElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+  const [draft, setDraft] = useState('')
+  const [nameError, setNameError] = useState('')
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
@@ -152,7 +158,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
         setDxmState(previous => updateDxmState(previous, { type: 'unconfirmed' }))
         setStatus('登录检测暂未返回，子环境会自动重试')
       }, 20000)
-      await openDianxiaomi(profile.browser, profile.id, profile.name)
+      await openDianxiaomi(profile.browser, profile.id, displayName)
       setStatus(previous => previous === '正在打开店小秘子环境…' ? '子环境已打开，正在检测登录状态…' : previous)
     } catch (err) {
       clearTimeout(dxmTimeout.current)
@@ -223,7 +229,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
 
   const handleDelete = async () => {
     const browserName = browserNames[profile.browser as BrowserType]
-    const confirmMessage = `删除「${profile.name}」？\n\n此操作会关闭所有 ${browserName} 窗口，并永久删除这个配置及其文件。`
+    const confirmMessage = `删除「${displayName}」？\n\n此操作会关闭所有 ${browserName} 窗口，并永久删除这个配置及其文件。`
 
     if (!confirm(confirmMessage)) {
       return
@@ -237,6 +243,22 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     } catch (err) {
       setStatus(`操作失败：${err}`)
       setTimeout(() => setStatus(null), 3000)
+    }
+  }
+
+  const editEdgeName = () => {
+    setShowMenu(false)
+    setDraft(displayName)
+    setNameError('')
+    edgeNameDialog.current?.showModal()
+    requestAnimationFrame(() => nameInput.current?.select())
+  }
+  const saveName = (name: string | null) => {
+    try {
+      onSetEdgeName(name)
+      edgeNameDialog.current?.close()
+    } catch (err) {
+      setNameError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -266,8 +288,8 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
       {/* Profile info */}
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-gray-900 dark:text-white truncate">
-            {profile.name}
+          <span className="font-medium text-gray-900 dark:text-white truncate" title={displayName !== profile.name ? 'Edge 原名：' + profile.name : displayName}>
+            {displayName}
           </span>
           <span
             title={runningLabels[profile.running_status][1]}
@@ -295,11 +317,31 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
 
       </button>
 
+      {profile.browser === 'Edge' && (
+        <dialog ref={edgeNameDialog} data-dock-hold aria-label="修改 Edge 显示名称"
+          className="m-auto w-[min(25rem,90vw)] rounded-xl bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-800 dark:text-white">
+          <form onSubmit={event => { event.preventDefault(); saveName(draft.trim()) }}>
+            <h2 className="text-base font-semibold">修改显示名称</h2>
+            <p className="mt-2 truncate text-sm text-gray-500" title={profile.name}>Edge 原名：{profile.name}</p>
+            <input ref={nameInput} className="my-3 w-full rounded-lg border border-gray-300 bg-transparent px-3 py-2 text-sm dark:border-gray-600"
+              aria-label="显示名称" required maxLength={displayNameLimit} value={draft}
+              onChange={e => { setDraft(e.target.value); setNameError('') }} />
+            <p className="text-xs text-gray-500">仅在 mprofile 中显示，不会关闭 Edge 或更改账号和配置目录。</p>
+            {nameError && <p className="mt-2 text-sm text-red-600" role="alert">{nameError}</p>}
+            <div className="mt-5 flex items-center justify-end gap-2">
+              {appearance?.displayName && <button type="button" className="mr-auto text-sm text-blue-600" onClick={() => saveName(null)}>恢复原名</button>}
+              <button className="toolbar-button" type="button" onClick={() => edgeNameDialog.current?.close()}>取消</button>
+              <button className="primary-button" type="submit" disabled={!validDisplayName(draft.trim())}>保存</button>
+            </div>
+          </form>
+        </dialog>
+      )}
+
       {windowChoice && (
         <dialog ref={picker} data-dock-hold aria-label="选择浏览器窗口"
           className="m-auto w-[min(30rem,90vw)] rounded-xl bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-800 dark:text-white"
           onCancel={() => setWindowChoice(null)}>
-          <h2 className="text-base font-semibold">选择窗口 · {profile.name}</h2>
+          <h2 className="text-base font-semibold">选择窗口 · {displayName}</h2>
           {!windowChoice.confirmed && (
             <p className="mt-2 text-sm">无法确认这些窗口属于哪个账号。请选择要切到的窗口，或打开当前配置。</p>
           )}
@@ -362,6 +404,12 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
 
           {showMenu && (
             <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
+              {profile.browser === 'Edge' && (
+                <button type="button" disabled={isOperating} onClick={editEdgeName}
+                  className="w-full rounded-t-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">
+                  重命名（显示名称）
+                </button>
+              )}
               <button type="button" disabled={isOperating} onClick={() => { setShowMenu(false); onCustomize?.() }}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg">分组 / 图标 / 颜色</button>
               {appearance?.dianxiaomi && autoBadge !== 'manual' && <button type="button" disabled={isOperating || dxmBusy || typeof autoBadge === 'number'} onClick={() => { setShowMenu(false); setStatus(null); requestDxmCheck(dxmKey) }}
@@ -402,7 +450,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
               >
                 固定到任务栏…
               </button>
-              {profile.id !== 'Default' && (
+              {profile.id !== 'Default' && (profile.browser !== 'Edge' || (!profile.user_email && !appearance?.dianxiaomi && !appearance?.displayName)) && (
                 <button
                   onClick={handleRename}
                   disabled={isOperating}
@@ -411,7 +459,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                   </svg>
-                  重命名
+                  {profile.browser === 'Edge' ? '重命名配置目录…' : '重命名'}
                 </button>
               )}
               {profile.id !== 'Default' && (

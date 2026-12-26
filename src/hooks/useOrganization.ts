@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { emptyOrganization, normalizeOrganization, organizationKey, removeGroup, renameAccount, removeAccount, setAccountStyle, type AccountStyle, type Organization } from '../lib/organization'
+import { emptyOrganization, normalizeOrganization, organizationKey, removeGroup, renameAccount, removeAccount, setAccountStyle, setEdgeDisplayName, type AccountStyle, type Organization } from '../lib/organization'
 
 function read(): Organization {
   try { return normalizeOrganization(JSON.parse(localStorage.getItem(organizationKey) ?? '{}')) }
@@ -50,6 +50,7 @@ export function useOrganization() {
       return { ...o, groups }
     }),
     toggleGroup: (id: string) => update(o => ({ ...o, groups: o.groups.map(g => g.id === id ? { ...g, collapsed: !g.collapsed } : g) })),
+    setEdgeName: (key: string, value: string | null) => update(o => setEdgeDisplayName(o, key, value)),
     setStyle: (key: string, style: AccountStyle) => update(o => setAccountStyle(o, key, style)),
     renameAccount: (from: string, to: string) => update(o => renameAccount(o, from, to)),
     forgetAccount: (key: string) => update(o => removeAccount(o, key)),

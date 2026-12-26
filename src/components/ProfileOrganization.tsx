@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
-import { defaultStyle, imageIcon, palette, textColor, type AccountStyle, type AccountGroup } from '../lib/organization'
+import { defaultStyle, displayNameFor, imageIcon, palette, textColor, type AccountStyle, type AccountGroup } from '../lib/organization'
 import type { useOrganization } from '../hooks/useOrganization'
 import { profileKey } from '../lib/profileOrder'
 
@@ -52,7 +52,7 @@ export function AppearanceModal({ profile, groups, current, onClose, onSave }: {
       <form className={panel} onSubmit={e => { e.preventDefault(); try { onSave(style); onClose() } catch (err) { setError(String(err)) } }}>
         <div className="mb-4 flex items-center gap-3">
           <AccountIcon profile={profile} appearance={style}/>
-          <div className="min-w-0"><h2 className="font-semibold">个性化配置</h2><p className="truncate text-sm text-gray-500">{profile.name}</p></div>
+          <div className="min-w-0"><h2 className="font-semibold">个性化配置</h2><p className="truncate text-sm text-gray-500">{displayNameFor(profile, style)}</p></div>
         </div>
         <label className="block text-sm font-medium">所属分组
           <select className={inputClass + ' mt-1'} value={style.groupId ?? ''} onChange={e => change({ groupId: e.target.value || null })}>

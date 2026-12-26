@@ -8,6 +8,7 @@ export interface AccountStyle {
   color: string
   icon: string
   dianxiaomi?: boolean
+  displayName?: string
 }
 export interface Organization {
   groups: AccountGroup[]
@@ -42,6 +43,9 @@ export function normalizeStyle(value: unknown, groupIds: Set<string>): AccountSt
     icon: normalizeIcon(v.icon),
   }
   if (v.dianxiaomi === true) style.dianxiaomi = true
+  if (typeof v.displayName === 'string' && validDisplayName(v.displayName.trim())) {
+    style.displayName = v.displayName.trim()
+  }
   return style
 }
 export function normalizeOrganization(value: unknown): Organization {
@@ -94,3 +98,33 @@ export function textColor(color: string): string {
   return (0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]) > 0.179 ? '#111827' : '#ffffff'
 }
 
+
+export const displayNameLimit = 64
+export function validDisplayName(value: string): boolean {
+  return value.trim().length > 0 && value.length <= displayNameLimit &&
+    !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)
+}
+
+type ProfileLabel = { browser: string; id: string; name: string; user_email?: string | null }
+
+export function displayNameFor(profile: ProfileLabel, style?: AccountStyle): string {
+  return profile.browser === 'Edge' && style?.displayName ? style.displayName : profile.name
+}
+
+export function matchesProfile(profile: ProfileLabel, style: AccountStyle | undefined, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  return [displayNameFor(profile, style), profile.name, profile.user_email].some(value => value?.toLowerCase().includes(q))
+}
+
+export function setEdgeDisplayName(organization: Organization, key: string, value: string | null): Organization {
+  if (!validAccountKey(key) || !key.startsWith('edge:')) throw new Error('无效的 Edge 配置')
+  const style = { ...(organization.accounts[key] ?? defaultStyle) }
+  if (value === null) {
+    delete style.displayName
+  } else {
+    const name = value.trim()
+    if (!validDisplayName(name)) throw new Error('请输入 1 至 64 个字符的显示名称，不能包含控制字符')
+    style.displayName = name
+  }
+  return setAccountStyle(organization, key, style)
+}

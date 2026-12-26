@@ -4,7 +4,7 @@ import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { ProfileCard } from './ProfileCard'
 import { SearchBar } from './SearchBar'
 import { profileKey } from '../lib/profileOrder'
-import { defaultStyle } from '../lib/organization'
+import { defaultStyle, displayNameFor, matchesProfile } from '../lib/organization'
 import type { useOrganization } from '../hooks/useOrganization'
 import { AppearanceModal, GroupManager } from './ProfileOrganization'
 
@@ -70,15 +70,11 @@ export function ProfileList({ profiles, organization, loading, error, selectedBr
     // Filter by search
     if (search.trim()) {
       const q = search.trim().toLowerCase()
-      result = result.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.user_email?.toLowerCase().includes(q)
-      )
+      result = result.filter(p => matchesProfile(p, organization.value.accounts[profileKey(p)], q))
     }
 
     return result
-  }, [profiles, selectedBrowser, search])
+  }, [profiles, selectedBrowser, search, organization.value.accounts])
 
   const sections = [
     ...organization.value.groups.map(group => ({ id: group.id, name: group.name, collapsed: group.collapsed && !search.trim(), profiles: filtered.filter(p => groupOf(profileKey(p)) === group.id) })),
@@ -232,6 +228,11 @@ export function ProfileList({ profiles, organization, loading, error, selectedBr
                 <ProfileCard
                   profile={profile}
                   appearance={organization.value.accounts[key]}
+                  onSetEdgeName={name => {
+                    organization.setEdgeName(key, name)
+                    setSearch(previous => previous.trim() && !matchesProfile(profile,
+                      name ? { ...defaultStyle, displayName: name } : undefined, previous) ? '' : previous)
+                  }}
                   onCustomize={() => setEditingProfile(profile)}
                   onLaunched={onRefresh}
                   onDeleted={() => {
@@ -243,7 +244,7 @@ export function ProfileList({ profiles, organization, loading, error, selectedBr
                   sortHandle={filtered.length > 1 && (
                     <button type="button"
                       className="shrink-0 -ml-1 px-1 py-2 rounded text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-grab active:cursor-grabbing touch-none"
-                      aria-label={`拖动排序：${profile.name}`}
+                      aria-label={`拖动排序：${displayNameFor(profile, organization.value.accounts[key])}`}
                       title="拖动排序，也可以拖到其他分组的账号上"
                       disabled={isOperating}
                       onPointerDown={event => beginDrag(event, key)}
