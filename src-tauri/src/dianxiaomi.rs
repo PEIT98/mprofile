@@ -1,6 +1,6 @@
 //! Isolated store sessions; only the main application can create or destroy them.
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fs, sync::{Mutex, OnceLock}, thread, time::Duration};
+use std::{collections::HashMap, fs, sync::{Mutex, OnceLock}, thread, time::Duration};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri::webview::PageLoadEvent;
 
@@ -14,18 +14,18 @@ fn identity(browser: &str, profile_id: &str) -> Result<(String, String), String>
     Ok((key, label))
 }
 
-// Only automatic, short-lived webviews are eligible for automatic destruction.
-fn automatic_windows() -> &'static Mutex<HashSet<String>> {
-    static WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    WINDOWS.get_or_init(|| Mutex::new(HashSet::new()))
+// Only background-owned webviews are eligible for automatic destruction.
+fn automatic_windows() -> &'static Mutex<HashMap<String, Option<String>>> {
+    static WINDOWS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    WINDOWS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn is_automatic(label: &str) -> bool {
-    automatic_windows().lock().map(|windows| windows.contains(label)).unwrap_or(false)
+    automatic_windows().lock().map(|windows| windows.contains_key(label)).unwrap_or(false)
 }
 
 fn release_automatic(label: &str) -> bool {
-    automatic_windows().lock().map(|mut windows| windows.remove(label)).unwrap_or(false)
+    automatic_windows().lock().map(|mut windows| windows.remove(label).is_some()).unwrap_or(false)
 }
 
 // Serialize user open/close and automatic cleanup so the user's window cannot
@@ -37,18 +37,26 @@ fn with_child_operation<T>(operation: impl FnOnce() -> Result<T, String>) -> Res
 }
 
 fn probe_login(window: &WebviewWindow, key: &str) {
+    // Consume one request per attempt, even if the page navigates multiple times.
+    let ticket = {
+        let Ok(mut windows) = automatic_windows().lock() else { return; };
+        match windows.get_mut(window.label()) {
+            Some(slot) => match slot.take() { Some(id) => Some(id), None => return },
+            None => None,
+        }
+    };
     // Never run the request on arbitrary sites or expose the session cookies.
     let Ok(url) = window.url() else { return; };
     if url.scheme() != "https" || url.host_str() != Some("www.dianxiaomi.com") {
-        // Allow a trusted Dianxiaomi authentication subdomain to request visible login.
+        // Report a trusted sign-in redirect without opening a visible window.
         // Never inject script or make API requests on another origin.
-        if is_automatic(window.label()) && url.scheme() == "https" {
+        if ticket.is_some() && url.scheme() == "https" {
             if let Some(host) = url.host_str() {
                 let auth_host = host.ends_with(".dianxiaomi.com")
                     && matches!(host.split('.').next(), Some("login" | "passport" | "auth"));
                 if auth_host {
                     let _ = window.emit("mprofile-dianxiaomi-login", serde_json::json!({
-                        "accountKey": key, "loggedIn": false, "error": "请在店小秘登录页面完成验证", "needsLogin": true
+                        "accountKey": key, "ticket": ticket, "loggedIn": false, "error": "请在店小秘登录页面完成验证", "needsLogin": true
                     }));
                 }
             }
@@ -56,8 +64,8 @@ fn probe_login(window: &WebviewWindow, key: &str) {
         return;
     }
     let script = include_str!("dianxiaomi_probe.js")
-        .replace("__MPROFILE_ACCOUNT_KEY__", &serde_json::to_string(key).unwrap_or_default())
-        .replace("__MPROFILE_BACKGROUND__", if is_automatic(window.label()) { "true" } else { "false" });
+        .replace("__MPROFILE_BACKGROUND__", &serde_json::to_string(&ticket).unwrap_or_default())
+        .replace("__MPROFILE_ACCOUNT_KEY__", &serde_json::to_string(key).unwrap_or_default());
     let _ = window.eval(&script);
 }
 
@@ -86,7 +94,7 @@ fn build_child(app: &AppHandle, browser: &str, profile_id: &str, name: &str, vis
     let url = "https://www.dianxiaomi.com/".parse().map_err(|_| "店小秘网址无效".to_string())?;
     let closed_key = key.clone();
     let closed_label = label.clone();
-    let title = if visible { format!("店小秘 · {name}") } else { format!("店小秘登录 · {name}（验证成功后自动关闭）") };
+    let title = if visible { format!("店小秘 · {name}") } else { format!("店小秘 · {name}") };
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
         .title(title)
         .data_directory(directory)
@@ -148,13 +156,28 @@ pub async fn close_dianxiaomi(window: WebviewWindow, app: AppHandle, browser: St
         .await.map_err(|e| e.to_string())?
 }
 
-fn start_auto(app: &AppHandle, browser: &str, profile_id: &str, name: &str) -> Result<bool, String> {
-    let (_, label) = identity(browser, profile_id)?;
-    if app.get_webview_window(&label).is_some() { return Ok(false); }
-    {
-        let mut windows = automatic_windows().lock().map_err(|_| "无法启动自动检测".to_string())?;
-        if !windows.insert(label.clone()) { return Ok(false); }
+fn start_auto(app: &AppHandle, browser: &str, profile_id: &str, name: &str, ticket: String, refresh: bool) -> Result<bool, String> {
+    let (key, label) = identity(browser, profile_id)?;
+    if let Some(window) = app.get_webview_window(&label) {
+        {
+            let mut windows = automatic_windows().lock().map_err(|_| "无法检查子环境".to_string())?;
+            let Some(slot) = windows.get_mut(&label) else { return Ok(false); };
+            *slot = Some(ticket);
+        }
+        if refresh {
+            // Reload the same session. Leave third-party sign-in pages via the fixed home URL.
+            let home = "https://www.dianxiaomi.com/".parse().map_err(|_| "网址错误".to_string())?;
+            if window.url().ok().is_some_and(|url| url.scheme() == "https" && url.host_str() == Some("www.dianxiaomi.com")) {
+                window.reload().map_err(|e| e.to_string())?;
+            } else {
+                window.navigate(home).map_err(|e| e.to_string())?;
+            }
+        } else {
+            probe_login(&window, &key);
+        }
+        return Ok(true);
     }
+    automatic_windows().lock().map_err(|_| "无法启动自动检测".to_string())?.insert(label.clone(), Some(ticket));
     match build_child(app, browser, profile_id, name, false) {
         Ok(_) => Ok(true),
         Err(error) => {
@@ -164,33 +187,25 @@ fn start_auto(app: &AppHandle, browser: &str, profile_id: &str, name: &str) -> R
     }
 }
 
-fn finish_auto(app: &AppHandle, browser: &str, profile_id: &str, show_login: bool) -> Result<bool, String> {
+fn finish_auto(app: &AppHandle, browser: &str, profile_id: &str) -> Result<bool, String> {
     let (_, label) = identity(browser, profile_id)?;
     if !is_automatic(&label) { return Ok(false); }
-    if show_login {
-        if let Some(window) = app.get_webview_window(&label) {
-            window.show().map_err(|e| e.to_string())?;
-            window.unminimize().map_err(|e| e.to_string())?;
-            window.set_focus().map_err(|e| e.to_string())?;
-            Ok(true)
-        } else { Ok(false) }
-    } else {
-        if !release_automatic(&label) { return Ok(false); }
-        close_child(app, browser, profile_id)
-    }
+    let closed = close_child(app, browser, profile_id)?;
+    release_automatic(&label);
+    Ok(closed)
 }
 
 #[tauri::command]
-pub async fn start_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle, browser: String, profile_id: String, name: String) -> Result<bool, String> {
+pub async fn start_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle, browser: String, profile_id: String, name: String, ticket: String, refresh: bool) -> Result<bool, String> {
     if window.label() != "main" { return Err("不允许从该窗口检查子环境".into()); }
-    tauri::async_runtime::spawn_blocking(move || with_child_operation(|| start_auto(&app, &browser, &profile_id, &name)))
+    tauri::async_runtime::spawn_blocking(move || with_child_operation(|| start_auto(&app, &browser, &profile_id, &name, ticket, refresh)))
         .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub async fn finish_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle, browser: String, profile_id: String, show_login: bool) -> Result<bool, String> {
+pub async fn finish_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle, browser: String, profile_id: String) -> Result<bool, String> {
     if window.label() != "main" { return Err("不允许从该窗口操作子环境".into()); }
-    tauri::async_runtime::spawn_blocking(move || with_child_operation(|| finish_auto(&app, &browser, &profile_id, show_login)))
+    tauri::async_runtime::spawn_blocking(move || with_child_operation(|| finish_auto(&app, &browser, &profile_id)))
         .await.map_err(|e| e.to_string())?
 }
 
@@ -199,19 +214,26 @@ pub fn verify_auto_lifecycle(app: &AppHandle) -> Result<(), String> {
     let browser = "edge";
     let profile = "自动检测测试 Profile";
     let (_, label) = identity(browser, profile)?;
-    if !start_auto(app, browser, profile, profile)? { return Err("未启动自动检测".into()); }
-    let window = app.get_webview_window(&label).ok_or("未创建自动检测窗口")?;
-    if window.is_visible().map_err(|e| e.to_string())? { return Err("自动检测窗口不应显示".into()); }
-    if !finish_auto(app, browser, profile, false)? || app.get_webview_window(&label).is_some() {
-        return Err("自动检测完成后未释放窗口".into());
+    let check = |id: &str, refresh| start_auto(app, browser, profile, profile, id.to_owned(), refresh);
+    if !check("first", false)? { return Err("未启动自动检测".into()); }
+    let window = app.get_webview_window(&label).ok_or("未创建子环境")?;
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    for (id, refresh) in [("reuse", false), ("retry2", true), ("retry3", true)] {
+        if !check(id, refresh)? { return Err("未复用子环境".into()); }
+        let current = app.get_webview_window(&label).ok_or("找不到子环境")?;
+        if current.is_visible().map_err(|e| e.to_string())? || current.hwnd().map_err(|e| e.to_string())? != hwnd {
+            return Err("后台重试时显示或更换了窗口".into());
+        }
     }
-    if !start_auto(app, browser, profile, profile)? { return Err("无法重新启动自动检测".into()); }
-    if !finish_auto(app, browser, profile, true)? { return Err("无法显示登录提示".into()); }
-    let window = app.get_webview_window(&label).ok_or("未找到登录提示窗口")?;
-    if !window.is_visible().map_err(|e| e.to_string())? { return Err("登录提示窗口未显示".into()); }
-    open_child(app, browser, profile, profile)?;
-    if finish_auto(app, browser, profile, false)? { return Err("自动检测关闭了手动接管的窗口".into()); }
-    if !close_child(app, browser, profile)? { return Err("未找到手动窗口".into()); }
+    if !finish_auto(app, browser, profile)? || app.get_webview_window(&label).is_some() {
+        return Err("未释放空闲窗口".into());
+    }
+    if !check("restore", false)? { return Err("无法恢复隐藏窗口".into()); }
+    let manual = open_child(app, browser, profile, profile)?;
+    if !manual.is_visible().map_err(|e| e.to_string())? || check("skip", true)? || finish_auto(app, browser, profile)? {
+        return Err("手动接管失败".into());
+    }
+    close_child(app, browser, profile)?;
     Ok(())
 }
 

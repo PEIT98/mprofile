@@ -1,11 +1,12 @@
 // Profile card component with toggle action menu
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useSyncExternalStore, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProfileWithStatus, BrowserType } from '../types/profile'
 import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, createProfileShortcut, openOrFocusProfile, focusProfileWindow, type ProfileWindowChoice } from '../lib/tauri'
 import { open } from '@tauri-apps/plugin-dialog'
 import { AccountIcon } from './ProfileOrganization'
 import type { AccountStyle } from '../lib/organization'
 import { listen } from '@tauri-apps/api/event'
+import { getBadge, subscribeDxm, requestDxmCheck, setBadge } from '../lib/dianxiaomiAuto'
 import { readDxmCheck, saveDxmCheck, updateDxmState, displayDxmStatus, type DxmState, type DxmCheck } from '../lib/dianxiaomiStatus'
 import { openDianxiaomi, closeDianxiaomi as closeDianxiaomiWindow } from '../lib/tauri'
 
@@ -40,7 +41,20 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
   const [status, setStatus] = useState<string | null>(null)
   const dxmKey = `${profile.browser.toLowerCase()}:${profile.id}`
   const [dxmState, setDxmState] = useState<DxmState>(() => ({ last: readDxmCheck(dxmKey), phase: 'idle' }))
-  const dxmStatus = displayDxmStatus(dxmState)
+  const autoBadge = useSyncExternalStore(subscribeDxm, () => getBadge(dxmKey))
+  const dxmStatus = autoBadge === 'ready' || autoBadge === 'saved' ? 'logged_in'
+    : autoBadge === 'expired' ? 'logged_out' : autoBadge === 'unconfirmed' ? 'unconfirmed'
+    : typeof autoBadge === 'number' ? 'checking' : displayDxmStatus(dxmState)
+  const badgeText = typeof autoBadge === 'number' ? '检测中 ' + autoBadge + '/3'
+    : autoBadge === 'expired' ? '登录失效' : autoBadge === 'unconfirmed' ? '检测失败'
+    : dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录'
+    : dxmStatus === 'checking' ? '检测中' : dxmStatus === 'unconfirmed' ? '待确认' : '未检测'
+  const lastCheck = autoBadge ? readDxmCheck(dxmKey) : dxmState.last
+  const hint = autoBadge === 'expired' ? '已检查 3 次，请手动打开店小秘重新登录'
+    : autoBadge === 'unconfirmed' ? '未能确认登录状态，请检查网络后点击后台重新检测'
+    : autoBadge === 'ready' ? '后台会话可用，空闲 20 分钟后释放'
+    : autoBadge === 'saved' ? '子环境已关闭，显示上次检测结果'
+    : ''
 
   const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
   const [opening, setOpening] = useState(false)
@@ -53,8 +67,8 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     const unsubscribers: (() => void)[] = []
     if (!appearance?.dianxiaomi) return
     const register = (fn: () => void) => { if (disposed) fn(); else unsubscribers.push(fn) }
-    void listen<{ accountKey: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
-      if (disposed || event.payload.accountKey !== dxmKey) return
+    void listen<{ accountKey: string; ticket?: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
+      if (disposed || event.payload.ticket != null || event.payload.accountKey !== dxmKey) return
       clearTimeout(dxmTimeout.current)
       if (event.payload.error || typeof event.payload.loggedIn !== 'boolean') {
         if (dxmActive.current) {
@@ -129,6 +143,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     setShowMenu(false)
     setDxmBusy(true)
     dxmActive.current = true
+    setBadge(dxmKey, 'manual')
     clearTimeout(dxmTimeout.current)
     setDxmState(previous => updateDxmState(previous, { type: 'start' }))
     setStatus('正在打开店小秘子环境…')
@@ -143,6 +158,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
       clearTimeout(dxmTimeout.current)
       dxmActive.current = false
       setDxmState(previous => updateDxmState(previous, { type: 'closed' }))
+      setBadge(dxmKey, 'unconfirmed')
       setStatus(`店小秘子环境打开失败：${err}`)
     } finally {
       setDxmBusy(false)
@@ -263,8 +279,8 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
           >
             {runningLabels[profile.running_status][0]}
           </span>
-          {appearance?.dianxiaomi && <span title={dxmState.last ? `上次检测：${new Date(dxmState.last.checkedAt).toLocaleString()}；关闭子环境后保留上次结果，重新打开时验证登录状态。` : undefined} className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
-            店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : dxmStatus === 'checking' ? '检测中' : dxmStatus === 'unconfirmed' ? '待确认' : '未检测'}
+          {appearance?.dianxiaomi && <span title={[hint, lastCheck ? '上次检测：' + new Date(lastCheck.checkedAt).toLocaleString() : ''].filter(Boolean).join(' · ')} className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
+            店小秘：{badgeText}
           </span>}
         </div>
         {profile.user_email && (
@@ -348,6 +364,8 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
             <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
               <button type="button" disabled={isOperating} onClick={() => { setShowMenu(false); onCustomize?.() }}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg">分组 / 图标 / 颜色</button>
+              {appearance?.dianxiaomi && autoBadge !== 'manual' && <button type="button" disabled={isOperating || dxmBusy || typeof autoBadge === 'number'} onClick={() => { setShowMenu(false); setStatus(null); requestDxmCheck(dxmKey) }}
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">后台重新检测</button>}
               {appearance?.dianxiaomi && <button type="button" disabled={isOperating || dxmBusy} onClick={() => void handleDianxiaomi()}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">打开并检测店小秘</button>}
               {appearance?.dianxiaomi && <button type="button" disabled={isOperating || dxmBusy} onClick={() => void closeDianxiaomi()}

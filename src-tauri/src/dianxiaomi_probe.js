@@ -2,8 +2,9 @@
 (() => {
   if (location.origin !== 'https://www.dianxiaomi.com') return;
   const accountKey = __MPROFILE_ACCOUNT_KEY__;
-  const background = __MPROFILE_BACKGROUND__;
-  if (typeof window.__mprofileDxmProbe === 'function') {
+  const ticket = __MPROFILE_BACKGROUND__;
+  const background = Boolean(ticket);
+  if (!background && typeof window.__mprofileDxmProbe === 'function') {
     return window.__mprofileDxmProbe(background);
   }
   let allowHidden = background;
@@ -24,6 +25,7 @@
     }
     pending = true;
     const result = { accountKey, loggedIn: false, error: null };
+    if (background) result.ticket = ticket;
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), 12000);
     try {
@@ -39,7 +41,7 @@
         result.loggedIn = false;
       } else if (response.type === 'opaqueredirect' || response.redirected) {
         result.error = '接口重定向，暂时无法确认登录状态';
-        // A redirect is not proof of logout; surface the existing webview to verify.
+        // A redirect is not proof of logout; let the controller retry silently.
         if (allowHidden) result.needsLogin = true;
       } else {
         let data;
@@ -89,10 +91,11 @@
         // A later probe can retry delivery.
       }
       pending = false;
-      schedule(result.loggedIn ? 60000 : 10000);
+      if (!background) schedule(result.loggedIn ? 30 * 60 * 1000 : 10000);
     }
   }
 
+  if (background) return probe();
   window.__mprofileDxmProbe = probe;
   window.addEventListener('focus', () => { void probe(); });
   document.addEventListener('visibilitychange', () => {

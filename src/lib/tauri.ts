@@ -204,9 +204,9 @@ export async function focusProfileWindow(browser: string, profileId: string, win
 }
 
 
-export async function startDianxiaomiAutoCheck(browser: string, profileId: string, name: string): Promise<boolean> {
-  return invoke('start_dianxiaomi_auto_check', { browser, profileId, name })
+export async function startDianxiaomiAutoCheck(browser: string, profileId: string, name: string, ticket: string, refresh: boolean): Promise<boolean> {
+  return invoke('start_dianxiaomi_auto_check', { browser, profileId, name, ticket, refresh })
 }
-export async function finishDianxiaomiAutoCheck(browser: string, profileId: string, showLogin: boolean): Promise<boolean> {
-  return invoke('finish_dianxiaomi_auto_check', { browser, profileId, showLogin })
+export async function finishDianxiaomiAutoCheck(browser: string, profileId: string): Promise<boolean> {
+  return invoke('finish_dianxiaomi_auto_check', { browser, profileId })
 }

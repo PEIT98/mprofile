@@ -1,89 +1,57 @@
-// Automatic checks use an isolated, short-lived webview; never export cookies.
-export type DxmOutcome = 'logged_in' | 'needs_login' | 'unconfirmed' | 'closed' | 'manual'
-export type DxmAutoResult = 'ready' | 'deferred' | 'dismissed' | 'unconfirmed'
-export interface DxmLoginEvent {
+export const CHECK_MS = 30 * 60_000
+export const IDLE_MS = 20 * 60_000
+export const ATTEMPTS = 3
+export type DxmLoginEvent = {
   accountKey: string
+  ticket?: string
   loggedIn: boolean
   error?: string | null
   needsLogin?: boolean
 }
-export function classifyDxmOutcome(event: DxmLoginEvent): DxmOutcome {
-  if (!event.error && event.loggedIn === true) return 'logged_in'
-  if (event.needsLogin === true || (!event.error && event.loggedIn === false)) return 'needs_login'
+export type Outcome = 'ready' | 'expired' | 'unconfirmed' | 'cancelled'
+export function classify(event: DxmLoginEvent): Outcome {
+  if (!event.error && event.loggedIn === true) return 'ready'
+  if ((!event.error && event.loggedIn === false) || event.needsLogin) return 'expired'
   return 'unconfirmed'
 }
-export interface DxmMonitor {
-  push: (outcome: DxmOutcome) => void
-  wait: (timeoutMs: number, accept?: (outcome: DxmOutcome) => boolean) => Promise<DxmOutcome>
-  cancel: () => void
+
+export function scheduleAfter(result: Outcome, now: number) {
+  return {
+    check: result === 'ready' || result === 'cancelled' ? now + CHECK_MS : Infinity,
+    release: result === 'ready' ? now + IDLE_MS : Infinity,
+  }
 }
 
-export function createDxmMonitor(): DxmMonitor {
-  const queue: DxmOutcome[] = []
-  let cancelled = false
-  let notify: (() => void) | undefined
-  return {
-    push(outcome) {
-      if (cancelled) return
-      // Only one useful pending signal is needed per event burst.
-      if (queue.at(-1) !== outcome) queue.push(outcome)
-      if (queue.length > 32) queue.shift()
-      notify?.()
-    },
-    wait(timeoutMs, accept = () => true) {
-      return new Promise(resolve => {
-        let timer: ReturnType<typeof setTimeout>
-        const finish = (outcome: DxmOutcome) => {
-          clearTimeout(timer)
-          notify = undefined
-          resolve(outcome)
-        }
-        const read = () => {
-          if (cancelled) { finish('closed'); return }
-          while (queue.length) {
-            const outcome = queue.shift()!
-            if (outcome === 'closed' || outcome === 'manual' || accept(outcome)) {
-              finish(outcome)
-              return
-            }
-          }
-        }
-        timer = setTimeout(() => finish('unconfirmed'), timeoutMs)
-        notify = read
-        read()
-      })
-    },
-    cancel() { cancelled = true; notify?.() },
+export async function verifySession(
+  probe: (attempt: number, refresh: boolean) => Promise<Outcome>,
+  wait: (delay: number) => Promise<void>,
+  stopped: () => boolean,
+): Promise<Outcome> {
+  let result: Outcome = 'unconfirmed'
+  for (let n = 1; n <= ATTEMPTS; n++) {
+    if (n > 1) await wait((n - 1) * 2000)
+    if (stopped()) return 'cancelled'
+    try { result = await probe(n, n > 1) } catch { result = 'unconfirmed' }
+    if (stopped()) return 'cancelled'
+    if (result === 'ready' || result === 'cancelled') break
   }
+  return result
 }
-interface AutomaticCheck {
-  start: () => Promise<boolean>
-  finish: (showLogin: boolean) => Promise<boolean>
-  monitor: DxmMonitor
+
+export type AutoBadge = 'expired' | 'unconfirmed' | 'ready' | 'saved' | 'manual' | 1 | 2 | 3
+const badges = new Map<string, AutoBadge>()
+const subscribers = new Set<() => void>()
+export function subscribeDxm(listener: () => void) {
+  subscribers.add(listener)
+  return () => { subscribers.delete(listener) }
 }
-// This function owns exactly one automatic check at a time. A manually opened
-// window is relinquished to the user, not forcibly closed.
-export async function runDxmAutoCheck({ start, finish, monitor }: AutomaticCheck): Promise<DxmAutoResult> {
-  let started = false
-  try {
-    started = await start()
-    if (!started) return 'deferred'
-    const result = await monitor.wait(30000)
-    if (result === 'logged_in') return 'ready'
-    if (result === 'manual') return 'deferred'
-    if (result === 'closed') return 'dismissed'
-    if (result !== 'needs_login') return 'unconfirmed'
-    if (!await finish(true)) return 'deferred'
-    const login = await monitor.wait(5 * 60 * 1000, outcome => outcome === 'logged_in')
-    if (login === 'logged_in') return 'ready'
-    if (login === 'manual') return 'deferred'
-    // Don't repeatedly reopen a dismissed login prompt during this app session.
-    return 'dismissed'
-  } catch {
-    return 'unconfirmed'
-  } finally {
-    if (started) {
-      try { await finish(false) } catch { /* a native close/takeover may already have occurred */ }
-    }
-  }
+export function getBadge(key: string) { return badges.get(key) }
+export function setBadge(key: string, badge?: AutoBadge) {
+  if (badge == null) badges.delete(key)
+  else badges.set(key, badge)
+  subscribers.forEach(fn => fn())
+}
+export const CHECK_EVENT = 'mprofile-dxm-check-now'
+export function requestDxmCheck(key: string) {
+  window.dispatchEvent(new CustomEvent(CHECK_EVENT, { detail: key }))
 }

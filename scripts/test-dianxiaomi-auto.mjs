@@ -1,66 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyDxmOutcome, createDxmMonitor, runDxmAutoCheck } from '../src/lib/dianxiaomiAuto.ts';
+import { classify, verifySession, scheduleAfter } from '../src/lib/dianxiaomiAuto.ts';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-test('successful session is checked without showing a window and closed immediately', async () => {
-  const monitor = createDxmMonitor(), calls = [];
-  const result = await runDxmAutoCheck({
-    monitor, start: async () => { monitor.push('logged_in'); return true; },
-    finish: async show => { calls.push(show); return true; },
-  });
-  assert.equal(result, 'ready'); assert.deepEqual(calls, [false]);
+async function run(outcomes) {
+  const calls = [], delays = [];
+  const result = await verifySession(async (n, refresh) => {
+    calls.push([n, refresh]);
+    return outcomes.shift();
+  }, async ms => { delays.push(ms); }, () => false);
+  return { calls, delays, result };
+}
+
+test('valid login stays ready for reuse, idle release and next check are independent', async () => {
+  const { result, calls } = await run(['ready']);
+  assert.equal(result, 'ready');
+  assert.deepEqual(calls, [[1, false]]);
+  assert.deepEqual(scheduleAfter(result, 500), { release: 1200500, check: 1800500 });
 });
-test('expired session opens existing login window, then closes on recovered login', async () => {
-  const monitor = createDxmMonitor(), calls = [];
-  const result = await runDxmAutoCheck({
-    monitor, start: async () => { monitor.push('needs_login'); return true; },
-    finish: async show => {
-      calls.push(show);
-      if (show) { monitor.push('needs_login'); monitor.push('logged_in'); }
-      return true;
-    },
-  });
-  assert.equal(result, 'ready'); assert.deepEqual(calls, [true, false]);
+test('failed login gets at most two page refreshes, then pauses until manual action', async () => {
+  const { result, calls, delays } = await run(['expired','expired','expired','ready']);
+  assert.equal(result, 'expired');
+  assert.deepEqual(calls, [[1, false], [2, true], [3, true]]);
+  assert.deepEqual(delays, [2000, 4000]);
+  assert.equal(scheduleAfter(result, 0).check, Infinity);
+  assert.equal(scheduleAfter('ready', 0).check, 1800000);
 });
-test('unconfirmed network failure is not logout and does not open a login window', async () => {
-  const monitor = createDxmMonitor(), calls = [];
-  const result = await runDxmAutoCheck({
-    monitor, start: async () => { monitor.push('unconfirmed'); return true; },
-    finish: async show => { calls.push(show); return true; },
-  });
-  assert.equal(result, 'unconfirmed'); assert.deepEqual(calls, [false]);
-  assert.equal(classifyDxmOutcome({ loggedIn: false, error: 'network' }), 'unconfirmed');
-  assert.equal(classifyDxmOutcome({ loggedIn: false, error: 'redirect', needsLogin: true }), 'needs_login');
+test('success on retry ends the loop and network problems never imply logout', async () => {
+  const second = await run(['expired','ready','expired']);
+  assert.equal(second.calls.length, 2);
+  assert.equal(second.result, 'ready');
+  const network = classify({ loggedIn: false, error: 'network' });
+  assert.equal(network, 'unconfirmed');
+  const {result} = await run([network,network,network]);
+  assert.equal(result, 'unconfirmed');
+  assert.equal(scheduleAfter(result, 0).check, Infinity);
 });
-test('no auto close of an existing manually opened window; dismissal is not repeatedly prompted', async () => {
-  const monitor = createDxmMonitor(), calls = [];
-  assert.equal(await runDxmAutoCheck({
-    monitor, start: async () => false,
-    finish: async show => { calls.push(show); return true; },
-  }), 'deferred');
-  assert.deepEqual(calls, []);
-  const result = await runDxmAutoCheck({
-    monitor, start: async () => { monitor.push('needs_login'); return true; },
-    finish: async show => { calls.push(show); if (show) monitor.push('closed'); return true; },
-  });
-  assert.equal(result, 'dismissed'); assert.deepEqual(calls, [true, false]);
+test('manual takeover interrupts retries and accounts are isolated', async () => {
+  let stopped = false, calls = 0;
+  const [first, second] = await Promise.all([
+    verifySession(async () => { ++calls; return 'expired'; }, async () => { stopped = true; }, () => stopped),
+    run(['ready']),
+  ]);
+  assert.equal(first, 'cancelled');
+  assert.equal(calls, 1);
+  assert.equal(second.result, 'ready');
 });
-test('hidden probe reuses the webview session and returns only a login indicator', async () => {
-  const results = [], requests = [];
+test('background probe is single-shot, reuses session, and forwards only status and ticket', async () => {
+  const results = [], requests = [], timers = new Set();
   const source = readFileSync(new URL('../src-tauri/src/dianxiaomi_probe.js', import.meta.url), 'utf8')
-    .replace('__MPROFILE_ACCOUNT_KEY__', JSON.stringify('edge:Profile 1'))
-    .replace('__MPROFILE_BACKGROUND__', 'true');
+    .replace('__MPROFILE_ACCOUNT_KEY__', JSON.stringify('edge:Profile 1'));
   const context = vm.createContext({
     location: { origin: 'https://www.dianxiaomi.com' },
-    document: { hidden: true, addEventListener() {} },
-    window: { addEventListener() {}, __TAURI__: { event: { emit: async (_, payload) => results.push(JSON.parse(JSON.stringify(payload))) } } },
+    document: { hidden: true },
+    window: { __TAURI__: { event: { emit: async (_, payload) => results.push(JSON.parse(JSON.stringify(payload))) } } },
     AbortController,
-    setTimeout: () => 1, clearTimeout() {},
-    async fetch(path, options) { requests.push({ path, options }); return new Response(JSON.stringify({data: {shopMap:{}, private: 'not exported'}})); },
+    setTimeout(fn) { timers.add(fn); return fn; }, clearTimeout(fn) { timers.delete(fn); },
+    async fetch(path, options) { requests.push({path,options}); return new Response(JSON.stringify({data:{shopMap:{},private:'not exported'}})); },
   });
-  await vm.runInContext(source, context);
+  for (const ticket of ['a','b']) {
+    await vm.runInContext(source.replace('__MPROFILE_BACKGROUND__', JSON.stringify(ticket)), context);
+    assert.equal(timers.size, 0);
+  }
+  assert.equal(requests.length, 2);
   assert.equal(requests[0].options.credentials, 'include');
-  assert.deepEqual(results, [{accountKey: 'edge:Profile 1', loggedIn: true, error: null}]);
+  assert.equal(requests[0].path, '/api/userIn.json');
+  assert.deepEqual(results, ['a','b'].map(ticket => ({accountKey:'edge:Profile 1',loggedIn:true,error:null,ticket})));
 });

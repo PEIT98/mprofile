@@ -150,7 +150,7 @@ jobs:
             throw 'Automatic Dianxiaomi window test timed out.'
           }
           if ($app.ExitCode -ne 0) { throw "Automatic Dianxiaomi window test failed: $($app.ExitCode)" }
-          Write-Host 'Verified hidden window, cleanup, login prompt, and manual takeover.'
+          Write-Host 'Verified hidden session reuse, two reloads, idle cleanup, restore and manual takeover.'
       - name: Publish installer
         shell: pwsh
         env:
@@ -168,7 +168,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "启动时自动逐个验证已标记店小秘账号，每30分钟复查；复用独立持久化登录会话，成功后释放临时子环境；会话需要登录时才弹出页面。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "店小秘启动及每 30 分钟后台验证，失败刷新重试，总计 3 次后暂停并等待手动登录。复用隐藏会话，空闲 20 分钟释放，支持后台重新检测。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

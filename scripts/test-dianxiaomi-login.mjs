@@ -43,7 +43,7 @@ test('GZ-tools shopMap success even when account data contains login fields', as
   assert.equal(h.requests[0].options.credentials, 'include');
   assert.equal(h.requests[0].options.redirect, 'manual');
   assert.equal(h.requests[0].options.headers.Accept, 'application/json');
-  assert.deepEqual([...h.scheduled.values()].map(x => x.delay), [60000]);
+  assert.deepEqual([...h.scheduled.values()].map(x => x.delay), [1800000]);
 });
 test('empty shopMap is logged in', async () => {
   const h = harness([json({ data: { shopMap: {} } })]);
