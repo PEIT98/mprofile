@@ -7,6 +7,7 @@ export interface AccountStyle {
   groupId: string | null
   color: string
   icon: string
+  dianxiaomi: boolean
 }
 export interface Organization {
   groups: AccountGroup[]
@@ -15,7 +16,7 @@ export interface Organization {
 
 export const organizationKey = 'mprofile.organization.v1'
 export const emptyOrganization = (): Organization => ({ groups: [], accounts: {} })
-export const defaultStyle: AccountStyle = { groupId: null, color: '', icon: '' }
+export const defaultStyle: AccountStyle = { groupId: null, color: '', icon: '', dianxiaomi: false }
 export const palette = ['#2563eb', '#0891b2', '#059669', '#ca8a04', '#ea580c', '#dc2626', '#db2777', '#7c3aed', '#475569']
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -39,6 +40,7 @@ export function normalizeStyle(value: unknown, groupIds: Set<string>): AccountSt
     groupId: typeof v.groupId === 'string' && groupIds.has(v.groupId) ? v.groupId : null,
     color: typeof v.color === 'string' && /^#[0-9a-f]{6}$/i.test(v.color) ? v.color.toLowerCase() : '',
     icon: normalizeIcon(v.icon),
+    dianxiaomi: v.dianxiaomi === true,
   }
 }
 export function normalizeOrganization(value: unknown): Organization {
@@ -90,3 +92,4 @@ export function textColor(color: string): string {
     .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
   return (0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]) > 0.179 ? '#111827' : '#ffffff'
 }
+
