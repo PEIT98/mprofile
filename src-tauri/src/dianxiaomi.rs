@@ -20,22 +20,8 @@ fn probe_login(window: &WebviewWindow, key: &str) {
     if url.scheme() != "https" || url.host_str() != Some("www.dianxiaomi.com") {
         return;
     }
-    let script = r#"(async()=>{
-      if (location.origin !== 'https://www.dianxiaomi.com') return;
-      const result = { accountKey: %KEY%, loggedIn: false, error: null };
-      try {
-        const response = await fetch('/api/userIn.json', { credentials: 'include', cache: 'no-store' });
-        const data = await response.json();
-        const text = JSON.stringify(data || {}).toLowerCase();
-        result.loggedIn = response.ok && !/(login|未登录|请先登录|unauth|not.?login)/.test(text)
-          && !((data && data.success === false) || (data && data.code === 401));
-      } catch (_) {
-        result.error = '暂时无法确认登录状态';
-      }
-      if (window.__TAURI__?.event?.emit) {
-        await window.__TAURI__.event.emit('mprofile-dianxiaomi-login', result);
-      }
-    })();"#.replace("%KEY%", &serde_json::to_string(key).unwrap_or_default());
+    let script = include_str!("dianxiaomi_probe.js")
+        .replace("__MPROFILE_ACCOUNT_KEY__", &serde_json::to_string(key).unwrap_or_default());
     let _ = window.eval(&script);
 }
 

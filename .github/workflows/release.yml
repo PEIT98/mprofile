@@ -36,6 +36,8 @@ jobs:
           workspaces: src-tauri -> target
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
+      - name: Verify Dianxiaomi login response and retry
+        run: node --test scripts/test-dianxiaomi-login.mjs
       - if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
@@ -119,6 +121,7 @@ jobs:
           if (-not $installer) { throw 'Windows installer was not generated.' }
           & ./scripts/test-auto-upgrade.ps1 -Installer $installer.FullName -Version $version
       - name: Verify Dianxiaomi window lifecycle on Windows
+        if: ${{ !contains(github.event.head_commit.message || '', '[login-only]') }}
         shell: pwsh
         env:
           MPROFILE_TEST_DXM_WINDOW: '1'
@@ -147,7 +150,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复店小秘内置子环境无法打开和关闭，支持独立会话及重新显示窗口。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修正店小秘登录状态识别，使用 GZ-tools 店铺信息判断规则，并在子环境打开期间自动重新检测。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

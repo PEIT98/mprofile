@@ -37,7 +37,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
-  const [dxmStatus, setDxmStatus] = useState<'unknown' | 'checking' | 'logged_in' | 'logged_out'>('unknown')
+  const [dxmStatus, setDxmStatus] = useState<'unknown' | 'checking' | 'logged_in' | 'logged_out' | 'unconfirmed'>('unknown')
 
   const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
   const [opening, setOpening] = useState(false)
@@ -54,8 +54,8 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     void listen<{ accountKey: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
       if (disposed || !dxmActive.current || event.payload.accountKey !== dxmKey) return
       clearTimeout(dxmTimeout.current)
-      setDxmStatus(event.payload.error ? 'unknown' : event.payload.loggedIn ? 'logged_in' : 'logged_out')
-      setStatus(event.payload.error ? '店小秘检测失败：' + event.payload.error : null)
+      setDxmStatus(event.payload.error ? 'unconfirmed' : event.payload.loggedIn ? 'logged_in' : 'logged_out')
+      setStatus(event.payload.error ? event.payload.error : null)
     }).then(fn => { if (disposed) fn(); else unsubscribe = fn }).catch(err => setStatus('无法接收检测结果：' + err))
     return () => { disposed = true; unsubscribe?.(); clearTimeout(dxmTimeout.current); dxmActive.current = false }
   }, [dxmKey, appearance?.dianxiaomi])
@@ -115,8 +115,8 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     setStatus('正在打开店小秘子环境…')
     try {
       dxmTimeout.current = setTimeout(() => {
-        setDxmStatus('unknown')
-        setStatus('登录检测暂未返回，请在子环境登录后重新检测')
+        setDxmStatus('unconfirmed')
+        setStatus('登录检测暂未返回，子环境会自动重试')
       }, 20000)
       await openDianxiaomi(profile.browser, profile.id, profile.name)
       setStatus(previous => previous === '正在打开店小秘子环境…' ? '子环境已打开，正在检测登录状态…' : previous)
@@ -245,7 +245,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
             {runningLabels[profile.running_status][0]}
           </span>
           {appearance?.dianxiaomi && <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
-            店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : dxmStatus === 'checking' ? '检测中' : '未检测'}
+            店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : dxmStatus === 'checking' ? '检测中' : dxmStatus === 'unconfirmed' ? '待确认' : '未检测'}
           </span>}
         </div>
         {profile.user_email && (
