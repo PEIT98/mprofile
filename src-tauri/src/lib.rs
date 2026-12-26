@@ -51,6 +51,7 @@ pub fn run() {
             commands::import_all_profiles,
             commands::delete_profile,
             commands::rename_profile,
+            commands::check_dianxiaomi_login,
         ])
         .setup(|app| {
             // Debug logging in development
@@ -78,3 +79,4 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
