@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Get the User Data path for a Chromium browser
 fn get_user_data_path(browser: &BrowserType) -> Option<PathBuf> {
@@ -38,6 +38,10 @@ fn is_profile_folder(path: &PathBuf) -> bool {
 /// Detect all profiles for a specific browser
 pub fn detect_profiles(browser: BrowserType) -> Option<Vec<BrowserProfile>> {
     let user_data_path = get_user_data_path(&browser)?;
+    Some(detect_profiles_in(browser, &user_data_path))
+}
+
+pub(crate) fn detect_profiles_in(browser: BrowserType, user_data_path: &Path) -> Vec<BrowserProfile> {
     let local_state_path = user_data_path.join("Local State");
 
     let mut profiles = Vec::new();
@@ -145,5 +149,5 @@ pub fn detect_profiles(browser: BrowserType) -> Option<Vec<BrowserProfile>> {
         }
     }
 
-    Some(profiles)
+    profiles
 }

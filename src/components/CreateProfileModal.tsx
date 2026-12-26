@@ -5,12 +5,13 @@ type MultipleMode = 'manual' | 'generate'
 
 interface CreateProfileModalProps {
   busy: boolean
+  error?: string | null
   onClose: () => void
   onCreateSingle: (browser: string, name: string, autoLaunch: boolean) => void
   onCreateMultiple: (browser: string, names: string[], autoLaunch: boolean) => void
 }
 
-export function CreateProfileModal({ busy, onClose, onCreateSingle, onCreateMultiple }: CreateProfileModalProps) {
+export function CreateProfileModal({ busy, error, onClose, onCreateSingle, onCreateMultiple }: CreateProfileModalProps) {
   const [mode, setMode] = useState<CreateMode>('single')
   const [multipleMode, setMultipleMode] = useState<MultipleMode>('manual')
   const [browser, setBrowser] = useState('Edge')
@@ -169,6 +170,10 @@ export function CreateProfileModal({ busy, onClose, onCreateSingle, onCreateMult
               创建后打开{mode === 'multiple' && '第一个配置'}
             </span>
           </label>
+
+          {error && (
+            <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-300">{error}</p>
+          )}
 
           {/* Buttons */}
           <div className="flex gap-2">

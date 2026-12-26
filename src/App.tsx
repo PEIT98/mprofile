@@ -18,6 +18,7 @@ function App() {
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
   const [operationStatus, setOperationStatus] = useState<string | null>(null)
   const [showCreateModal, setShowCreateModal] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
   const [isOperating, setIsOperating] = useState(false)
 
   // Get unique browsers and counts
@@ -83,18 +84,25 @@ function App() {
     if (isOperating) return
     try {
       setIsOperating(true)
+      setCreateError(null)
       setOperationStatus('正在新建配置…')
-      await createProfile(browser.toLowerCase(), name)
+      const id = await createProfile(browser.toLowerCase(), name)
       setOperationStatus(`已为 ${browser} 新建「${name}」`)
-      refresh()
+      await refresh()
       setShowCreateModal(false)
       if (autoLaunch) {
-        await launchProfile(browser.toLowerCase(), name)
+        try {
+          await launchProfile(browser.toLowerCase(), id)
+        } catch (err) {
+          setOperationStatus(`配置已创建，但打开失败：${err}`)
+          return
+        }
       }
       setTimeout(() => setOperationStatus(null), 3000)
     } catch (err) {
-      setOperationStatus(`操作失败：${err}`)
-      setTimeout(() => setOperationStatus(null), 5000)
+      setCreateError(String(err))
+      setOperationStatus(null)
+      void refresh()
     } finally {
       setIsOperating(false)
     }
@@ -104,19 +112,30 @@ function App() {
     if (isOperating) return
     try {
       setIsOperating(true)
+      setCreateError(null)
       setOperationStatus('正在批量新建配置…')
       const result = await createMultipleProfiles(browser.toLowerCase(), names)
       setOperationStatus(`已创建 ${result.success_count} 个配置，失败 ${result.failed_count} 个`)
-      refresh()
+      await refresh()
+      if (result.success_count === 0) {
+        setCreateError('没有创建成功的配置。请检查名称是否重复、目录是否已被占用或当前用户是否有写入权限。')
+        setOperationStatus(null)
+        return
+      }
       setShowCreateModal(false)
       if (autoLaunch && result.created_profiles.length > 0) {
-        // Launch the first created profile
-        await launchProfile(browser.toLowerCase(), result.created_profiles[0])
+        try {
+          await launchProfile(browser.toLowerCase(), result.created_profiles[0])
+        } catch (err) {
+          setOperationStatus(`已创建 ${result.success_count} 个配置，但打开失败：${err}`)
+          return
+        }
       }
       setTimeout(() => setOperationStatus(null), 3000)
     } catch (err) {
-      setOperationStatus(`操作失败：${err}`)
-      setTimeout(() => setOperationStatus(null), 5000)
+      setCreateError(String(err))
+      setOperationStatus(null)
+      void refresh()
     } finally {
       setIsOperating(false)
     }
@@ -179,7 +198,7 @@ function App() {
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <button className="primary-button" onClick={() => setShowCreateModal(true)} disabled={isOperating}>
+            <button className="primary-button" onClick={() => { setCreateError(null); setShowCreateModal(true) }} disabled={isOperating}>
               ＋ 新建配置
             </button>
             <details className="toolbar-menu">
@@ -255,6 +274,7 @@ function App() {
       {showCreateModal && (
         <CreateProfileModal
           busy={isOperating}
+          error={createError}
           onClose={() => setShowCreateModal(false)}
           onCreateSingle={handleCreateProfile}
           onCreateMultiple={handleCreateMultiple}

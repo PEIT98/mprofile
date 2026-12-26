@@ -5,6 +5,7 @@ use crate::launcher;
 use crate::process;
 use serde::Serialize;
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -318,22 +319,37 @@ fn add_profile_to_local_state(
     let user_data_dir = get_browser_user_data_dir(browser)
         .ok_or("Could not find browser user data directory")?;
 
+    register_profile_in_local_state(&user_data_dir, profile_id, metadata, false)
+}
+
+fn register_profile_in_local_state(
+    user_data_dir: &Path,
+    profile_id: &str,
+    metadata: Option<serde_json::Value>,
+    preserve_existing: bool,
+) -> Result<(), String> {
     let local_state_path = user_data_dir.join("Local State");
 
-    // Read current Local State or create minimal structure
-    let mut json: serde_json::Value = if local_state_path.exists() {
-        let content = fs::read_to_string(&local_state_path)
-            .map_err(|e| format!("Failed to read Local State: {}", e))?;
-        serde_json::from_str(&content)
-            .map_err(|e| format!("Failed to parse Local State: {}", e))?
-    } else {
-        serde_json::json!({
+    // Read current Local State or create minimal structure. Never overwrite a file that
+    // could not be read or parsed.
+    let original = match fs::read(&local_state_path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("Failed to read Local State: {}", e)),
+    };
+    let mut json: serde_json::Value = match &original {
+        Some(bytes) => serde_json::from_slice(bytes)
+            .map_err(|e| format!("Failed to parse Local State: {}", e))?,
+        None => serde_json::json!({
             "profile": {
                 "info_cache": {},
                 "profiles_order": []
             }
-        })
+        }),
     };
+    if !json.is_object() {
+        return Err("Local State is not a JSON object".to_string());
+    }
 
     // Ensure profile section exists
     if json.get("profile").is_none() {
@@ -343,16 +359,26 @@ fn add_profile_to_local_state(
         });
     }
 
-    let profile_obj = json.get_mut("profile").unwrap();
+    let profile_obj = json.get_mut("profile").ok_or("Missing profile section")?;
+    if !profile_obj.is_object() {
+        return Err("Local State profile section is not an object".to_string());
+    }
 
-    // Ensure info_cache exists
+    // Ensure info_cache exists and preserve any profile concurrently registered by the browser.
     if profile_obj.get("info_cache").is_none() {
         profile_obj["info_cache"] = serde_json::json!({});
+    }
+    let cache = profile_obj["info_cache"].as_object().ok_or("Invalid profile info_cache")?;
+    if preserve_existing && cache.keys().any(|id| id.eq_ignore_ascii_case(profile_id)) {
+        return Ok(());
     }
 
     // Build info_cache entry - use metadata if available, else create minimal entry
     let now = current_timestamp();
     let info_entry = if let Some(mut meta) = metadata {
+        if !meta.is_object() {
+            return Err("Profile metadata is not an object".to_string());
+        }
         meta["active_time"] = serde_json::json!(now);
         meta
     } else {
@@ -393,14 +419,35 @@ fn add_profile_to_local_state(
         profile_obj["profiles_order"] = serde_json::json!([profile_id]);
     }
 
-    // Write back to Local State (compact format)
-    let updated_content = serde_json::to_string(&json)
+    // Write a complete file first, leaving the existing Local State intact on failure.
+    let updated_content = serde_json::to_vec(&json)
         .map_err(|e| format!("Failed to serialize Local State: {}", e))?;
-
-    fs::write(&local_state_path, updated_content)
-        .map_err(|e| format!("Failed to write Local State: {}", e))?;
-
-    Ok(())
+    let temp_path = user_data_dir.join(format!(
+        ".mprofile-local-state-{}-{}.tmp", std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos()
+    ));
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp_path)
+        .map_err(|e| format!("Failed to stage Local State: {}", e))?;
+    let result = (|| -> Result<(), String> {
+        file.write_all(&updated_content).and_then(|_| file.sync_all())
+            .map_err(|e| format!("Failed to stage Local State: {}", e))?;
+        drop(file);
+        let current = match fs::read(&local_state_path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("Failed to recheck Local State: {}", e)),
+        };
+        if current != original {
+            return Err("Local State changed during registration".to_string());
+        }
+        fs::rename(&temp_path, &local_state_path)
+            .map_err(|e| format!("Failed to replace Local State: {}", e))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 /// Extract profile display name from Preferences file
@@ -479,81 +526,143 @@ pub fn export_all_profiles(browser: String, destination: String) -> Result<BulkE
     })
 }
 
-/// Validate profile name (no invalid characters)
+/// Validate a single Windows directory name; never treat a browser system folder as a profile.
 fn is_valid_profile_name(name: &str) -> bool {
-    !name.is_empty() && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+    if name.is_empty()
+        || name.trim() != name
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        || name.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let lower = name.to_ascii_lowercase();
+    if matches!(lower.as_str(), "default" | "system profile" | "guest profile"
+        | "crashpad" | "safe browsing" | "browsermetrics" | "shadercache"
+        | "grshadercache" | "graphitedawncache" | "dawngraphitecache"
+        | "dawnwebgpucache" | "component_crx_cache" | "extensions_crx_cache"
+        | "optimizationguidepredictionmodels" | "local state")
+    {
+        return false;
+    }
+    let stem = lower.split('.').next().unwrap_or("").trim_end();
+    !matches!(stem, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        && !((stem.starts_with("com") || stem.starts_with("lpt"))
+            && matches!(stem.get(3..).unwrap_or(""), "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"))
+}
+
+/// A directory created by older versions could be left empty if Local State could not be
+/// updated (or the running browser rewrote it). Recover only genuinely empty directories.
+fn create_profile_directory(user_data_dir: &Path, name: &str) -> Result<(), String> {
+    if !is_valid_profile_name(name) {
+        return Err("配置名称无效或为浏览器保留名称，请更换名称。".to_string());
+    }
+
+    // A cached profile is not a failed creation; never replace its metadata.
+    if let Ok(content) = fs::read_to_string(user_data_dir.join("Local State")) {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&content) {
+            if let Some(cache) = json.pointer("/profile/info_cache").and_then(|v| v.as_object()) {
+                if cache.keys().any(|id| id.eq_ignore_ascii_case(name)) {
+                    return Err(format!("配置「{}」已经存在，请刷新列表后使用原配置。", name));
+                }
+            }
+        }
+    }
+
+    fs::create_dir_all(user_data_dir)
+        .map_err(|e| format!("无法创建浏览器数据目录：{}", e))?;
+    let profile_path = user_data_dir.join(name);
+    match fs::create_dir(&profile_path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let metadata = fs::symlink_metadata(&profile_path)
+                .map_err(|e| format!("无法检查同名目录：{}", e))?;
+            let mut ordinary_directory = metadata.is_dir() && !metadata.file_type().is_symlink();
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                // Junctions and other reparse points must never be reused.
+                ordinary_directory &= metadata.file_attributes() & 0x400 == 0;
+            }
+            if !ordinary_directory {
+                return Err(format!("「{}」已被文件或链接占用，请更换名称。", name));
+            }
+            let mut entries = fs::read_dir(&profile_path)
+                .map_err(|e| format!("无法检查同名配置目录：{}", e))?;
+            match entries.next() {
+                None => {} // Safe recovery of an empty folder from an older attempt.
+                Some(Ok(_)) => {
+                    return Err(format!("配置「{}」的目录已存在且包含数据，未覆盖原数据。请刷新列表或更换名称。", name));
+                }
+                Some(Err(e)) => return Err(format!("无法检查同名配置目录：{}", e)),
+            }
+        }
+        Err(e) => return Err(format!("无法创建配置目录：{}", e)),
+    }
+
+    // Give the new profile durable, minimal preferences before attempting Local State.
+    // Chromium fills the remaining defaults on the first launch. The profile scan can
+    // now find it even if the live browser overwrites or locks Local State.
+    let preferences = serde_json::json!({
+        "profile": {
+            "name": name,
+            "using_default_name": false
+        }
+    });
+    let content = serde_json::to_vec(&preferences)
+        .map_err(|e| format!("无法生成配置文件：{}", e))?;
+    let prefs_path = profile_path.join("Preferences");
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&prefs_path)
+        .map_err(|e| format!("无法新建配置文件（未覆盖现有文件）：{}", e))?;
+    if let Err(e) = file.write_all(&content).and_then(|_| file.sync_all()) {
+        drop(file);
+        // Only the file exclusively created by this attempt can be cleaned up.
+        let _ = fs::remove_file(&prefs_path);
+        return Err(format!("无法保存配置文件：{}", e));
+    }
+    Ok(())
+}
+
+/// Shared single/batch implementation. Registration is best effort; a profile that
+/// already has Preferences is visible in mprofile and can be opened by directory.
+fn create_profile_with_registration(user_data_dir: &Path, name: &str) -> Result<(), String> {
+    create_profile_directory(user_data_dir, name)?;
+    if let Err(error) = register_profile_in_local_state(user_data_dir, name, None, true) {
+        log::warn!("新建配置 {} 已保存，浏览器配置列表将在首次打开时更新：{}", name, error);
+    }
+    Ok(())
 }
 
 /// Create a new empty profile
 #[tauri::command]
 pub fn create_profile(browser: String, name: String) -> Result<String, String> {
     let browser_type = parse_browser_type(&browser)?;
-
-    if !is_valid_profile_name(&name) {
-        return Err("Invalid profile name".to_string());
-    }
-
     let user_data_dir = get_browser_user_data_dir(&browser_type)
-        .ok_or("Could not find browser user data directory")?;
-
-    let profile_path = user_data_dir.join(&name);
-    if profile_path.exists() {
-        return Err(format!("Profile '{}' already exists", name));
-    }
-
-    fs::create_dir_all(&profile_path)
-        .map_err(|e| format!("Failed to create profile: {}", e))?;
-
-    // Register profile in Local State so it appears in browser's profile picker
-    add_profile_to_local_state(&browser_type, &name, None)?;
-
+        .ok_or("找不到浏览器用户数据目录。")?;
+    create_profile_with_registration(&user_data_dir, &name)?;
     Ok(name)
 }
 
-/// Create multiple profiles at once
+/// Create multiple profiles at once using the same recovery and validation logic.
 #[tauri::command]
 pub fn create_multiple_profiles(browser: String, names: Vec<String>) -> Result<BulkCreateResult, String> {
     let browser_type = parse_browser_type(&browser)?;
-
     let user_data_dir = get_browser_user_data_dir(&browser_type)
-        .ok_or("Could not find browser user data directory")?;
-
-    let mut success = 0u32;
-    let mut failed = 0u32;
+        .ok_or("找不到浏览器用户数据目录。")?;
     let mut created = Vec::new();
-
+    let mut failed = 0u32;
     for name in names {
-        if !is_valid_profile_name(&name) {
-            failed += 1;
-            continue;
+        match create_profile_with_registration(&user_data_dir, &name) {
+            Ok(()) => created.push(name),
+            Err(error) => {
+                log::warn!("创建配置失败：{}", error);
+                failed += 1;
+            }
         }
-
-        let profile_path = user_data_dir.join(&name);
-        if profile_path.exists() {
-            failed += 1;
-            continue;
-        }
-
-        // Create folder
-        if fs::create_dir_all(&profile_path).is_err() {
-            failed += 1;
-            continue;
-        }
-
-        // Register in Local State
-        if add_profile_to_local_state(&browser_type, &name, None).is_err() {
-            // Folder created but registration failed - still count as created
-            created.push(name);
-            success += 1;
-            continue;
-        }
-
-        created.push(name);
-        success += 1;
     }
-
     Ok(BulkCreateResult {
-        success_count: success,
+        success_count: created.len() as u32,
         failed_count: failed,
         created_profiles: created,
     })
@@ -876,4 +985,109 @@ fn update_profile_in_local_state(
         .map_err(|e| format!("Failed to write Local State: {}", e))?;
 
     Ok(())
+}
+
+
+#[cfg(test)]
+mod creation_tests {
+    use super::*;
+
+    struct TestData(PathBuf);
+    impl TestData {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "mprofile-create-{}-{}", std::process::id(),
+                SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+            ));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestData {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn detected(dir: &Path, id: &str) -> bool {
+        crate::browser::chromium::detect_profiles_in(BrowserType::Edge, dir)
+            .iter().any(|profile| profile.id == id && profile.name == id)
+    }
+
+    #[test]
+    fn creates_visible_profile_without_opening_even_if_browser_rewrites_local_state() {
+        let data = TestData::new();
+        create_profile_with_registration(&data.0, "主账号").unwrap();
+        assert!(detected(&data.0, "主账号"));
+        let local_state = data.0.join("Local State");
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&local_state).unwrap()).unwrap();
+        assert_eq!(json["profile"]["info_cache"]["主账号"]["name"], "主账号");
+        // Simulate the browser writing its older in-memory profile cache.
+        fs::write(local_state, r#"{"profile":{"info_cache":{}}}"#).unwrap();
+        assert!(detected(&data.0, "主账号"));
+        assert!(create_profile_with_registration(&data.0, "主账号").is_err());
+    }
+
+    #[test]
+    fn repairs_legacy_empty_folder() {
+        let data = TestData::new();
+        let folder = data.0.join("peitao2026");
+        fs::create_dir(&folder).unwrap();
+        assert!(!detected(&data.0, "peitao2026"));
+        create_profile_with_registration(&data.0, "peitao2026").unwrap();
+        assert!(detected(&data.0, "peitao2026"));
+        assert!(folder.join("Preferences").is_file());
+        assert!(create_profile_with_registration(&data.0, "peitao2026").is_err());
+    }
+
+    #[test]
+    fn preserves_unregistered_directory_with_data_and_registered_empty_folder() {
+        let data = TestData::new();
+        let folder = data.0.join("existing");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("History"), b"original").unwrap();
+        assert!(create_profile_with_registration(&data.0, "existing").is_err());
+        assert_eq!(fs::read(folder.join("History")).unwrap(), b"original");
+        assert!(!folder.join("Preferences").exists());
+
+        let registered = data.0.join("registered");
+        fs::create_dir(&registered).unwrap();
+        let state = r#"{"profile":{"info_cache":{"registered":{"name":"Old name","user_name":"account@example.test"}}}}"#;
+        fs::write(data.0.join("Local State"), state).unwrap();
+        assert!(create_profile_with_registration(&data.0, "registered").is_err());
+        assert!(!registered.join("Preferences").exists());
+        assert_eq!(fs::read_to_string(data.0.join("Local State")).unwrap(), state);
+    }
+
+    #[test]
+    fn corrupt_local_state_is_preserved_and_new_profile_stays_visible() {
+        let data = TestData::new();
+        let state = data.0.join("Local State");
+        fs::write(&state, "{invalid").unwrap();
+        create_profile_with_registration(&data.0, "新配置").unwrap();
+        assert_eq!(fs::read_to_string(state).unwrap(), "{invalid");
+        assert!(detected(&data.0, "新配置"));
+    }
+
+    #[test]
+    fn invalid_or_reserved_names_are_rejected() {
+        let data = TestData::new();
+        for name in ["", ".", "..", ".private", "foo.", "foo/bar", "CON", "lpt1.txt", "Crashpad", "Default"] {
+            assert!(create_profile_with_registration(&data.0, name).is_err(), "accepted {name}");
+        }
+        assert_eq!(fs::read_dir(&data.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn registered_profiles_are_merged_without_losing_existing_state() {
+        let data = TestData::new();
+        create_profile_with_registration(&data.0, "A").unwrap();
+        create_profile_with_registration(&data.0, "B").unwrap();
+        let state: serde_json::Value = serde_json::from_slice(&fs::read(data.0.join("Local State")).unwrap()).unwrap();
+        assert_eq!(state["profile"]["info_cache"]["A"]["name"], "A");
+        assert_eq!(state["profile"]["info_cache"]["B"]["name"], "B");
+        assert_eq!(state["profile"]["profiles_order"], serde_json::json!(["A", "B"]));
+        assert!(detected(&data.0, "A"));
+        assert!(detected(&data.0, "B"));
+    }
 }

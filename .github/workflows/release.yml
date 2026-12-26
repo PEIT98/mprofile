@@ -76,6 +76,9 @@ jobs:
           MPROFILE_TEST_LIVE_EDGE: 1
         run: cargo test --release --locked --lib process::tests
         working-directory: src-tauri
+      - name: Verify new profile creation and legacy folder recovery
+        run: cargo test --release --locked --lib commands::creation_tests
+        working-directory: src-tauri
       - name: Verify monitor and dock geometry
         run: cargo test --release --locked --lib dock::tests
         working-directory: src-tauri
@@ -101,6 +104,6 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增账号拖拽排序，自动保存排列顺序，支持筛选列表排序和重命名后保留位置。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复新建配置时空目录残留导致的重复名称错误，创建后立即可见；保护已有配置数据，统一单个和批量创建逻辑。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
