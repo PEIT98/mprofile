@@ -5,6 +5,9 @@ import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, cr
 import { open } from '@tauri-apps/plugin-dialog'
 import { AccountIcon } from './ProfileOrganization'
 import type { AccountStyle } from '../lib/organization'
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
+import { listen } from '@tauri-apps/api/event'
+import { checkDianxiaomiLogin } from '../lib/tauri'
 
 // Browser display names
 const runningLabels = {
@@ -35,10 +38,12 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
   const [showMenu, setShowMenu] = useState(false)
   const [creatingShortcut, setCreatingShortcut] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
+  const [dxmStatus, setDxmStatus] = useState<'unknown' | 'checking' | 'logged_in' | 'logged_out'>('unknown')
 
   const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
   const [opening, setOpening] = useState(false)
   const picker = useRef<HTMLDialogElement>(null)
+  const dxmWindow = useRef<WebviewWindow | null>(null)
 
   useEffect(() => {
     if (windowChoice) picker.current?.showModal()
@@ -82,6 +87,50 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     } catch (err) {
       setShowMenu(false)
       setStatus(`启动无痕窗口失败：${err}`)
+    }
+  }
+
+  const dianxiaomiLabel = `dxm-${profile.browser.toLowerCase()}-${profile.id}`.replace(/[^a-zA-Z0-9-_:]/g, '-')
+  const handleDianxiaomi = async () => {
+    if (!appearance?.dianxiaomi) return
+    setShowMenu(false)
+    setDxmStatus('checking')
+    try {
+      const existing = await WebviewWindow.getByLabel(dianxiaomiLabel)
+      const child = existing ?? new WebviewWindow(dianxiaomiLabel, {
+        url: 'https://www.dianxiaomi.com/',
+        title: `店小秘 · ${profile.name}`,
+        width: 1100,
+        height: 760,
+        resizable: true,
+      })
+      dxmWindow.current = child
+      const unlisten = await listen<{ windowLabel: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
+        if (event.payload.windowLabel !== dianxiaomiLabel) return
+        setDxmStatus(event.payload.loggedIn ? 'logged_in' : 'logged_out')
+        if (event.payload.error) setStatus(`店小秘检测失败：${event.payload.error}`)
+        void unlisten()
+      })
+      child.once('tauri://created', () => {
+        window.setTimeout(() => void checkDianxiaomiLogin(dianxiaomiLabel), 2200)
+      })
+      window.setTimeout(() => void checkDianxiaomiLogin(dianxiaomiLabel), existing ? 400 : 2200)
+    } catch (err) {
+      setDxmStatus('unknown')
+      setStatus(`店小秘子环境打开失败：${err}`)
+    }
+  }
+
+  const closeDianxiaomi = async () => {
+    setShowMenu(false)
+    try {
+      const child = dxmWindow.current ?? await WebviewWindow.getByLabel(dianxiaomiLabel)
+      if (child) await child.close()
+      dxmWindow.current = null
+      setDxmStatus('unknown')
+      setStatus('店小秘子环境已关闭')
+    } catch (err) {
+      setStatus(`关闭店小秘子环境失败：${err}`)
     }
   }
 
@@ -182,6 +231,9 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
           >
             {runningLabels[profile.running_status][0]}
           </span>
+          {appearance?.dianxiaomi && <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
+            店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : '未检测'}
+          </span>}
         </div>
         {profile.user_email && (
           <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
@@ -264,6 +316,10 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
             <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
               <button type="button" disabled={isOperating} onClick={() => { setShowMenu(false); onCustomize?.() }}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg">分组 / 图标 / 颜色</button>
+              {appearance?.dianxiaomi && <button type="button" disabled={isOperating} onClick={() => void handleDianxiaomi()}
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">打开并检测店小秘</button>}
+              {appearance?.dianxiaomi && <button type="button" disabled={isOperating} onClick={() => void closeDianxiaomi()}
+                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">关闭店小秘子环境</button>}
               <button
                 onClick={handleIncognito}
                 className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg"
@@ -327,3 +383,4 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     </div>
   )
 }
+
