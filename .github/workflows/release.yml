@@ -177,7 +177,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "Edge 安装为应用的独立窗口不再混入其他配置的窗口列表或运行状态。包含已登录和默认 Edge 配置的本地显示名称修改功能。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "只切换当前配置的已确认窗口，没有则启动，一个直接切换，多个才弹出列表。过滤 Edge 独立应用。包含已登录和默认 Edge 配置的本地显示名称修改功能。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

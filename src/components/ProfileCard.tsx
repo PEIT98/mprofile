@@ -109,7 +109,15 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
     setStatus(null)
     try {
       const result = await openOrFocusProfile(profile.browser, profile.id)
-      if (result.action === 'choose') setWindowChoice(result)
+      if (result.action === 'choose') {
+        if (!result.confirmed || result.windows.length === 0) {
+          await launchProfile(profile.browser, profile.id)
+          onLaunched?.()
+        } else if (result.windows.length === 1) {
+          await focusProfileWindow(profile.browser, profile.id, result.windows[0].id, false)
+          onLaunched?.()
+        } else setWindowChoice(result)
+      }
       else onLaunched?.()
     } catch (err) {
       setStatus(`打开失败：${err}`)
@@ -118,12 +126,11 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
     }
   }
 
-  const chooseWindow = async (id?: string) => {
+  const chooseWindow = async (id: string) => {
     if (!windowChoice || opening) return
     setOpening(true)
     try {
-      if (id) await focusProfileWindow(profile.browser, profile.id, id, !windowChoice.confirmed)
-      else await launchProfile(profile.browser, profile.id)
+      await focusProfileWindow(profile.browser, profile.id, id, false)
       onLaunched?.()
     } catch (err) {
       setStatus(`打开失败：${err}`)
@@ -342,9 +349,6 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
           className="m-auto w-[min(30rem,90vw)] rounded-xl bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-800 dark:text-white"
           onCancel={() => setWindowChoice(null)}>
           <h2 className="text-base font-semibold">选择窗口 · {displayName}</h2>
-          {!windowChoice.confirmed && (
-            <p className="mt-2 text-sm">无法确认这些窗口属于哪个账号。请选择要切到的窗口，或打开当前配置。</p>
-          )}
           <div className="my-4 flex max-h-[45vh] flex-col gap-2 overflow-auto">
             {windowChoice.windows.map(window => (
               <button key={window.id} type="button" disabled={opening}
@@ -354,25 +358,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
               </button>
             ))}
           </div>
-          {!windowChoice.confirmed && (
-            <details className="mb-3 text-xs text-gray-500 dark:text-gray-400">
-              <summary className="cursor-pointer">检测信息（可复制）</summary>
-              <textarea readOnly rows={5} className="mt-2 w-full rounded border p-2 font-mono"
-                aria-label="窗口检测信息"
-                onFocus={event => event.currentTarget.select()}
-                value={JSON.stringify({
-                  profile: { id: profile.id, name: profile.name, browser: profile.browser },
-                  windows: windowChoice.windows,
-                }, null, 2).replace(/[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g,
-                  ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'))}
-              />
-            </details>
-          )}
           <div className="flex justify-end gap-2">
-            {!windowChoice.confirmed && (
-              <button type="button" className="toolbar-button" disabled={opening}
-                onClick={() => void chooseWindow()}>打开当前配置</button>
-            )}
             <button type="button" className="toolbar-button" onClick={() => setWindowChoice(null)}>取消</button>
           </div>
         </dialog>

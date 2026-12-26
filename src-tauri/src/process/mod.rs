@@ -336,35 +336,37 @@ fn candidates<'a>(
 
 pub fn open_or_choose(profiles: &[BrowserProfile], target: &BrowserProfile) -> Result<OpenAction, String> {
     let windows = browser_windows().ok_or("无法检查当前浏览器窗口")?;
-    let (confirmed, unknown) = candidates(&windows, profiles, target);
+    route_profile(&windows, profiles, target, focus_window)
+}
+
+fn route_profile(
+    windows: &[BrowserWindow], profiles: &[BrowserProfile], target: &BrowserProfile,
+    focus: impl FnOnce(&BrowserWindow) -> Result<(), String>,
+) -> Result<OpenAction, String> {
+    let (confirmed, _) = candidates(windows, profiles, target);
     match confirmed.as_slice() {
+        [] => Ok(OpenAction::Launch),
         [window] => {
-            focus_window(window)?;
+            focus(window)?;
             Ok(OpenAction::Focused)
         }
-        [] if unknown.is_empty() => Ok(OpenAction::Launch),
-        _ => {
-            let is_confirmed = !confirmed.is_empty();
-            let choices = if is_confirmed { confirmed } else { unknown };
-            Ok(OpenAction::Choose {
-                confirmed: is_confirmed,
-                windows: choices.into_iter().map(|window| WindowChoice {
-                    id: window_id(window),
-                    title: window.title.clone(),
-                    app_id: window.app_id.clone(),
-                }).collect(),
-            })
-        }
+        _ => Ok(OpenAction::Choose {
+            confirmed: true,
+            windows: confirmed.into_iter().map(|window| WindowChoice {
+                id: window_id(window),
+                title: window.title.clone(),
+                app_id: window.app_id.clone(),
+            }).collect(),
+        }),
     }
 }
 
 pub fn focus_selected(
-    profiles: &[BrowserProfile], target: &BrowserProfile, id: &str, allow_unconfirmed: bool,
+    profiles: &[BrowserProfile], target: &BrowserProfile, id: &str, _allow_unconfirmed: bool,
 ) -> Result<(), String> {
     let windows = browser_windows().ok_or("无法检查当前浏览器窗口")?;
-    let (confirmed, unknown) = candidates(&windows, profiles, target);
+    let (confirmed, _) = candidates(&windows, profiles, target);
     let window = confirmed.into_iter()
-        .chain(unknown.into_iter().filter(|_| allow_unconfirmed))
         .find(|window| window_id(window) == id)
         .ok_or("该窗口已关闭或归属已改变，请重新选择")?;
     focus_window(window)
@@ -438,6 +440,38 @@ mod tests {
         let (known, unknown) = candidates(&windows, &profiles, &profiles[2]);
         assert_eq!(known.iter().map(|w| w.handle).collect::<Vec<_>>(), [5]);
         assert!(unknown.is_empty());
+    }
+
+    #[test]
+    fn edge_installed_app_route_only_target_windows() {
+        let profile = |id: &str| BrowserProfile {
+            id: id.into(), name: id.into(), browser: BrowserType::Edge, user_email: None,
+            avatar_icon: None, path: format!("User Data/{id}"),
+        };
+        let profiles = [profile("Default"), profile("Profile_大号"), profile("Profile 2")];
+        let app = |handle, id: Option<&str>, title: &str| BrowserWindow {
+            browser: BrowserType::Edge, app_id: id.map(str::to_owned), title: title.into(), pid: 9, handle,
+        };
+        let mut windows = vec![
+            app(1, Some("MSEdge._crx_example"), "WhatsApp 网页版"),
+            app(2, None, "未知窗口"),
+            app(3, Some("MSEdge.UserData.Profile2"), "其他账号 - Microsoft Edge"),
+            app(4, Some("MSEdge"), "个人 - Microsoft Edge"),
+        ];
+        let target = &profiles[1];
+        let result = route_profile(&windows, &profiles, target, |_| panic!("foreign focus")).unwrap();
+        assert!(matches!(result, OpenAction::Launch));
+        windows.push(app(5, None, "订单 - 大号 - Microsoft Edge Beta"));
+        let named = BrowserProfile { name: "大号".into(), ..target.clone() };
+        let profiles = [profiles[0].clone(), named, profiles[2].clone()];
+        let target = &profiles[1];
+        let result = route_profile(&windows, &profiles, target, |w| { assert_eq!(w.handle, 5); Ok(()) }).unwrap();
+        assert!(matches!(result, OpenAction::Focused));
+        windows.push(app(6, Some("MSEdge.UserData.Profile_大号"), "第二个窗口"));
+        let result = route_profile(&windows, &profiles, target, |_| panic!("premature focus")).unwrap();
+        let OpenAction::Choose { confirmed, windows } = result else { panic!("picker missing") };
+        assert!(confirmed);
+        assert_eq!(windows.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["9:5", "9:6"]);
     }
 
     #[test]
