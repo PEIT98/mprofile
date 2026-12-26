@@ -1,6 +1,6 @@
 [package]
 name = "mprofile"
-version = "0.1.26"
+version = "0.1.27"
 description = "Browser Profile Manager"
 authors = ["Minh"]
 license = "MIT"
@@ -43,3 +43,4 @@ strip = true
 lto = true
 codegen-units = 1
 panic = "abort"
+
