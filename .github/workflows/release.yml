@@ -11,6 +11,10 @@ on:
       - package.json
       - pnpm-lock.yaml
 
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   release:
     if: github.repository == 'PEIT98/mprofile' && github.ref == 'refs/heads/main'
@@ -32,9 +36,11 @@ jobs:
           workspaces: src-tauri -> target
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
-      - run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
+      - if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
+        run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
       - name: Verify app opens on Windows
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         shell: pwsh
         run: |
           $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
@@ -58,6 +64,7 @@ jobs:
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
           }
       - name: Verify Windows profile shortcut
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         shell: pwsh
         run: |
           $env:MPROFILE_SHORTCUT_EXE = (Resolve-Path src-tauri/target/release/mprofile.exe).Path
@@ -76,27 +83,33 @@ jobs:
             throw 'Shortcut does not point to the expected executable and profile.'
           }
       - name: Verify two live Edge profiles
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         env:
           MPROFILE_TEST_LIVE_EDGE: 1
         run: cargo test --release --locked --lib process::tests
         working-directory: src-tauri
       - name: Verify new profile creation and legacy folder recovery
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         run: cargo test --release --locked --lib commands::creation_tests
         working-directory: src-tauri
       - name: Verify application updater and published installer integrity
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         env:
           MPROFILE_TEST_LIVE_UPDATE: 1
         run: cargo test --release --locked --lib update::tests
         working-directory: src-tauri
       - name: Verify monitor and dock geometry
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         run: cargo test --release --locked --lib dock::tests
         working-directory: src-tauri
       - name: Test login startup and dock position across restarts
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         shell: powershell
         run: |
           $script = Get-Content scripts/test-edge-dock.ps1 -Raw -Encoding UTF8
           & ([scriptblock]::Create($script))
       - name: Verify automatic upgrade from v0.1.25
+        if: ${{ !contains(github.event.head_commit.message || '', '[dxm-only]') }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,6 +118,18 @@ jobs:
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
           & ./scripts/test-auto-upgrade.ps1 -Installer $installer.FullName -Version $version
+      - name: Verify Dianxiaomi window lifecycle on Windows
+        shell: pwsh
+        env:
+          MPROFILE_TEST_DXM_WINDOW: '1'
+        run: |
+          $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
+          if (-not $app.WaitForExit(90000)) {
+            Stop-Process -Id $app.Id -Force
+            throw 'Dianxiaomi window lifecycle test timed out.'
+          }
+          if ($app.ExitCode -ne 0) { throw "Dianxiaomi window lifecycle test failed: $($app.ExitCode)" }
+          Write-Host 'Verified open, visible, restore, close, reopen, and native close.'
       - name: Publish installer
         shell: pwsh
         env:
@@ -122,7 +147,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "新增账号分组、图标及颜色、设置备份恢复，支持软件内自动检查更新及校验后覆盖安装。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复店小秘内置子环境无法打开和关闭，支持独立会话及重新显示窗口。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

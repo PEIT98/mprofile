@@ -5,6 +5,7 @@ use tauri::Manager;
 
 mod browser;
 mod commands;
+mod dianxiaomi;
 mod dock;
 mod launcher;
 mod process;
@@ -51,7 +52,8 @@ pub fn run() {
             commands::import_all_profiles,
             commands::delete_profile,
             commands::rename_profile,
-            commands::check_dianxiaomi_login,
+            dianxiaomi::open_dianxiaomi,
+            dianxiaomi::close_dianxiaomi,
         ])
         .setup(|app| {
             // Debug logging in development
@@ -66,14 +68,27 @@ pub fn run() {
             // Setup system tray
             tray::setup_tray(app)?;
             dock::start(app.handle().clone());
+            #[cfg(windows)]
+            if std::env::var_os("MPROFILE_TEST_DXM_WINDOW").is_some() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let code = match dianxiaomi::verify_window_lifecycle(&handle) {
+                        Ok(()) => 0,
+                        Err(error) => { eprintln!("店小秘窗口测试失败: {error}"); 1 }
+                    };
+                    handle.exit(code);
+                });
+            }
 
             Ok(())
         })
         .on_window_event(|window, event| {
             // Minimize to tray on close
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+            if matches!(window.label(), "main" | "edge-handle") {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
         })
         .run(tauri::generate_context!())

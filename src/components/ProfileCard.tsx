@@ -5,9 +5,8 @@ import { launchProfile, launchProfileIncognito, exportProfile, deleteProfile, cr
 import { open } from '@tauri-apps/plugin-dialog'
 import { AccountIcon } from './ProfileOrganization'
 import type { AccountStyle } from '../lib/organization'
-import { WebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { listen } from '@tauri-apps/api/event'
-import { checkDianxiaomiLogin } from '../lib/tauri'
+import { openDianxiaomi, closeDianxiaomi as closeDianxiaomiWindow } from '../lib/tauri'
 
 // Browser display names
 const runningLabels = {
@@ -43,7 +42,23 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
   const [windowChoice, setWindowChoice] = useState<ProfileWindowChoice | null>(null)
   const [opening, setOpening] = useState(false)
   const picker = useRef<HTMLDialogElement>(null)
-  const dxmWindow = useRef<WebviewWindow | null>(null)
+  const [dxmBusy, setDxmBusy] = useState(false)
+  const dxmActive = useRef(false)
+  const dxmTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const dxmKey = `${profile.browser.toLowerCase()}:${profile.id}`
+
+  useEffect(() => {
+    let disposed = false
+    let unsubscribe: (() => void) | undefined
+    if (!appearance?.dianxiaomi) return
+    void listen<{ accountKey: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
+      if (disposed || !dxmActive.current || event.payload.accountKey !== dxmKey) return
+      clearTimeout(dxmTimeout.current)
+      setDxmStatus(event.payload.error ? 'unknown' : event.payload.loggedIn ? 'logged_in' : 'logged_out')
+      setStatus(event.payload.error ? '店小秘检测失败：' + event.payload.error : null)
+    }).then(fn => { if (disposed) fn(); else unsubscribe = fn }).catch(err => setStatus('无法接收检测结果：' + err))
+    return () => { disposed = true; unsubscribe?.(); clearTimeout(dxmTimeout.current); dxmActive.current = false }
+  }, [dxmKey, appearance?.dianxiaomi])
 
   useEffect(() => {
     if (windowChoice) picker.current?.showModal()
@@ -90,47 +105,45 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
     }
   }
 
-  const dianxiaomiLabel = `dxm-${profile.browser.toLowerCase()}-${profile.id}`.replace(/[^a-zA-Z0-9-_:]/g, '-')
   const handleDianxiaomi = async () => {
-    if (!appearance?.dianxiaomi) return
+    if (!appearance?.dianxiaomi || dxmBusy) return
     setShowMenu(false)
+    setDxmBusy(true)
+    dxmActive.current = true
+    clearTimeout(dxmTimeout.current)
     setDxmStatus('checking')
+    setStatus('正在打开店小秘子环境…')
     try {
-      const existing = await WebviewWindow.getByLabel(dianxiaomiLabel)
-      const child = existing ?? new WebviewWindow(dianxiaomiLabel, {
-        url: 'https://www.dianxiaomi.com/',
-        title: `店小秘 · ${profile.name}`,
-        width: 1100,
-        height: 760,
-        resizable: true,
-      })
-      dxmWindow.current = child
-      const unlisten = await listen<{ windowLabel: string; loggedIn: boolean; error?: string | null }>('mprofile-dianxiaomi-login', event => {
-        if (event.payload.windowLabel !== dianxiaomiLabel) return
-        setDxmStatus(event.payload.loggedIn ? 'logged_in' : 'logged_out')
-        if (event.payload.error) setStatus(`店小秘检测失败：${event.payload.error}`)
-        void unlisten()
-      })
-      child.once('tauri://created', () => {
-        window.setTimeout(() => void checkDianxiaomiLogin(dianxiaomiLabel), 2200)
-      })
-      window.setTimeout(() => void checkDianxiaomiLogin(dianxiaomiLabel), existing ? 400 : 2200)
+      dxmTimeout.current = setTimeout(() => {
+        setDxmStatus('unknown')
+        setStatus('登录检测暂未返回，请在子环境登录后重新检测')
+      }, 20000)
+      await openDianxiaomi(profile.browser, profile.id, profile.name)
+      setStatus(previous => previous === '正在打开店小秘子环境…' ? '子环境已打开，正在检测登录状态…' : previous)
     } catch (err) {
+      clearTimeout(dxmTimeout.current)
+      dxmActive.current = false
       setDxmStatus('unknown')
       setStatus(`店小秘子环境打开失败：${err}`)
+    } finally {
+      setDxmBusy(false)
     }
   }
 
   const closeDianxiaomi = async () => {
+    if (dxmBusy) return
     setShowMenu(false)
+    setDxmBusy(true)
     try {
-      const child = dxmWindow.current ?? await WebviewWindow.getByLabel(dianxiaomiLabel)
-      if (child) await child.close()
-      dxmWindow.current = null
+      const closed = await closeDianxiaomiWindow(profile.browser, profile.id)
+      dxmActive.current = false
+      clearTimeout(dxmTimeout.current)
       setDxmStatus('unknown')
-      setStatus('店小秘子环境已关闭')
+      setStatus(closed ? '店小秘子环境已关闭' : '店小秘子环境未打开')
     } catch (err) {
       setStatus(`关闭店小秘子环境失败：${err}`)
+    } finally {
+      setDxmBusy(false)
     }
   }
 
@@ -232,7 +245,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
             {runningLabels[profile.running_status][0]}
           </span>
           {appearance?.dianxiaomi && <span className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${dxmStatus === 'logged_in' ? 'bg-green-100 text-green-700' : dxmStatus === 'logged_out' ? 'bg-red-100 text-red-700' : 'bg-orange-100 text-orange-700'}`}>
-            店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : '未检测'}
+            店小秘：{dxmStatus === 'logged_in' ? '已登录' : dxmStatus === 'logged_out' ? '未登录' : dxmStatus === 'checking' ? '检测中' : '未检测'}
           </span>}
         </div>
         {profile.user_email && (
@@ -316,9 +329,9 @@ export function ProfileCard({ profile, sortHandle, appearance, onCustomize, onLa
             <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
               <button type="button" disabled={isOperating} onClick={() => { setShowMenu(false); onCustomize?.() }}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg">分组 / 图标 / 颜色</button>
-              {appearance?.dianxiaomi && <button type="button" disabled={isOperating} onClick={() => void handleDianxiaomi()}
+              {appearance?.dianxiaomi && <button type="button" disabled={isOperating || dxmBusy} onClick={() => void handleDianxiaomi()}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">打开并检测店小秘</button>}
-              {appearance?.dianxiaomi && <button type="button" disabled={isOperating} onClick={() => void closeDianxiaomi()}
+              {appearance?.dianxiaomi && <button type="button" disabled={isOperating || dxmBusy} onClick={() => void closeDianxiaomi()}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">关闭店小秘子环境</button>}
               <button
                 onClick={handleIncognito}

@@ -179,9 +179,13 @@ export async function renameProfile(
   return invoke<string>('rename_profile', { browser, profileId, newName })
 }
 
-export async function checkDianxiaomiLogin(windowLabel: string): Promise<void> {
+export async function openDianxiaomi(browser: string, profileId: string, name: string): Promise<void> {
   if (!isTauri()) throw new Error('请在 Windows 桌面版中使用此功能')
-  return invoke('check_dianxiaomi_login', { windowLabel })
+  return invoke('open_dianxiaomi', { browser, profileId, name })
+}
+export async function closeDianxiaomi(browser: string, profileId: string): Promise<boolean> {
+  if (!isTauri()) throw new Error('请在 Windows 桌面版中使用此功能')
+  return invoke('close_dianxiaomi', { browser, profileId })
 }
 
 export type ProfileWindowChoice = {

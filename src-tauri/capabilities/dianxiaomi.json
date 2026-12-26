@@ -2,10 +2,16 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "dianxiaomi",
   "description": "Allows the isolated Dianxiaomi child webview to report its login probe result only.",
-  "windows": ["dxm-*"],
+  "windows": [
+    "dxm-*"
+  ],
   "remote": {
-    "urls": ["https://www.dianxiaomi.com/*"]
+    "urls": [
+      "https://www.dianxiaomi.com/*"
+    ]
   },
-  "permissions": ["core:event:default"]
+  "permissions": [
+    "core:event:allow-emit"
+  ],
+  "local": false
 }
-
