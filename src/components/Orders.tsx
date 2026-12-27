@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
@@ -15,7 +15,7 @@ type Props = {
   acquire: (key: string) => Promise<() => void>
   goHome: () => void
 }
-type Result = { key: string; query: Search; page: number; busy: boolean; error?: string; data?: Page }
+type Result = { key: string; query: Search; page: number; busy: boolean; error?: string; data?: Page; selected?: ReadonlySet<number> }
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e)
 
 export function ParcelIcon() {
@@ -25,9 +25,12 @@ export function ParcelIcon() {
 }
 
 type CardProps = {
-  row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>; onShipped: () => void
+  row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
+  index: number; selected: boolean
+  onSelect: (key: string, index: number, checked: boolean) => void
+  onShipped: (key: string, packageId: string) => void
 }
-function OrderCard({ row, profile, acquire, pending, onShipped }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, index, selected, onSelect, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const saved = useRef(draft)
   const live = useRef(draft)
@@ -83,24 +86,26 @@ function OrderCard({ row, profile, acquire, pending, onShipped }: CardProps) {
   }
   const state = orderStateLabel(row)
   const original = row.comments.find(c => c.picking && c.packageId === row.packageId)
-  return <article className="order-card compact-order" data-pending={dirty || saving || undefined} onKeyDown={e => {
+  return <article className="order-card compact-order" data-selected={selected || undefined} data-pending={dirty || saving || undefined} onKeyDown={e => {
     if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault()
       if (e.target instanceof HTMLInputElement && e.target.classList.contains('tag-add')) e.target.blur()
       else flush() }
   }}>
     <header>
-      <strong>{row.orderId || '无订单号'}</strong>
-      <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
-      {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
-      <span className="store-name">{row.shop || '未命名店铺'}</span>
+      <div className="order-summary">
+        <input type="checkbox" aria-label={'选择订单 ' + (row.orderId || row.number || index + 1)}
+          checked={selected} onChange={e => onSelect(profileKey(profile), index, e.currentTarget.checked)}/>
+        <strong>{row.orderId || '无订单号'}</strong>
+        <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
+        <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
+        {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
+        {row.number && <span className="package-id">包裹 {row.number}</span>}
+      </div>
       <div className="shipping-line">
         <b>{row.country || '国家未知'}</b>
         <span>{row.shipping || '未选物流方式'}</span>
         <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
-      </div>
-      <div className="order-summary">
-        {row.number && <span className="package-id">包裹 {row.number}</span>}
-        <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
+        <span className="store-name">{row.shop || '未命名店铺'}</span>
       </div>
     </header>
     <div className="package-grid">
@@ -168,14 +173,14 @@ function OrderCard({ row, profile, acquire, pending, onShipped }: CardProps) {
           </svg>
         </div>
         {showOrderActions(row) && <PackageActions row={row} profile={profile} acquire={acquire}
-          pending={pending} onShipped={onShipped}/>} 
+          pending={pending} onShipped={() => onShipped(profileKey(profile), row.packageId)}/>}
       </div>
     </div>
     {(error || draft.issue) && <p role="alert" className="save-error">{error || draft.issue}</p>}
     {row.comments.filter(c => !c.picking || (c.packageId !== row.packageId && !c.content.includes('[参数]'))).map((c,i) =>
       <div key={i} className="other-comment"><b>{c.picking ? '子单配货员备注' : '其他备注'} {c.operator}</b>　{c.content}</div>)}
   </article>
-}
+})
 
 export function Orders({ profiles, org, acquire, goHome }: Props) {
   const accounts = profiles.filter(p => org.accounts[profileKey(p)]?.dianxiaomi)
@@ -192,12 +197,32 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
   }
   const active = accounts.some(p => profileKey(p) === scope) ? scope : ''
   const busy = results.some(r => r.busy)
+  const accountKeys = new Set(accounts.map(profileKey))
+  const visible = results.filter(item => accountKeys.has(item.key))
+  const count = visible.reduce((n, item) => n + (item.data?.rows.length ?? 0), 0)
+  const selectedCount = visible.reduce((n, item) => n + (item.selected?.size ?? 0), 0)
+  const selectOne = useCallback((key: string, index: number, checked: boolean) => {
+    setResults(current => current.map(item => {
+      if (item.key !== key || !item.data?.rows[index]) return item
+      const selected = new Set(item.selected)
+      if (checked) selected.add(index)
+      else selected.delete(index)
+      return { ...item, selected }
+    }))
+  }, [])
+  function selectAll(checked: boolean) {
+    setResults(current => current.map(item => ({
+      ...item,
+      selected: checked && item.data && accountKeys.has(item.key) ? new Set(item.data.rows.keys()) : undefined,
+    })))
+  }
   const orderIds = query.searchType === 'orderId'
   const limit = modes[query.orderSearchType].limit
 
   async function load(profile: ProfileWithStatus, item: Result, page: number) {
     const update = (next: Result) => setResults(old => old.map(r => r.key === item.key ? next : r))
-    update({ ...item, busy: true, page, error: undefined })
+    // Selection indexes belong only to this account's current page.
+    update({ key: item.key, query: item.query, busy: true, page })
     try {
       const release = await acquire(item.key)
       try {
@@ -205,14 +230,14 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
         update({ key: item.key, query: item.query, busy: false, data, page })
       } finally { release() }
     } catch (e) {
-      update({ ...item, busy: false, error: errorText(e), page, data: undefined })
+      update({ key: item.key, query: item.query, busy: false, error: errorText(e), page })
     }
   }
-  function shipped(key: string, packageId: string) {
+  const shipped = useCallback((key: string, packageId: string) => {
     setResults(current => current.map(item => item.key === key && item.data
       ? { ...item, data: markShipped(item.data, packageId) }
       : item))
-  }
+  }, [])
   function submit() {
     if (busy || !accounts.length || !canLeave()) return
     try {
@@ -267,6 +292,12 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
           <button className="toolbar-button" onClick={goHome}>去配置</button></>}
     </div> : <section aria-live="polite" className="order-results">
       <div className="result-summary">
+        <label className="select-orders" title="选择本次查询各账号当前页显示的订单">
+          <input type="checkbox" disabled={busy || !count} checked={count > 0 && selectedCount === count}
+            ref={el => { if (el) el.indeterminate = selectedCount > 0 && selectedCount < count }}
+            onChange={e => selectAll(e.currentTarget.checked)}/>
+          全选 <span>已选 {selectedCount} / {count}</span>
+        </label>
         <span>{fields[results[0].query.searchType]} · {modes[results[0].query.orderSearchType].label}　{results[0].query.content}</span>
         <button disabled={busy} onClick={() => { if (!canLeave()) return; setResults([]); setQuery({ ...query, content: '' }); setError('') }}>清空结果</button>
       </div>
@@ -289,7 +320,9 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
             <button onClick={() => void load(profile, item, item.page)}>重试</button>
             <button onClick={() => { void openDianxiaomi(profile.browser, profile.id, name(profile)).catch(e => setError(errorText(e))) }}>打开店小秘</button></div>}
           {!item.busy && page && (page.rows.length
-            ? page.rows.map((row, i) => <OrderCard key={item.page + ':' + i + ':' + row.packageId} row={row} profile={profile} acquire={acquire} pending={pending.current} onShipped={() => shipped(item.key, row.packageId)}/>)
+            ? page.rows.map((row, i) => <OrderCard key={item.page + ':' + i + ':' + row.packageId}
+                row={row} profile={profile} acquire={acquire} pending={pending.current} onShipped={shipped}
+                index={i} selected={!!item.selected?.has(i)} onSelect={selectOne}/>)
             : <p className="empty-page">未找到匹配的订单</p>)}
         </section>
       })}

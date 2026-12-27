@@ -190,7 +190,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单列表改为紧凑布局，统一备注、时间和操作列的位置。每单标题栏显示店小秘返回的总价和币种。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单查询支持单选、多选、当前页全选和已选计数。调整订单首行左右布局，商品原图悬浮预览最大 600 × 600。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

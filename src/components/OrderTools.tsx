@@ -87,7 +87,7 @@ export function ProductImage({ src, original }: { src: string; original: string 
     const rect = target.getBoundingClientRect()
     const leftSpace = rect.left - 18
     const rightSpace = window.innerWidth - rect.right - 18
-    const size = Math.floor(Math.min(800, window.innerHeight - 16, Math.max(leftSpace, rightSpace)))
+    const size = Math.floor(Math.min(600, window.innerHeight - 16, Math.max(leftSpace, rightSpace)))
     if (size < 60) return
     const left = leftSpace > rightSpace ? rect.left - size - 10 : rect.right + 10
     const top = Math.max(8, Math.min(window.innerHeight - size - 8, rect.top + rect.height / 2 - size / 2))
