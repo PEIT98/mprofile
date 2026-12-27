@@ -169,3 +169,20 @@ test('successive blur snapshots are written in sequence, never in parallel',asyn
   await complete
   assert.deepEqual(written,['first','first + child + color'])
 })
+
+test('label uses parent auth and package, while submission only follows commitPlatformTime', async () => {
+  const page = await runSearch({code:0,data:{page:{list:[
+    {idStr:'123456789012345678',authIdStr:'112233445566778',commitPlatformTimeStr:'2026-01-02 12:34',
+      subOrderList:[{id:'456',parentId:'123456789012345678',authId:'888'}]},
+    {idStr:'124',authId:'321',approvedTime:1767229200000,commitPlatformTime:null},
+    {idStr:'125',authId:'0',commitPlatformTime:1767229200000}
+  ]}}})
+  const [parent, approved, missing] = page.rows
+  assert.equal(parent.packageId,'123456789012345678')
+  assert.equal(parent.authId,'112233445566778')
+  assert.equal(parent.submitted,true)
+  assert.equal(approved.authId,'321')
+  assert.equal(approved.submitted,false)
+  assert.equal(missing.authId,'')
+  assert.equal(missing.submitted,true)
+})

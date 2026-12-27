@@ -4,6 +4,7 @@ import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
 import { fields, modes, prepare, orderStateLabel, type Search, type Row, type Page } from '../lib/orderSearch'
+import { PrintLabel } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { queryOrders, savePicking } from '../lib/queryOrders'
@@ -99,12 +100,8 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
       <span>{row.shipping || '未选物流方式'}</span>
       <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
     </div>
-    <fieldset disabled={!!draft.issue} className="package-grid">
-      {row.times.length > 0 && <div className="order-times" aria-label="操作时间">
-        {row.times.map(t => <div key={t.label} title={t.label === '送达' ? '最晚送达时间' : t.label}>
-          <span>{t.label}</span><time>{t.time}</time>
-        </div>)}
-      </div>}
+    <div className="package-grid">
+      <fieldset disabled={!!draft.issue} className="package-editor">
       <div className="package-products">
         {row.products.map((p, i) => {
           const tags = tagsFor(draft, p)
@@ -153,7 +150,23 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
           </>}
         </div>
       </div>
-    </fieldset>
+      </fieldset>
+      <div className="operation-columns">
+        <div className="order-times" aria-label="操作时间">
+          {row.times.length ? row.times.map(t => <div key={t.label} title={t.label === '送达' ? '最晚送达时间' : t.label}>
+            <span>{t.label}</span><time>{t.time}</time>
+          </div>) : <span>暂无操作时间</span>}
+        </div>
+        <div className="submission-mark" data-submitted={row.submitted} role="img"
+          aria-label={row.submitted ? '已提交' : '未提交'} title={row.submitted ? '已提交' : '未提交'}>
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true">
+            <path d="M4.5 7.5 7.5 10.5 13.5 4.5" strokeWidth="2.6" strokeLinejoin="round"/>
+            <path d="M3.5 14H14.5" strokeWidth="1.7"/>
+          </svg>
+        </div>
+        <PrintLabel row={row} profile={profile} acquire={acquire} pending={pending}/>
+      </div>
+    </div>
     {(error || draft.issue) && <p role="alert" className="save-error">{error || draft.issue}</p>}
     {row.comments.filter(c => !c.picking || (c.packageId !== row.packageId && !c.content.includes('[参数]'))).map((c,i) =>
       <div key={i} className="other-comment"><b>{c.picking ? '子单配货员备注' : '其他备注'} {c.operator}</b>　{c.content}</div>)}
@@ -170,7 +183,7 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
   const pending = useRef(new Set<string>())
   function canLeave() {
     if (!pending.current.size) return true
-    document.querySelector('.compact-order[data-pending]')?.scrollIntoView({ block: 'center' })
+    document.querySelector('.compact-order[data-pending], .label-operation[data-pending]')?.scrollIntoView({ block: 'center' })
     return false
   }
   const active = accounts.some(p => profileKey(p) === scope) ? scope : ''

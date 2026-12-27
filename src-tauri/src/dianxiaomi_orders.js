@@ -37,7 +37,8 @@
     ];
     const times = [];
     for (const [label, key] of fields) {
-      let time = str(row[key + 'Str']);
+      let time = str(row[key + 'Str']).trim();
+      if (time === '0' || time === '-' || time === '--') time = '';
       const ms = Number(row[key]);
       if (!time && ms > 0) {
         const date = new Date((ms < 1e11 ? ms * 1000 : ms) + 8 * 3600000);
@@ -82,7 +83,10 @@
       list(item.subOrderList).forEach(add);
     }
     add(row);
-    return { childCount: children.size, times: operationTimes(row), packageId: target, hasParent: target === packageId,
+    const times = operationTimes(row);
+    const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
+    return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
+      authId, packageId: target, hasParent: target === packageId,
       state: str(row.orderState), voided: Number(row.isVoided) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
       shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };

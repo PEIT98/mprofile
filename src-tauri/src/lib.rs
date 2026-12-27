@@ -8,6 +8,7 @@ mod commands;
 mod dianxiaomi;
 mod dock;
 mod launcher;
+mod label;
 mod process;
 mod tray;
 mod startup;
@@ -15,6 +16,10 @@ mod update;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if std::env::var_os("MPROFILE_TEST_LABEL").is_some() {
+        std::process::exit(if label::verify() { 0 } else { 1 });
+    }
     tauri::Builder::default()
         .manage(dock::Dock::default())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -53,6 +58,7 @@ pub fn run() {
             commands::import_all_profiles,
             commands::delete_profile,
             commands::rename_profile,
+            label::print_dianxiaomi_label,
             dianxiaomi::search_dianxiaomi_orders,
             dianxiaomi::save_dianxiaomi_picking,
             dianxiaomi::open_dianxiaomi,

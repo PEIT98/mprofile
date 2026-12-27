@@ -4,7 +4,7 @@ use std::{collections::HashMap, fs, sync::{Mutex, OnceLock}, thread, time::Durat
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri::webview::PageLoadEvent;
 
-fn identity(browser: &str, profile_id: &str) -> Result<(String, String), String> {
+pub(crate) fn identity(browser: &str, profile_id: &str) -> Result<(String, String), String> {
     let browser = browser.to_ascii_lowercase();
     if !matches!(browser.as_str(), "edge" | "chrome") || profile_id.is_empty() {
         return Err("无效的浏览器配置".into());
