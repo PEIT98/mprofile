@@ -39,12 +39,20 @@ export type Remark = {
   content: string; color: string; operator: string; time: number; picking: boolean; orderId: string
 }
 export type Row = {
+  orderAmount: string; orderUnit: string
   submitted: boolean; authId: string
   childCount: number; times: { label: string; time: string }[]
   packageId: string; hasParent: boolean; state: string; voided: boolean; removed: boolean; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
 }
 export type Page = { rows: Row[]; total: number; pages: number }
+
+export function orderTotal({ orderAmount, orderUnit }: Pick<Row, 'orderAmount' | 'orderUnit'>): string {
+  const amount = orderAmount.trim()
+  if (!/^-?\d+(\.\d+)?$/.test(amount)) return '—'
+  const [whole, fraction = ''] = amount.split('.')
+  return [orderUnit.trim(), whole + '.' + fraction.padEnd(2, '0')].filter(Boolean).join(' ')
+}
 
 export function showOrderActions(row: Pick<Row, 'state' | 'voided' | 'removed'>) {
   return row.state === 'allocated_has' && !row.voided && !row.removed

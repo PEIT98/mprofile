@@ -3,7 +3,7 @@ import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
-import { fields, modes, prepare, orderStateLabel, showOrderActions, markShipped, type Search, type Row, type Page } from '../lib/orderSearch'
+import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, markShipped, type Search, type Row, type Page } from '../lib/orderSearch'
 import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
@@ -93,13 +93,16 @@ function OrderCard({ row, profile, acquire, pending, onShipped }: CardProps) {
       <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
       {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
       <span className="store-name">{row.shop || '未命名店铺'}</span>
-      {row.number && <span className="package-id">包裹 {row.number}</span>}
+      <div className="shipping-line">
+        <b>{row.country || '国家未知'}</b>
+        <span>{row.shipping || '未选物流方式'}</span>
+        <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
+      </div>
+      <div className="order-summary">
+        {row.number && <span className="package-id">包裹 {row.number}</span>}
+        <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
+      </div>
     </header>
-    <div className="shipping-line">
-      <b>{row.country || '国家未知'}</b>
-      <span>{row.shipping || '未选物流方式'}</span>
-      <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
-    </div>
     <div className="package-grid">
       <fieldset disabled={!!draft.issue} className="package-editor">
       <div className="package-products">
@@ -138,7 +141,7 @@ function OrderCard({ row, profile, acquire, pending, onShipped }: CardProps) {
         {!row.products.length && <p className="no-products">暂无商品明细</p>}
       </div>
       <div className="picker-editor">
-        <textarea rows={4} onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
+        <textarea rows={3} onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
           title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
           value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
         <div className="save-row">

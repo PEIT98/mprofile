@@ -89,6 +89,7 @@
       authId, packageId: target, hasParent: target === packageId,
       state: str(row.orderState), voided: Number(row.isVoided) === 1, removed: Number(row.isRemoved) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
+      orderAmount: str(row.orderAmount), orderUnit: str(row.orderUnit),
       shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
   }
   const result = { accountKey };

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
-import { prepare } from '../src/lib/orderSearch.ts'
+import { prepare, orderTotal } from '../src/lib/orderSearch.ts'
 
 test('order limits and free text', () => {
   for (const [orderSearchType, limit] of [['1', 1000], ['0', 30], ['2', 200]]) {
@@ -40,6 +40,17 @@ export async function runSearch(json, options = {}, expected = {}) {
   })
   return result
 }
+
+test('order total uses the parent amount and currency, including zero', async () => {
+  const list = [
+    { id: '123', orderAmount: 65.98, orderUnit: 'USD', subOrderList: [{ id: '124', orderAmount: 25 }] },
+    { id: '125', orderAmount: 0, orderUnit: 'MXN' },
+    { id: '126', orderAmount: '32.5', orderUnit: 'AUD' },
+    { id: '127', orderUnit: 'USD' },
+  ]
+  const { rows } = await runSearch({ code: 0, data: { page: { list } } })
+  assert.deepEqual(Array.from(rows, orderTotal), ['USD 65.98', 'MXN 0.00', 'AUD 32.50', '—'])
+})
 
 test('map products and sibling remarks, keep zero prices and exclude customer details', async () => {
   const row = { shopPlatform: 'test', orderId: 'A', contactName: 'private', otherProductList: [],
