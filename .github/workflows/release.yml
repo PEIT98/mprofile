@@ -190,7 +190,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "仅待打单有货显示打印面单和发货。按主包裹确认发货，成功后立即切换为发货成功并隐藏两个操作。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "浏览器配置窗口宽度 420，订单查询窗口宽度 1400。根据屏幕可用宽度自动适配，切换时保留贴边方向。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

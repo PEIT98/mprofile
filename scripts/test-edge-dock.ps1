@@ -13,6 +13,10 @@ public static class DockWindow {
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(IntPtr hwnd);
+    [DllImport("user32.dll")]
     public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")]
     public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int width, int height, bool repaint);
@@ -59,6 +63,39 @@ try {
     $main = $app.MainWindowHandle
     $types = [System.Windows.Automation.ControlType]
     Wait-Until { $null -ne (Find-Control $main '设置' $types::Button) } 'Settings button was not found.'
+    $dpi = [DockWindow]::GetDpiForWindow($main) / 96.0
+    $before = [DockWindow+Rect]::new()
+    $client = [DockWindow+Rect]::new()
+    [void][DockWindow]::GetWindowRect($main, [ref] $before)
+    [void][DockWindow]::GetClientRect($main, [ref] $client)
+    $frame = $before.Right - $before.Left - $client.Right
+    $available = [System.Windows.Forms.Screen]::FromHandle($main).WorkingArea.Width - $frame
+    $profileWidth = [Math]::Round(420 * $dpi)
+    $orderWidth = [Math]::Min([double]$available, [Math]::Round(1400 * $dpi))
+    if ([Math]::Abs($client.Right - $profileWidth) -gt 1) { throw "Unexpected startup width: $($client.Right)" }
+    function Select-Workspace([string] $name) {
+        Wait-Until { $null -ne (Find-Control $main $name $types::Button) } "Workspace button not found: $name"
+        $tab = Find-Control $main $name $types::Button
+        $pattern = $null
+        if ($tab.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref] $pattern)) {
+            $pattern.Invoke()
+        } else {
+            $tab.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Toggle()
+        }
+    }
+    Select-Workspace '订单查询'
+    Wait-Until {
+        $rect = [DockWindow+Rect]::new()
+        [DockWindow]::GetClientRect($main, [ref] $rect) -and [Math]::Abs($rect.Right - $orderWidth) -le 1
+    } "Order view did not resize to $orderWidth."
+    Select-Workspace '浏览器配置'
+    Wait-Until {
+        $rect = [DockWindow+Rect]::new()
+        $after = [DockWindow+Rect]::new()
+        [DockWindow]::GetClientRect($main, [ref] $rect) -and [Math]::Abs($rect.Right - $profileWidth) -le 1 -and
+            [DockWindow]::GetWindowRect($main, [ref] $after) -and $after.Left -eq $before.Left -and $after.Top -eq $before.Top
+    } 'Returning to profiles did not restore the profile width and position.'
+    Write-Host "Verified workspace widths: $profileWidth -> $orderWidth -> $profileWidth."
     $settings = Find-Control $main '设置' $types::Button
     $settings.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Wait-Until { $null -ne (Find-Control $main '贴边自动隐藏' $types::CheckBox) } 'Dock checkbox was not found.'

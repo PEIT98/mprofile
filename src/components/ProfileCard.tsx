@@ -309,7 +309,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
 
       {/* Profile info */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 max-[490px]:flex-wrap max-[490px]:gap-1">
           <span className="font-medium text-gray-900 dark:text-white truncate" title={displayName !== profile.name ? 'Edge 原名：' + profile.name : displayName}>
             {displayName}
           </span>
