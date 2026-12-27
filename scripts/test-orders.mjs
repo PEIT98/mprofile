@@ -57,7 +57,7 @@ test('map products and sibling remarks, keep zero prices and exclude customer de
   assert((await runSearch({ code: 401, msg: '登录失效' })).error)
 })
 
-import { readPicking, changeTags, tagsFor, encodePicking, parseInput } from '../src/lib/picking.ts'
+import { readPicking, pickingQueue, changeTags, tagsFor, encodePicking, parseInput } from '../src/lib/picking.ts'
 import { stateNames, orderStateLabel } from '../src/lib/orderSearch.ts'
 
 test('editable GZ tags use original product indexes, one parent and no empty template', async () => {
@@ -127,4 +127,45 @@ test('sellerComment includes both voided rows, refund products and normal approv
   assert.equal(orderStateLabel(page.rows[1]),'已搁置')
   assert.equal(page.rows[1].products.length,2)
   assert.equal(orderStateLabel({state:'approved',voided:false}),'待处理')
+})
+
+test('merged items keep separate package keys, one picking note, original image and timestamps', async () => {
+  const img = 'https://example.org/large.jpg'
+  const parent = { id:'100', parentId:'100', orderId:'A', orderCreateTimeStr:'2026-01-01 09:00',
+    approvedTime:1767229200000, latestDeliveryDateStr:'2026-01-09 12:00',
+    productList:[{id:'10',productImg:'https://example.org/s.jpg',oriProductImg:img}],
+    commentList:[{packageId:'100',commentType:'sys_picking',content:'shared'}],
+    subOrderList:[
+      {id:'101',parentId:'100',orderId:'A',productList:[{id:'10'}]},
+      {id:'102',parentId:'100',orderId:'B',productList:[{id:'20'}]},
+    ] }
+  const page = await runSearch({code:0,data:{page:{list:[parent,parent.subOrderList[0]]}}})
+  assert.equal(page.rows.length,1)
+  const [row] = page.rows
+  assert.equal(row.childCount,2)
+  assert.equal(row.products.length,3)
+  assert.equal(row.products[0].original,img)
+  assert.equal(row.times.map(t=>t.time).join(','),'2026-01-01 09:00,2026-01-01 09:00,2026-01-09 12:00')
+  const draft = changeTags(readPicking(row),row.products[1],[parseInput('child note')])
+  assert.equal(tagsFor(draft,row.products[0]).length,0)
+  assert.equal(tagsFor(draft,row.products[1])[0].remark,'child note')
+  assert.equal(row.packageId,'100')
+  assert.equal(draft.other,'shared')
+})
+
+test('successive blur snapshots are written in sequence, never in parallel',async () => {
+  const written = []
+  let release
+  const first = new Promise(resolve => { release = resolve })
+  const send = pickingQueue(async value=>{
+    written.push(value)
+    await first
+  },assert.fail)
+  const complete=send('first')
+  void send('first + child')
+  void send('first + child + color')
+  assert.deepEqual(written,['first'])
+  release()
+  await complete
+  assert.deepEqual(written,['first','first + child + color'])
 })

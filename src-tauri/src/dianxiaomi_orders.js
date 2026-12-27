@@ -21,29 +21,55 @@
     return {
       name: str(p.productName || p.pname), sku: str(p.displaySku || p.sku || p.skuCode),
       image: str(p.productImg || p.oriProductImg).replace(/^\/\//, 'https://'),
+      original: str(p.oriProductImg || p.productImg).replace(/^\/\//, 'https://'),
       price: str(p.price ?? p.priceStr), unit: str(p.currency || unit),
       quantity: str(p.productCount ?? p.quantity),
       attrs: list(p.attrList).map(a => [str(a.pName), str(a.pValue)].filter(Boolean).join('：')).filter(Boolean),
     };
   }
   const idOf = item => str(item.idStr || item.id);
+  function operationTimes(row) {
+    // Use the platform's formatted timestamps first. Numeric fallbacks use China time.
+    const fields = [
+      ['下单','orderCreateTime'], ['付款','orderPayTime'], ['审核','approvedTime'],
+      ['申请','applyTime'], ['提交','commitPlatformTime'], ['发货','shippedTime'],
+      ['送达','latestDeliveryDate'], ['搁置','voidTime'], ['退款','refunedTime'],
+    ];
+    const times = [];
+    for (const [label, key] of fields) {
+      let time = str(row[key + 'Str']);
+      const ms = Number(row[key]);
+      if (!time && ms > 0) {
+        const date = new Date((ms < 1e11 ? ms * 1000 : ms) + 8 * 3600000);
+        if (Number.isFinite(date.getTime())) time = date.toISOString().slice(0,16).replace('T',' ');
+      }
+      if (time) times.push({ label, time });
+    }
+    return times;
+  }
   function order(row) {
     const packageId = idOf(row);
     const parent = str(row.parentId);
     const target = parent && parent !== '0' ? parent : packageId;
     const products = [], comments = [], seen = new Set(), commentIds = new Set();
+    const children = new Set();
     function add(item) {
+      const source = idOf(item);
+      if (item !== row && source) {
+        if (children.has(source) || source === packageId) return;
+        children.add(source);
+      }
       // A fully refunded order can have all of its products in cancelProductList.
       // Do not append these to active products: GZ notes are keyed by row index.
       const items = Array.isArray(item.productList) && item.productList.length ? item.productList
         : Array.isArray(item.cancelProductList) ? item.cancelProductList : [];
       for (const [index, p] of items.entries()) {
         if (!p || typeof p !== 'object') continue;
-        const id = idOf(p);
+        const id = idOf(p) && source + ':' + idOf(p);
         if (id && seen.has(id)) continue;
         if (id) seen.add(id);
         products.push({ ...product(p, item.orderUnit || row.orderUnit),
-          packageId: idOf(item), orderId: str(item.orderId), index });
+          packageId: source, orderId: str(item.orderId), subNumber: str(item.packageNumber), child: item !== row, index });
       }
       for (const c of list(item.commentList)) {
         const id = str(c.idStr || c.id);
@@ -56,7 +82,7 @@
       list(item.subOrderList).forEach(add);
     }
     add(row);
-    return { packageId: target, hasParent: target === packageId,
+    return { childCount: children.size, times: operationTimes(row), packageId: target, hasParent: target === packageId,
       state: str(row.orderState), voided: Number(row.isVoided) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
       shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };

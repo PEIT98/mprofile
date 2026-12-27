@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect, useRef } from 'react'
+import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Orders, ParcelIcon } from './components/Orders'
 import { ProfileList } from './components/ProfileList'
 import { BrowserTabs } from './components/BrowserTabs'
@@ -26,6 +27,13 @@ function App() {
   const [currentPage, setCurrentPage] = useState<Page>('home')
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
   const [operationStatus, setOperationStatus] = useState<string | null>(null)
+  const resize = useRef(Promise.resolve())
+  const ordersOpen = currentPage === 'orders'
+  useEffect(() => {
+    if (!isTauri()) return
+    resize.current = resize.current.then(() => invoke<void>('set_order_workspace', { orders: ordersOpen }))
+      .catch(() => setOperationStatus('窗口宽度调整失败，可手动拖动边框调整'))
+  }, [ordersOpen])
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
   const [isOperating, setIsOperating] = useState(false)
@@ -190,7 +198,7 @@ function App() {
   }
 
   return (
-    <div data-dock-hold={showCreateModal || isOperating ? true : undefined} className="workspace">
+    <div data-dock-hold={showCreateModal || isOperating ? true : undefined} className={ordersOpen ? "workspace orders-open" : "workspace"}>
       {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} organization={organization} profiles={profileState} update={update} />}
       <div hidden={currentPage === 'settings'}>
       <header className="workspace-bar">

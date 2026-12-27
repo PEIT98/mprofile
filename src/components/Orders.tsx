@@ -4,7 +4,8 @@ import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
 import { fields, modes, prepare, orderStateLabel, type Search, type Row, type Page } from '../lib/orderSearch'
-import { changeTags, colors, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
+import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
+import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { queryOrders, savePicking } from '../lib/queryOrders'
 
 type Props = {
@@ -22,72 +23,74 @@ export function ParcelIcon() {
   </svg>
 }
 
-function ProductImage({ src }: { src: string }) {
-  const [failed, setFailed] = useState(false)
-  return /^https:\/\//i.test(src) && !failed
-    ? <img alt="商品图" src={src} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
-    : <span className="no-photo"><ParcelIcon/></span>
-}
 type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
 }
 function OrderCard({ row, profile, acquire, pending }: CardProps) {
-  const [saved, setSaved] = useState(() => readPicking(row))
-  const [draft, setDraft] = useState(saved)
+  const [draft, setDraft] = useState(() => readPicking(row))
+  const saved = useRef(draft)
+  const live = useRef(draft)
+  const sent = useRef(draft)
   const [inputs, setInputs] = useState<Record<number, string>>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState(false)
   const identity = profileKey(profile) + '/' + row.packageId
-  const dirty = draft !== saved || Object.values(inputs).some(v => v.trim())
+  const dirty = draft !== saved.current || Object.values(inputs).some(v => v.trim())
   useEffect(() => {
-    if (dirty) pending.add(identity)
+    if (dirty || saving) pending.add(identity)
     return () => { pending.delete(identity) }
-  }, [identity, dirty, pending])
-  function edit(next: typeof draft) {
+  }, [identity, dirty, saving, pending])
+  const [enqueue] = useState(() => pickingQueue<typeof draft>(async next => {
+    const content = encodePicking(next, row.products)
+    const previous = encodePicking(saved.current, row.products)
+    if (content !== previous || (content && next.color !== saved.current.color)) {
+      const release = await acquire(profileKey(profile))
+      try { await savePicking(profile, row.packageId, content, next.color) }
+      finally { release() }
+    }
+    saved.current = next
+    if (sent.current === next) {
+      setSaving(false)
+      setDone(live.current === next && !!(content || previous))
+    }
+  }, e => {
+    sent.current = saved.current
+    setError(errorText(e)); setSaving(false); setDone(false)
+  }))
+  function flush(next = live.current) {
+    if (next.issue || next === sent.current) return
+    sent.current = next
+    setError(''); setSaving(true); setDone(false)
+    void enqueue(next)
+  }
+  function edit(next: typeof draft, commit = false) {
+    live.current = next
     setError(''); setDone(false); setDraft(next)
+    if (commit) flush(next)
   }
   function reset() {
-    edit(saved); setInputs({})
+    edit(saved.current); setInputs({})
   }
   function add(i: number) {
     const text = inputs[i]?.trim()
     if (!text) return
     const product = row.products[i]
-    edit(changeTags(draft, product, [...tagsFor(draft, product), parseInput(text)]))
-    setInputs({ ...inputs, [i]: '' })
-  }
-  async function save() {
-    if (!dirty || saving || draft.issue) return
-    setSaving(true); setError(''); setDone(false)
-    try {
-      let next = draft
-      row.products.forEach((p, i) => {
-        if (inputs[i]?.trim()) next = changeTags(next, p, [...tagsFor(next, p), parseInput(inputs[i].trim())])
-      })
-      const content = encodePicking(next, row.products)
-      if (content !== encodePicking(saved, row.products) || (content && next.color !== saved.color)) {
-        const release = await acquire(profileKey(profile))
-        try { await savePicking(profile, row.packageId, content, next.color) }
-        finally { release() }
-        const current = readPicking({ ...row, comments: [{
-          packageId: row.packageId, picking: true, color: content ? next.color : colors[0], content,
-          operator: '', time: 0, orderId: row.orderId,
-        }] })
-        setSaved(current); setDraft(current); setDone(true)
-      } else setDraft(saved)
-      setInputs({})
-    } catch (e) { setError(errorText(e)) }
-    finally { setSaving(false) }
+    const current = live.current
+    edit(changeTags(current, product, [...tagsFor(current, product), parseInput(text)]), true)
+    setInputs(values => ({ ...values, [i]: '' }))
   }
   const state = orderStateLabel(row)
   const original = row.comments.find(c => c.picking && c.packageId === row.packageId)
-  return <article className="order-card compact-order" onKeyDown={e => {
-    if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); void save() }
+  return <article className="order-card compact-order" data-pending={dirty || saving || undefined} onKeyDown={e => {
+    if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault()
+      if (e.target instanceof HTMLInputElement && e.target.classList.contains('tag-add')) e.target.blur()
+      else flush() }
   }}>
     <header>
       <strong>{row.orderId || '无订单号'}</strong>
       <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
+      {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
       <span className="store-name">{row.shop || '未命名店铺'}</span>
       {row.number && <span className="package-id">包裹 {row.number}</span>}
     </header>
@@ -96,16 +99,23 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
       <span>{row.shipping || '未选物流方式'}</span>
       <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
     </div>
-    <fieldset disabled={saving || !!draft.issue} className="package-grid">
+    <fieldset disabled={!!draft.issue} className="package-grid">
+      {row.times.length > 0 && <div className="order-times" aria-label="操作时间">
+        {row.times.map(t => <div key={t.label} title={t.label === '送达' ? '最晚送达时间' : t.label}>
+          <span>{t.label}</span><time>{t.time}</time>
+        </div>)}
+      </div>}
       <div className="package-products">
         {row.products.map((p, i) => {
           const tags = tagsFor(draft, p)
-          const update = (next: Tag[]) => edit(changeTags(draft, p, next))
+          const update = (next: Tag[], commit = false) => edit(changeTags(live.current, p, next), commit)
           const replace = (j: number, value: Tag) => update(tags.map((t, k) => k === j ? value : t))
           return <section className="product-strip" key={i}>
-            <ProductImage src={p.image}/>
+            <ProductImage key={p.original || p.image} src={p.image} original={p.original}/>
             <div className="product-info">
-              {p.orderId && p.orderId !== row.orderId && <b>{p.orderId}</b>}
+              {row.childCount > 0 && <b className="source-order" title={p.subNumber}>
+                {p.child ? '子单 ' + p.orderId : '主单'}{p.child && p.subNumber && ' · ' + p.subNumber}
+              </b>}
               <h3 title={p.name}>{p.name || '未命名商品'}</h3>
               <div><b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
                 {p.quantity && <em>× {p.quantity}</em>}
@@ -113,12 +123,12 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
               {p.attrs.length > 0 && <p>{p.attrs.join(' · ')}</p>}
             </div>
             <div className="product-notes">
-              {tags.map((tag, j) => <div key={j} className="tag-editor">
+              {tags.map((tag, j) => <div key={j} className="tag-editor" onBlur={e => { if (e.target instanceof HTMLInputElement) flush() }}>
                 {tag.name !== '产品备注' && <input aria-label="1688订单号" className="tag-id" value={tag.name}
                   placeholder="1688订单号" onChange={e => replace(j, { ...tag, name: e.target.value, state: '' })}/>}
                 <input aria-label="产品备注" placeholder="产品备注" value={tag.remark || ''}
                   onChange={e => replace(j, { ...tag, remark: e.target.value })}/>
-                <button type="button" title="移除此条备注" aria-label="移除此条备注" onClick={() => update(tags.filter((_, k) => k !== j))}>×</button>
+                <button type="button" title="移除此条备注" aria-label="移除此条备注" onClick={() => update(tags.filter((_, k) => k !== j), true)}>×</button>
               </div>)}
               <input className="tag-add" aria-label="输入1688订单或备注" placeholder="输入1688订单或备注"
                 disabled={!/^[1-9]\d*$/.test(p.packageId)}
@@ -131,24 +141,19 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
         {!row.products.length && <p className="no-products">暂无商品明细</p>}
       </div>
       <div className="picker-editor">
-        <textarea rows={2} aria-label="配货员备注" placeholder="配货员备注"
+        <textarea rows={4} onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
           title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
           value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
-        <div className="color-choices" role="group" aria-label="备注颜色">
-          {colors.map((color, i) => {
-            const label = ['绿色','红色','蓝色','橙色','紫色','浅红','粉色','天蓝'][i]
-            return <button key={color} aria-label={label} title={label} aria-pressed={draft.color === color}
-              style={{ backgroundColor: '#' + color }} onClick={() => edit({ ...draft, color })}/>
-          })}
-        </div>
         <div className="save-row">
-          {done && <span role="status">已保存</span>}
-          {dirty && <button onClick={reset}>撤销</button>}
-          <button className="save-picking" disabled={!dirty || saving} title="保存本单全部备注 (Ctrl+Enter)" onClick={() => void save()}>{saving ? '保存中…' : '保存'}</button>
+          <ColorPicker value={draft.color} choose={color => edit({ ...live.current, color }, true)}/>
+          <span role="status">{saving ? '保存中…' : error ? '未保存' : dirty ? '失焦自动保存' : done ? '已保存' : '自动保存'}</span>
+          {error && !saving && <>
+            <button type="button" onClick={reset}>撤销</button>
+            <button type="button" className="save-picking" onClick={() => flush()}>重试保存</button>
+          </>}
         </div>
       </div>
     </fieldset>
-    {dirty && !saving && !error && <small className="dirty-hint">备注未保存，请先保存或撤销再切换查询</small>}
     {(error || draft.issue) && <p role="alert" className="save-error">{error || draft.issue}</p>}
     {row.comments.filter(c => !c.picking || (c.packageId !== row.packageId && !c.content.includes('[参数]'))).map((c,i) =>
       <div key={i} className="other-comment"><b>{c.picking ? '子单配货员备注' : '其他备注'} {c.operator}</b>　{c.content}</div>)}
@@ -165,7 +170,7 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
   const pending = useRef(new Set<string>())
   function canLeave() {
     if (!pending.current.size) return true
-    document.querySelector('.dirty-hint, .save-picking:not(:disabled), .save-error')?.scrollIntoView({ block: 'center' })
+    document.querySelector('.compact-order[data-pending]')?.scrollIntoView({ block: 'center' })
     return false
   }
   const active = accounts.some(p => profileKey(p) === scope) ? scope : ''
@@ -249,7 +254,7 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
         const page = item.data
         return <section key={item.key} className="account-results">
           <div className="account-heading">
-            <img src={'/icons/' + profile.browser.toLowerCase() + '.png'} alt={profile.browser} width="17" height="17"/>
+            <ProfileButton profile={profile} name={name(profile)}/>
             <h2>{name(profile)}</h2>
             {item.busy ? <span>正在查询…</span> : page && <span>共 {page.total} 条</span>}
             {page && page.pages > 1 && <div className="order-pages">

@@ -31,6 +31,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             startup::get_launch_at_login,
             startup::set_launch_at_login,
+            dock::set_order_workspace,
             dock::set_edge_dock,
             dock::hold_edge_dock,
             dock::get_saved_dock_position,

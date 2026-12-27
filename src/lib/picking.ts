@@ -98,3 +98,27 @@ export function encodePicking(draft: Draft, products: Product[]) {
   if (other.includes(marker) || payload.includes(marker)) throw Error('备注中不能包含保留标记「[参数]」')
   return payload ? marker + payload + marker + (other ? '\n\n' + other : '') : other
 }
+
+// Each write replaces the whole parent note. Coalesce pending snapshots.
+export function pickingQueue<T>(write: (value: T) => Promise<void>, onError: (e: unknown) => void) {
+  let active = false
+  let queued: { value: T } | undefined
+  function take() {
+    const entry = queued
+    queued = undefined
+    return entry
+  }
+  return async (value: T) => {
+    queued = { value }
+    if (active) return
+    active = true
+    try {
+      for (let current = take(); current; current = take()) await write(current.value)
+    } catch (e) {
+      queued = undefined
+      onError(e)
+    } finally {
+      active = false
+    }
+  }
+}

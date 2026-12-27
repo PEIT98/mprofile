@@ -26,6 +26,8 @@ struct Mode {
     attached: bool,
     always_on_top: bool,
     enabled: bool,
+    // Original logical width, original X and expanded X. Never persisted as a user drag.
+    order_layout: Option<(f64, i32, i32)>,
     observed_size: Option<PhysicalSize<u32>>,
     observed_position: Option<PhysicalPosition<i32>>,
     saved_position: Option<DockPosition>,
@@ -336,6 +338,49 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
         }
     }
     Ok(())
+}
+
+fn resize_workspace(app: &AppHandle, main: &WebviewWindow, orders: bool) -> tauri::Result<()> {
+    let dock = app.state::<Dock>();
+    let Ok(mut mode) = dock.mode.lock() else { return Ok(()); };
+    if main.is_maximized()? || main.is_fullscreen()? || main.is_minimized()? {
+        if !orders { mode.order_layout = None; }
+        return Ok(());
+    }
+    if orders == mode.order_layout.is_some() { return Ok(()); }
+    let Some(monitor) = main.current_monitor()? else { return Ok(()); };
+    let area = monitor.work_area();
+    let scale = monitor.scale_factor();
+    let inner = main.inner_size()?;
+    let outer = main.outer_size()?;
+    let pos = main.outer_position()?;
+    let frame = outer.width.saturating_sub(inner.width);
+    let left = area.position.x;
+    let right = left + area.size.width as i32;
+    let logical = mode.order_layout.map_or(1200.0, |saved| saved.0);
+    let width = ((logical * scale).round() as u32).min(area.size.width.saturating_sub(frame)).max(1);
+    if orders && width <= inner.width { return Ok(()); }
+    let last_x = (right - (width + frame) as i32).max(left);
+    let x = if mode.attached {
+        let on_left = mode.saved_position.filter(|s| s.attached).map_or(pos.x == left, |s| s.left);
+        if on_left { left } else { last_x }
+    } else {
+        let centered = pos.x + (inner.width as i32 - width as i32) / 2;
+        mode.order_layout.filter(|s| s.2 == pos.x).map_or(centered, |s| s.1).clamp(left, last_x)
+    };
+    main.set_size(PhysicalSize::new(width, inner.height))?;
+    main.set_position(PhysicalPosition::new(x, pos.y))?;
+    mode.order_layout = if orders { Some((f64::from(inner.width) / scale, pos.x, x)) } else { None };
+    mode.observed_position = Some(main.outer_position()?);
+    mode.observed_size = Some(main.outer_size()?);
+    mode.outside_since = None;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_order_workspace(window: WebviewWindow, app: AppHandle, orders: bool) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许调整主窗口".into()); }
+    resize_workspace(&app, &window, orders).map_err(|e| e.to_string())
 }
 
 pub fn start(app: AppHandle) {

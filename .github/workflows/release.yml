@@ -182,7 +182,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复店小秘备注搜索遗漏已退款、已搁置订单的问题，显示退款商品，并区分已搁置与正常待处理订单。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单查询自动加宽，合并单共用父包裹信息和配货员备注，显示操作时间。备注失焦自动保存，点击色块换色，浏览器图标切换账号，鼠标悬停预览原图。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -1,0 +1,121 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { ProfileWithStatus } from '../types/profile'
+import { focusProfileWindow, launchProfile, openOrFocusProfile, type ProfileWindowChoice } from '../lib/tauri'
+import { colors } from '../lib/picking'
+
+export function ProfileButton({ profile, name }: { profile: ProfileWithStatus; name: string }) {
+  const [choice, setChoice] = useState<ProfileWindowChoice>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { if (choice) dialog.current?.showModal() }, [choice])
+  async function open(id?: string) {
+    if (busy) return
+    setBusy(true); setError('')
+    const { browser, id: profileId } = profile
+    try {
+      if (id) {
+        setChoice(undefined)
+        await focusProfileWindow(browser, profileId, id, false)
+      } else {
+        const result = await openOrFocusProfile(browser, profileId)
+        if (result.action !== 'choose') return
+        if (!result.confirmed || !result.windows.length) await launchProfile(browser, profileId)
+        else if (result.windows.length === 1) await focusProfileWindow(browser, profileId, result.windows[0].id, false)
+        else setChoice(result)
+      }
+    } catch (e) { setError('打开失败：' + String(e)) }
+    finally { setBusy(false) }
+  }
+  return <>
+    <button type="button" className="order-browser" disabled={busy} onClick={() => void open()}
+      title={'打开或切回 ' + name} aria-label={'打开' + profile.browser + '配置 ' + name}>
+      <img src={'/icons/' + profile.browser.toLowerCase() + '.png'} alt={profile.browser} width="21" height="21"/>
+    </button>
+    {error && <p role="alert">{error}</p>}
+    {choice && <dialog ref={dialog} data-dock-hold onCancel={() => setChoice(undefined)}
+      className="m-auto w-[min(30rem,90vw)] rounded-xl bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-800 dark:text-white">
+      <h2>选择窗口 · {name}</h2>
+      <div className="my-4 flex max-h-[45vh] flex-col gap-2 overflow-auto">
+        {choice.windows.map(w => <button className="toolbar-button truncate text-left" key={w.id}
+          onClick={() => void open(w.id)} title={w.title}>{w.title || '无标题窗口'}</button>)}
+      </div>
+      <button className="toolbar-button" onClick={() => setChoice(undefined)}>取消</button>
+    </dialog>}
+  </>
+}
+
+export function ColorPicker({ value, choose }: { value: string; choose: (value: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    function outside(event: PointerEvent) {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    function close(e: KeyboardEvent) { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', close)
+    }
+  }, [open])
+  return <div ref={root} className="palette-anchor" onBlur={e => {
+    if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
+  }}>
+    <button className="palette-toggle" type="button" title="切换备注颜色" aria-label="切换备注颜色"
+      data-dock-menu aria-expanded={open} onClick={() => setOpen(!open)} style={{ backgroundColor: '#' + value }}/>
+    {open && <div className="color-choices" role="group" aria-label="备注颜色">
+      {colors.map((color, i) => {
+        const label = ['绿色','红色','蓝色','橙色','紫色','浅红','粉色','天蓝'][i]
+        return <button type="button" key={color} aria-label={label} title={label} aria-pressed={value === color}
+          style={{ backgroundColor: '#' + color }} onClick={() => { setOpen(false); choose(color) }}/>
+      })}
+    </div>}
+  </div>
+}
+
+export function ProductImage({ src, original }: { src: string; original: string }) {
+  const [failed, setFailed] = useState(false)
+  const [fullFailed, setFullFailed] = useState(false)
+  const [preview, setPreview] = useState<{ left: number; top: number; size: number }>()
+  const full = !fullFailed && /^https:\/\//i.test(original) ? original : src
+  function show(target: HTMLElement) {
+    if (!/^https:\/\//i.test(full)) return
+    const rect = target.getBoundingClientRect()
+    const leftSpace = rect.left - 18
+    const rightSpace = window.innerWidth - rect.right - 18
+    const size = Math.floor(Math.min(800, window.innerHeight - 16, Math.max(leftSpace, rightSpace)))
+    if (size < 60) return
+    const left = leftSpace > rightSpace ? rect.left - size - 10 : rect.right + 10
+    const top = Math.max(8, Math.min(window.innerHeight - size - 8, rect.top + rect.height / 2 - size / 2))
+    setPreview({ left, top, size })
+  }
+  useEffect(() => {
+    if (!preview) return
+    const close = () => setPreview(undefined)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('resize', close)
+    window.addEventListener('blur', close)
+    return () => {
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('resize', close)
+      window.removeEventListener('blur', close)
+    }
+  }, [preview])
+  return <div className="order-thumb" onMouseEnter={e => show(e.currentTarget)} onMouseLeave={() => setPreview(undefined)}>
+    {!failed && /^https:\/\//i.test(src)
+      ? <img alt="商品图" src={src} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)}/>
+      : <span className="no-photo">无图</span>}
+    {preview && createPortal(<div className="order-zoom" aria-hidden="true" style={{
+      left: preview.left, top: preview.top, width: preview.size, height: preview.size,
+    }}>
+      <img src={full} alt="" referrerPolicy="no-referrer" onError={() => {
+        if (full !== src) setFullFailed(true)
+        else setPreview(undefined)
+      }}/>
+    </div>, document.body)}
+  </div>
+}
