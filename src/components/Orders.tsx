@@ -3,7 +3,7 @@ import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
-import { fields, modes, prepare, stateNames, type Search, type Row, type Page } from '../lib/orderSearch'
+import { fields, modes, prepare, orderStateLabel, type Search, type Row, type Page } from '../lib/orderSearch'
 import { changeTags, colors, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { queryOrders, savePicking } from '../lib/queryOrders'
 
@@ -80,14 +80,14 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
     } catch (e) { setError(errorText(e)) }
     finally { setSaving(false) }
   }
-  const state = Object.hasOwn(stateNames, row.state) ? stateNames[row.state] : row.state || '状态未知'
+  const state = orderStateLabel(row)
   const original = row.comments.find(c => c.picking && c.packageId === row.packageId)
   return <article className="order-card compact-order" onKeyDown={e => {
     if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); void save() }
   }}>
     <header>
       <strong>{row.orderId || '无订单号'}</strong>
-      <span className="order-state" data-state={row.state}>{state}</span>
+      <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
       <span className="store-name">{row.shop || '未命名店铺'}</span>
       {row.number && <span className="package-id">包裹 {row.number}</span>}
     </header>

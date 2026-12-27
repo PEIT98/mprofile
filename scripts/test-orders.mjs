@@ -15,9 +15,9 @@ test('order limits and free text', () => {
   }
 })
 
-export async function runSearch(json) {
+export async function runSearch(json, options = {}, expected = {}) {
   const script = readFileSync('src-tauri/src/dianxiaomi_orders.js', 'utf8')
-  const query = { accountKey: 'test', searchType: 'orderId', orderSearchType: '1', content: 'A,B', pageNo: 2, requestId: 'xyz' }
+  const query = { accountKey: 'test', searchType: 'orderId', orderSearchType: '1', content: 'A,B', pageNo: 2, requestId: 'xyz', ...options }
   let result
   await vm.runInNewContext(script, {
     __MPROFILE_QUERY__: query, location: { origin: 'https://www.dianxiaomi.com' },
@@ -32,7 +32,7 @@ export async function runSearch(json) {
       assert.equal(url, '/api/package/searchPackage.json')
       assert.equal(method, 'POST')
       assert.equal(credentials, 'include')
-      for (const [key, value] of Object.entries({pageSize:'300',pageNo:'2',content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1'})) {
+      for (const [key, value] of Object.entries({pageSize:'300',pageNo:'2',content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1', ...expected})) {
         assert.equal(body.get(key), value)
       }
       return { ok: true, text: async () => JSON.stringify(json) }
@@ -58,7 +58,7 @@ test('map products and sibling remarks, keep zero prices and exclude customer de
 })
 
 import { readPicking, changeTags, tagsFor, encodePicking, parseInput } from '../src/lib/picking.ts'
-import { stateNames } from '../src/lib/orderSearch.ts'
+import { stateNames, orderStateLabel } from '../src/lib/orderSearch.ts'
 
 test('editable GZ tags use original product indexes, one parent and no empty template', async () => {
   const id = '123456789012345678', child = '123456789012345679'
@@ -108,4 +108,23 @@ test('save only sys_picking with one form POST, report failures without retry', 
     }})
     assert.equal(reply.saved,code===0)
   }
+})
+
+test('sellerComment includes both voided rows, refund products and normal approved rows', async () => {
+  const list = [
+    {id:'123',orderState:'refound',isVoided:1,productList:[],cancelProductList:[{productName:'cancelled'}]},
+    {id:'456',orderState:'approved',isVoided:'1',productList:[{productName:'active'},{}]},
+  ]
+  const options = {searchType:'sellerComment',orderSearchType:'0',content:'1234567890123456789',pageNo:1}
+  const page = await runSearch({code:0,data:{page:{list,totalSize:2}}},options,{
+    ...options,pageNo:'1',pageSize:'100',isVoided:'-1',isRemoved:'-1',isSearch:'1',
+    isFree:'-1',isBatch:'-1',orderField:'order_create_time',
+  })
+  assert.equal(page.rows.length,2)
+  assert.equal(orderStateLabel(page.rows[0]),'已退款')
+  assert.equal(page.rows[0].products[0].name,'cancelled')
+  assert.equal(page.rows[0].products[0].index,0)
+  assert.equal(orderStateLabel(page.rows[1]),'已搁置')
+  assert.equal(page.rows[1].products.length,2)
+  assert.equal(orderStateLabel({state:'approved',voided:false}),'待处理')
 })

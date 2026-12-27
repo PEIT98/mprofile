@@ -182,7 +182,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单默认搜索备注，紧凑显示状态、国家、物流方式和单号。支持逐商品编辑 1688 订单号和产品备注，配货员备注可选八色，按包裹一次保存，兼容 GZ-tools。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复店小秘备注搜索遗漏已退款、已搁置订单的问题，显示退款商品，并区分已搁置与正常待处理订单。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

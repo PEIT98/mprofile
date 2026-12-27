@@ -171,6 +171,8 @@
 .compact-order strong { font-size: 14px; }
 .order-state { padding: 2px 6px; border-radius: 5px; background: var(--tint); color: var(--blue); font-weight: 600; }
 .order-state[data-state="shipped"] { color: var(--teal); background: var(--mint); }
+.order-state[data-state="approved"][data-voided="true"] { background: #fff1cd; color: #834500; }
+.order-state[data-state="refound"] { background: #fce6ee; color: #a02354; }
 .order-state[data-state="allocated_out"] { background: #ffe2d5; color: #9e3913; }
 .compact-order .store-name { background: transparent; padding: 0; }
 .shipping-line { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; padding: 4px 10px; border-block: 1px solid var(--stroke); color: var(--muted); background: var(--soft); }

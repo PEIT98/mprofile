@@ -2,13 +2,17 @@
 (async () => {
   if (location.origin !== 'https://www.dianxiaomi.com') return;
   const { accountKey, requestId, searchType, orderSearchType, content, pageNo } = __MPROFILE_QUERY__;
+  // The site's remark search spans voided and removed packages as well as active ones.
+  const byRemark = searchType === 'sellerComment';
+  const pageSize = byRemark ? 100 : 300;
+  const scope = byRemark ? '-1' : '0';
   const body = new URLSearchParams({
-    pageNo: String(pageNo), pageSize: '300', state: '', shopId: '-1', history: '',
-    searchType, content, isVoided: '0', isRemoved: '0', commitPlatform: '', platform: '',
+    pageNo: String(pageNo), pageSize: String(pageSize), state: '', shopId: '-1', history: '',
+    searchType, content, isVoided: scope, isRemoved: scope, commitPlatform: '', platform: '',
     isGreen: '0', isYellow: '0', isOrange: '0', isRed: '0', isViolet: '0', isBlue: '0',
     cornflowerBlue: '0', pink: '0', teal: '0', turquoise: '0', unmarked: '0',
-    isSearch: '0', isFree: '0', isBatch: '0', isOversea: '-1', forbiddenStatus: '-1',
-    forbiddenReason: '0', orderField: 'order_pay_time', behindTrack: '-1', storageId: '0',
+    isSearch: byRemark ? '1' : '0', isFree: scope, isBatch: scope, isOversea: '-1', forbiddenStatus: '-1',
+    forbiddenReason: '0', orderField: byRemark ? 'order_create_time' : 'order_pay_time', behindTrack: '-1', storageId: '0',
     timeOut: '0', orderSearchType, axios_cancelToken: 'true',
   });
   const list = items => Array.isArray(items) ? items.filter(v => v && typeof v === 'object') : [];
@@ -29,7 +33,10 @@
     const target = parent && parent !== '0' ? parent : packageId;
     const products = [], comments = [], seen = new Set(), commentIds = new Set();
     function add(item) {
-      const items = Array.isArray(item.productList) ? item.productList : [];
+      // A fully refunded order can have all of its products in cancelProductList.
+      // Do not append these to active products: GZ notes are keyed by row index.
+      const items = Array.isArray(item.productList) && item.productList.length ? item.productList
+        : Array.isArray(item.cancelProductList) ? item.cancelProductList : [];
       for (const [index, p] of items.entries()) {
         if (!p || typeof p !== 'object') continue;
         const id = idOf(p);
@@ -50,7 +57,7 @@
     }
     add(row);
     return { packageId: target, hasParent: target === packageId,
-      state: str(row.orderState), country: str(row.countryCN || row.buyerCountry),
+      state: str(row.orderState), voided: Number(row.isVoided) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
       shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
   }
@@ -88,7 +95,7 @@
         }
         result.rows = roots.map(order);
         result.total = Math.max(Number(page.totalSize) || 0, result.rows.length);
-        result.pages = Math.max(Number(page.totalPage) || 0, Math.ceil(result.total / 300), 1);
+        result.pages = Math.max(Number(page.totalPage) || 0, Math.ceil(result.total / (Number(page.pageSize) || pageSize)), 1);
       }
     }
   } catch (e) {
