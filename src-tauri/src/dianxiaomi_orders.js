@@ -22,27 +22,37 @@
       attrs: list(p.attrList).map(a => [str(a.pName), str(a.pValue)].filter(Boolean).join('：')).filter(Boolean),
     };
   }
+  const idOf = item => str(item.idStr || item.id);
   function order(row) {
+    const packageId = idOf(row);
+    const parent = str(row.parentId);
+    const target = parent && parent !== '0' ? parent : packageId;
     const products = [], comments = [], seen = new Set(), commentIds = new Set();
     function add(item) {
-      for (const p of list(item.productList)) {
-        const id = str(p.idStr || p.id);
+      const items = Array.isArray(item.productList) ? item.productList : [];
+      for (const [index, p] of items.entries()) {
+        if (!p || typeof p !== 'object') continue;
+        const id = idOf(p);
         if (id && seen.has(id)) continue;
         if (id) seen.add(id);
-        products.push(product(p, item.orderUnit || row.orderUnit));
+        products.push({ ...product(p, item.orderUnit || row.orderUnit),
+          packageId: idOf(item), orderId: str(item.orderId), index });
       }
       for (const c of list(item.commentList)) {
         const id = str(c.idStr || c.id);
-        if (!str(c.content).trim() || (id && commentIds.has(id))) continue;
+        if ((c.commentType !== 'sys_picking' && !str(c.content).trim()) || (id && commentIds.has(id))) continue;
         if (id) commentIds.add(id);
-        comments.push({ content: str(c.content), color: str(c.commentColor).replace(/^#/, ''),
+        comments.push({ packageId: str(c.packageId) || idOf(item), content: str(c.content), color: str(c.commentColor).replace(/^#/, ''),
           picking: c.commentType === 'sys_picking', operator: str(c.operatorName),
           time: Number(c.updateTime || c.createTime) || 0, orderId: str(item.orderId) });
       }
       list(item.subOrderList).forEach(add);
     }
     add(row);
-    return { shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
+    return { packageId: target, hasParent: target === packageId,
+      state: str(row.orderState), country: str(row.countryCN || row.buyerCountry),
+      shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
+      shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
   }
   const result = { accountKey };
   const controller = new AbortController();
@@ -65,7 +75,18 @@
       if (!Array.isArray(page?.list) || (json.code != null && !['0','200'].includes(String(json.code)))) {
         result.error = str(json?.msg || json?.message).slice(0, 140) || '店小秘未返回订单列表，请检查登录状态';
       } else {
-        result.rows = list(page.list).map(order);
+        const items = list(page.list);
+        const parents = new Map(items.map(r => [idOf(r), r]));
+        const roots = [];
+        for (const row of items) {
+          const parent = parents.get(str(row.parentId));
+          if (parent && idOf(parent) && parent !== row && idOf(parent) !== idOf(row)) {
+            if (!list(parent.subOrderList).some(sub => idOf(sub) === idOf(row))) {
+              parent.subOrderList = [...list(parent.subOrderList), row];
+            }
+          } else roots.push(row);
+        }
+        result.rows = roots.map(order);
         result.total = Math.max(Number(page.totalSize) || 0, result.rows.length);
         result.pages = Math.max(Number(page.totalPage) || 0, Math.ceil(result.total / 300), 1);
       }

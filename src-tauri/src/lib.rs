@@ -53,6 +53,7 @@ pub fn run() {
             commands::delete_profile,
             commands::rename_profile,
             dianxiaomi::search_dianxiaomi_orders,
+            dianxiaomi::save_dianxiaomi_picking,
             dianxiaomi::open_dianxiaomi,
             dianxiaomi::close_dianxiaomi,
             dianxiaomi::start_dianxiaomi_auto_check,

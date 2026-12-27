@@ -20,13 +20,20 @@ export function prepare(query: Search): Search {
   return { ...query, content }
 }
 
+export const stateNames: Record<string, string> = {
+  approved: '待处理', paid: '待审核', processed: '运单号申请', allocated_has: '待打单有货',
+  allocated_out: '待打单缺货', shipped: '发货成功',
+}
 export type Product = {
+  packageId: string; orderId: string; index: number
   name: string; sku: string; image: string; price: string; unit: string; quantity: string; attrs: string[]
 }
 export type Remark = {
+  packageId: string
   content: string; color: string; operator: string; time: number; picking: boolean; orderId: string
 }
 export type Row = {
+  packageId: string; hasParent: boolean; state: string; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
 }
 export type Page = { rows: Row[]; total: number; pages: number }

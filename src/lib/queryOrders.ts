@@ -4,12 +4,12 @@ import { profileKey } from './profileOrder'
 import type { BrowserProfile } from '../types/profile'
 import type { Search, Page } from './orderSearch'
 
-type Reply = Page & { accountKey: string; error?: string }
-export async function queryOrders(profile: BrowserProfile, search: Search, pageNo: number): Promise<Page> {
+type Reply = { accountKey: string; error?: string }
+async function request<T extends Reply>(profile: BrowserProfile, command: string, args: Record<string, unknown>): Promise<T> {
   const requestId = crypto.randomUUID()
-  let receive!: (payload: Reply) => void
-  const response = new Promise<Reply>(resolve => { receive = resolve })
-  const unlisten = await getCurrentWebviewWindow().listen<Reply>('dxm-orders-' + requestId, ({ payload }) => {
+  let receive!: (payload: T) => void
+  const response = new Promise<T>(resolve => { receive = resolve })
+  const unlisten = await getCurrentWebviewWindow().listen<T>('dxm-orders-' + requestId, ({ payload }) => {
     if (payload.accountKey === profileKey(profile)) receive(payload)
   })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -18,16 +18,28 @@ export async function queryOrders(profile: BrowserProfile, search: Search, pageN
       timer = setTimeout(() => reject(Error('子环境未响应，请检查登录状态后重试')), 35000)
     })
     const result = await Promise.race([
-      invoke('search_dianxiaomi_orders', {
-        browser: profile.browser, profileId: profile.id, requestId, pageNo, ...search,
+      invoke(command, {
+        browser: profile.browser, profileId: profile.id, requestId, ...args,
       }).then(() => response),
       timeout,
     ])
     if (result.error) throw Error(result.error)
-    if (!Array.isArray(result.rows)) throw Error('订单数据格式异常')
     return result
   } finally {
     clearTimeout(timer)
     unlisten()
   }
+}
+
+export async function queryOrders(profile: BrowserProfile, search: Search, pageNo: number): Promise<Page> {
+  const result = await request<Reply & Page>(profile, 'search_dianxiaomi_orders', { ...search, pageNo })
+  if (!Array.isArray(result.rows)) throw Error('订单数据格式异常')
+  return result
+}
+
+export async function savePicking(profile: BrowserProfile, packageId: string, content: string, color: string) {
+  const result = await request<Reply & { saved: boolean; packageId: string }>(
+    profile, 'save_dianxiaomi_picking', { packageId, content, color },
+  )
+  if (result.saved !== true || result.packageId !== packageId) throw Error('店小秘未确认保存，请检查备注')
 }

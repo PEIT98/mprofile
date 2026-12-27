@@ -224,17 +224,43 @@ pub async fn search_dianxiaomi_orders(
     {
         return Err("请检查搜索条件或缩短搜索内容".into());
     }
-    let child = app.get_webview_window(&label).ok_or("子环境已关闭，请重新搜索")?;
-    let url = child.url().map_err(|_| "无法获取子环境地址")?;
-    if url.origin().ascii_serialization() != "https://www.dianxiaomi.com" {
-        return Err("请在该配置的店小秘子环境完成登录".into());
-    }
     let data = serde_json::json!({
         "accountKey": key, "requestId": request_id, "searchType": search_type,
         "orderSearchType": order_search_type, "content": content, "pageNo": page_no,
     });
-    let script = include_str!("dianxiaomi_orders.js").replace("__MPROFILE_QUERY__", &data.to_string());
-    child.eval(&script).map_err(|_| "无法提交请求，请重新搜索".to_string())
+    run_order_action(&app, &label, include_str!("dianxiaomi_orders.js"), data)
+}
+
+#[tauri::command]
+pub async fn save_dianxiaomi_picking(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, package_id: String, color: String, content: String,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口保存备注".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if package_id.is_empty() || package_id.len() > 32 || package_id == "0"
+        || !package_id.bytes().all(|b| b.is_ascii_digit())
+        || !matches!(color.len(), 3 | 6) || !color.bytes().all(|b| b.is_ascii_hexdigit())
+        || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        || content.len() > 256_000
+    {
+        return Err("请检查包裹编号、备注颜色或长度".into());
+    }
+    let data = serde_json::json!({
+        "accountKey": key, "requestId": request_id, "packageId": package_id,
+        "color": color, "content": content,
+    });
+    run_order_action(&app, &label, include_str!("dianxiaomi_picking.js"), data)
+}
+
+fn run_order_action(app: &AppHandle, label: &str, source: &str, data: serde_json::Value) -> Result<(), String> {
+    let child = app.get_webview_window(label).ok_or("子环境已关闭，请重新搜索")?;
+    let url = child.url().map_err(|_| "无法获取子环境地址")?;
+    if url.origin().ascii_serialization() != "https://www.dianxiaomi.com" {
+        return Err("请在该配置的店小秘子环境完成登录".into());
+    }
+    let script = source.replace("__MPROFILE_QUERY__", &data.to_string());
+    child.eval(&script).map_err(|_| "无法提交请求，请检查子环境".to_string())
 }
 
 #[cfg(windows)]
