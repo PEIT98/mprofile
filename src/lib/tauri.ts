@@ -39,13 +39,14 @@ export async function getProfilesWithStatus(): Promise<ProfileWithStatus[]> {
 
 export async function launchProfile(
   browser: string,
-  profileId: string
+  profileId: string,
+  newWindow = false
 ): Promise<void> {
   if (!isTauri()) {
     console.warn(`[Dev] Would launch ${browser} profile: ${profileId}`)
     return
   }
-  return invoke('launch_profile', { browser, profileId })
+  return invoke('launch_profile', { browser, profileId, newWindow })
 }
 
 export async function launchProfileIncognito(

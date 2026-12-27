@@ -76,7 +76,7 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
               onChange={event => void dock.setEnabled(event.target.checked)} />
           </label>
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            拖到屏幕左侧或右侧才会吸附，拖离边缘即可解除。重启后恢复上次位置和吸附状态。
+            拖近屏幕左右边缘或部分拖出屏幕，松开后即可吸附。拖回中间解除吸附，重启后恢复上次状态和位置。
           </p>
           {dock.enabled && dock.attached && (
             <button type="button" className="toolbar-button mt-3"

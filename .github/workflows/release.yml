@@ -179,7 +179,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "勾选只启用贴边功能。移出边缘后保持普通窗口，重启恢复吸附状态和位置。包含 Edge 配置显示名称和按账号切换窗口修复。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "支持左右越界吸附。配置菜单新增「新建窗口」，使用当前 Edge 或 Chrome 配置另开普通窗口。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

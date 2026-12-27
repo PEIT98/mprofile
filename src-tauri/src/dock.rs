@@ -119,6 +119,14 @@ fn dock_bounds(
     (panel, handle)
 }
 
+// While still inside the work area, keep the original 28px threshold.
+// When straddling either edge, use the visible overlap instead of the overhang.
+fn near_or_across_edge(x: i32, panel: Bounds, handle: Bounds) -> bool {
+    let distance = x.abs_diff(panel.x);
+    let outside = if handle.x == panel.x { x < panel.x } else { x > panel.x };
+    if outside { distance < panel.width } else { distance <= SNAP_DISTANCE }
+}
+
 fn layout(
     main: &WebviewWindow, position: Option<PhysicalPosition<i32>>,
 ) -> tauri::Result<Option<(Bounds, Bounds)>> {
@@ -289,7 +297,7 @@ fn update(app: &AppHandle) -> tauri::Result<()> {
         // Only a move can engage snapping. Resizing a floating window or ticking
         // the preference does not by itself attach or hide the window.
         let candidate = if enabled && (moved || mode.attached) {
-            layout(&main, Some(position))?.filter(|(panel, _)| position.x.abs_diff(panel.x) <= SNAP_DISTANCE)
+            layout(&main, Some(position))?.filter(|(panel, edge)| near_or_across_edge(position.x, *panel, *edge))
         } else { None };
         if let Some((snap, edge)) = candidate {
             let snapped = PhysicalPosition::new(snap.x, snap.y);
@@ -439,6 +447,21 @@ pub fn hold_edge_dock(app: AppHandle, hold: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn near_or_over_both_edges_only() {
+        let area = Bounds { x: -1920, y: 0, width: 1920, height: 1080 };
+        let hit = |x| {
+            let (panel, edge) = dock_bounds(area, PhysicalSize::new(760, 720), 1.0, Some(PhysicalPosition::new(x, 40)));
+            near_or_across_edge(x, panel, edge)
+        };
+        for x in [-2679, -2070, -1920, -1892, -788, -760, -640, -1] {
+            assert!(hit(x), "expected snap at {x}");
+        }
+        for x in [-2680, -1891, -1280, -789, 0] {
+            assert!(!hit(x), "unexpected snap at {x}");
+        }
+    }
 
     #[test]
     fn dock_uses_monitor_work_area_and_dpi() {

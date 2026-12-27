@@ -100,10 +100,10 @@ try {
         throw 'Checking the feature moved or hid the ordinary window.'
     }
     Write-Host 'Enabling snapping left the floating window untouched.'
-    if (-not [DockWindow]::MoveWindow($main, ($workArea.Right - 620 - 12), 24, 620, 510, $true)) {
+    if (-not [DockWindow]::MoveWindow($main, ($workArea.Right - 620 + 120), 24, 620, 510, $true)) {
         throw 'Could not move the panel near the right edge.'
     }
-    Wait-Until { [DockWindow]::IsWindowVisible($handle) -and -not [DockWindow]::IsWindowVisible($main) } 'Dock did not collapse near the right edge.'
+    Wait-Until { [DockWindow]::IsWindowVisible($handle) -and -not [DockWindow]::IsWindowVisible($main) } 'Dock did not collapse after crossing the right edge by 120px.'
     for ($cycle = 1; $cycle -le 2; $cycle++) {
         $bounds = [DockWindow+Rect]::new()
         if (-not [DockWindow]::GetWindowRect($handle, [ref] $bounds)) { throw 'Dock bounds are unavailable.' }
@@ -120,7 +120,7 @@ try {
     if (([DockWindow]::GetWindowLong($main, -20) -band 8) -eq 0) { throw 'Expanded panel is not topmost.' }
     $panel = [DockWindow+Rect]::new()
     [void][DockWindow]::GetWindowRect($main, [ref] $panel)
-    if (-not [DockWindow]::MoveWindow($main, 12, 24, ($panel.Right - $panel.Left), 510, $true)) {
+    if (-not [DockWindow]::MoveWindow($main, ($workArea.Left - 120), 24, ($panel.Right - $panel.Left), 510, $true)) {
         throw 'Could not move dock to the left edge.'
     }
     [void][DockWindow]::SetCursorPos(1, 1)
@@ -128,7 +128,7 @@ try {
         $edge = [DockWindow+Rect]::new()
         [DockWindow]::IsWindowVisible($handle) -and
             [DockWindow]::GetWindowRect($handle, [ref] $edge) -and $edge.Left -eq 0
-    } 'Dock did not snap to the left edge.'
+    } 'Dock did not snap after crossing the left edge by 120px.'
     [void][DockWindow]::GetWindowRect($handle, [ref] $bounds)
     [void][DockWindow]::SetCursorPos([int](($bounds.Left + $bounds.Right) / 2), [int](($bounds.Top + $bounds.Bottom) / 2))
     Wait-Until {

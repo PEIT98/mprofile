@@ -107,10 +107,10 @@ pub fn focus_profile_window(browser: String, profile_id: String, window_id: Stri
 
 /// Launch a browser profile
 #[tauri::command]
-pub fn launch_profile(browser: String, profile_id: String) -> Result<(), String> {
+pub fn launch_profile(browser: String, profile_id: String, new_window: Option<bool>) -> Result<(), String> {
     let browser_type = parse_browser_type(&browser)?;
     let profile = find_profile(&browser_type, &profile_id)?;
-    launcher::launch_profile(&profile)
+    launcher::launch_profile_window(&profile, new_window.unwrap_or(false))
 }
 
 /// Launch a browser profile in incognito mode

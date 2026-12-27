@@ -140,6 +140,21 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
     }
   }
 
+  const handleNewWindow = async () => {
+    if (opening || isOperating) return
+    setShowMenu(false)
+    setOpening(true)
+    setStatus(null)
+    try {
+      await launchProfile(profile.browser.toLowerCase(), profile.id, true)
+      onLaunched?.()
+    } catch (err) {
+      setStatus(`新建窗口失败：${err}`)
+    } finally {
+      setOpening(false)
+    }
+  }
+
   const handleIncognito = async () => {
     try {
       await launchProfileIncognito(profile.browser.toLowerCase(), profile.id)
@@ -390,6 +405,10 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
 
           {showMenu && (
             <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
+              <button type="button" disabled={isOperating || opening} onClick={handleNewWindow}
+                className="w-full rounded-t-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 disabled:opacity-50">
+                新建窗口
+              </button>
               {profile.browser === 'Edge' && (
                 <button type="button" disabled={isOperating} onClick={editEdgeName}
                   className="w-full rounded-t-lg px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">

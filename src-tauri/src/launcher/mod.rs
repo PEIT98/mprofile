@@ -40,13 +40,22 @@ fn get_browser_path(browser: &BrowserType) -> Option<PathBuf> {
 
 /// Launch a browser profile
 pub fn launch_profile(profile: &BrowserProfile) -> Result<(), String> {
+    launch_profile_window(profile, false)
+}
+
+pub fn launch_profile_window(profile: &BrowserProfile, new_window: bool) -> Result<(), String> {
     let executable = get_browser_path(&profile.browser)
         .ok_or_else(|| format!("Browser executable not found for {:?}", profile.browser))?;
-    let profile_arg = format!("--profile-directory={}", profile.id);
-
-    Command::new(&executable)
-        .arg(&profile_arg)
-        .spawn()
+    let mut command = Command::new(&executable);
+    command.arg(format!("--profile-directory={}", profile.id));
+    if new_window {
+        let new_tab = match profile.browser {
+            BrowserType::Chrome => "chrome://newtab/",
+            BrowserType::Edge => "edge://newtab/",
+        };
+        command.arg("--new-window").arg(new_tab);
+    }
+    command.spawn()
         .map_err(|e| format!("Failed to launch {:?}: {}", executable, e))?;
 
     Ok(())
