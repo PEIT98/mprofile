@@ -3,8 +3,8 @@ import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
-import { fields, modes, prepare, orderStateLabel, type Search, type Row, type Page } from '../lib/orderSearch'
-import { PrintLabel } from './PrintLabel'
+import { fields, modes, prepare, orderStateLabel, showOrderActions, markShipped, type Search, type Row, type Page } from '../lib/orderSearch'
+import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { queryOrders, savePicking } from '../lib/queryOrders'
@@ -25,9 +25,9 @@ export function ParcelIcon() {
 }
 
 type CardProps = {
-  row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
+  row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>; onShipped: () => void
 }
-function OrderCard({ row, profile, acquire, pending }: CardProps) {
+function OrderCard({ row, profile, acquire, pending, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const saved = useRef(draft)
   const live = useRef(draft)
@@ -164,7 +164,8 @@ function OrderCard({ row, profile, acquire, pending }: CardProps) {
             <path d="M3.5 14H14.5" strokeWidth="1.7"/>
           </svg>
         </div>
-        <PrintLabel row={row} profile={profile} acquire={acquire} pending={pending}/>
+        {showOrderActions(row) && <PackageActions row={row} profile={profile} acquire={acquire}
+          pending={pending} onShipped={onShipped}/>} 
       </div>
     </div>
     {(error || draft.issue) && <p role="alert" className="save-error">{error || draft.issue}</p>}
@@ -203,6 +204,11 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
     } catch (e) {
       update({ ...item, busy: false, error: errorText(e), page, data: undefined })
     }
+  }
+  function shipped(key: string, packageId: string) {
+    setResults(current => current.map(item => item.key === key && item.data
+      ? { ...item, data: markShipped(item.data, packageId) }
+      : item))
   }
   function submit() {
     if (busy || !accounts.length || !canLeave()) return
@@ -280,7 +286,7 @@ export function Orders({ profiles, org, acquire, goHome }: Props) {
             <button onClick={() => void load(profile, item, item.page)}>重试</button>
             <button onClick={() => { void openDianxiaomi(profile.browser, profile.id, name(profile)).catch(e => setError(errorText(e))) }}>打开店小秘</button></div>}
           {!item.busy && page && (page.rows.length
-            ? page.rows.map((row, i) => <OrderCard key={item.page + ':' + i + ':' + row.packageId} row={row} profile={profile} acquire={acquire} pending={pending.current}/>)
+            ? page.rows.map((row, i) => <OrderCard key={item.page + ':' + i + ':' + row.packageId} row={row} profile={profile} acquire={acquire} pending={pending.current} onShipped={() => shipped(item.key, row.packageId)}/>)
             : <p className="empty-page">未找到匹配的订单</p>)}
         </section>
       })}

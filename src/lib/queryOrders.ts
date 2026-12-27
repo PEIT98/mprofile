@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { profileKey } from './profileOrder'
 import type { BrowserProfile } from '../types/profile'
-import type { Search, Page } from './orderSearch'
+import { showOrderActions, type Search, type Page, type Row } from './orderSearch'
 
 type Reply = { accountKey: string; error?: string }
 async function request<T extends Reply>(profile: BrowserProfile, command: string, args: Record<string, unknown>): Promise<T> {
@@ -15,7 +15,8 @@ async function request<T extends Reply>(profile: BrowserProfile, command: string
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(Error('子环境未响应，请检查登录状态后重试')), 35000)
+      timer = setTimeout(() => reject(Error(command === 'ship_dianxiaomi_package'
+        ? '发货结果未确认，请重新查询订单' : '子环境未响应，请检查登录状态后重试')), 35000)
     })
     const result = await Promise.race([
       invoke(command, {
@@ -42,4 +43,16 @@ export async function savePicking(profile: BrowserProfile, packageId: string, co
     profile, 'save_dianxiaomi_picking', { packageId, content, color },
   )
   if (result.saved !== true || result.packageId !== packageId) throw Error('店小秘未确认保存，请检查备注')
+}
+
+type ShipReply = Reply & { packageId: string; shipped: boolean; uncertain: boolean; message?: string }
+export async function shipPackage(profile: BrowserProfile, row: Row) {
+  if (!showOrderActions(row) || !row.hasParent || !/^[1-9]\d{0,31}$/.test(row.packageId)) {
+    throw Error('当前包裹不可发货')
+  }
+  const result = await request<ShipReply>(profile, 'ship_dianxiaomi_package', { packageId: row.packageId })
+  if (result.packageId !== row.packageId || result.uncertain !== false) {
+    throw Error(result.packageId === row.packageId && result.message || '发货结果未确认，请重新查询订单')
+  }
+  return result
 }

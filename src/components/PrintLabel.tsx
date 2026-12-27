@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import type { ProfileWithStatus } from '../types/profile'
-import type { Row } from '../lib/orderSearch'
+import { showOrderActions, type Row } from '../lib/orderSearch'
+import { shipPackage } from '../lib/queryOrders'
 import { profileKey } from '../lib/profileOrder'
 
 type Props = {
-  row: Row; profile: ProfileWithStatus; acquire: (key: string) => Promise<() => void>; pending: Set<string>
+  row: Row; profile: ProfileWithStatus; acquire: (key: string) => Promise<() => void>
+  pending: Set<string>; onShipped: () => void
 }
 
-export function PrintLabel({ row, profile, acquire, pending }: Props) {
-  const [busy, setBusy] = useState(false)
+export function PackageActions({ row, profile, acquire, pending, onShipped }: Props) {
+  const [busy, setBusy] = useState<'print' | 'ship' | null>(null)
   const [printer, setPrinter] = useState('')
   const [error, setError] = useState('')
+  const [uncertain, setUncertain] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
   const running = useRef(false)
   const mounted = useRef(false)
   useEffect(() => {
@@ -19,36 +23,65 @@ export function PrintLabel({ row, profile, acquire, pending }: Props) {
     return () => { mounted.current = false }
   }, [])
   const key = profileKey(profile)
-  const reason = !row.hasParent || !/^[1-9]\d*$/.test(row.packageId) ? '缺少主包裹编号'
-    : !row.authId ? '缺少物流授权 ID' : ''
+  const missing = !row.hasParent || !/^[1-9]\d{0,31}$/.test(row.packageId)
+  const reason = missing ? '缺少主包裹编号' : !row.authId ? '缺少物流授权 ID' : ''
 
-  async function print() {
-    if (reason || running.current) return
+  async function run(action: 'print' | 'ship') {
+    const token = 'package/' + key + '/' + row.packageId
+    if (!showOrderActions(row) || missing || running.current || pending.has(token) || uncertain) return
+    if (action === 'print' && reason) return
     running.current = true
-    const token = 'print/' + key + '/' + row.packageId
     pending.add(token)
-    setBusy(true); setError(''); setPrinter('')
+    setBusy(action); setError(''); setPrinter('')
     try {
       const release = await acquire(key)
       try {
         if (!mounted.current) return
-        const name = await invoke<string>('print_dianxiaomi_label', {
-          browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId,
-        })
-        setPrinter(name)
+        if (action === 'print') {
+          const name = await invoke<string>('print_dianxiaomi_label', {
+            browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId,
+          })
+          setPrinter(name)
+        } else {
+          try {
+            const result = await shipPackage(profile, row)
+            if (result.shipped === true) onShipped()
+            else setError(result.message || '发货失败')
+          } catch (e) {
+            setUncertain(true)
+            throw e
+          }
+        }
       } finally { release() }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally {
       pending.delete(token)
       running.current = false
-      setBusy(false)
+      setBusy(null)
     }
   }
+  if (!showOrderActions(row)) return null
   return <div className="label-operation" data-pending={busy || undefined}>
-    <button type="button" disabled={!!reason || busy} title={reason || '发送到 Windows 默认打印机'}
-      onClick={() => void print()}>{busy ? '打印中…' : '打印面单'}</button>
+    <button type="button" disabled={!!reason || !!busy || uncertain} title={reason || '发送到 Windows 默认打印机'}
+      onClick={() => void run('print')}>{busy === 'print' ? '打印中…' : '打印面单'}</button>
+    <button type="button" disabled={missing || !!busy || uncertain}
+      onClick={() => dialog.current?.showModal()}>{busy === 'ship' ? '发货中…' : '发货'}</button>
     {reason && <small>{reason}</small>}
     {printer && <small role="status" title={printer}>已提交队列</small>}
     {error && <p role="alert">{error}</p>}
+    <dialog ref={dialog} data-dock-hold className="ship-dialog" aria-label="确认发货">
+      <h3>确认发货？</h3>
+      <p>{row.shop} · {row.orderId}</p>
+      <p>包裹 {row.number || row.packageId}</p>
+      {row.tracking && <p>物流单号 {row.tracking}</p>}
+      {row.childCount > 0 && <p>此操作将发出整个合并包裹，包含 {row.childCount} 个子单。</p>}
+      <div>
+        <button type="button" onClick={() => dialog.current?.close()}>取消</button>
+        <button type="button" className="primary-button" onClick={() => {
+          dialog.current?.close()
+          void run('ship')
+        }}>确认发货</button>
+      </div>
+    </dialog>
   </div>
 }

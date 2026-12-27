@@ -41,7 +41,20 @@ export type Remark = {
 export type Row = {
   submitted: boolean; authId: string
   childCount: number; times: { label: string; time: string }[]
-  packageId: string; hasParent: boolean; state: string; voided: boolean; country: string; shipping: string; tracking: string
+  packageId: string; hasParent: boolean; state: string; voided: boolean; removed: boolean; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
 }
 export type Page = { rows: Row[]; total: number; pages: number }
+
+export function showOrderActions(row: Pick<Row, 'state' | 'voided' | 'removed'>) {
+  return row.state === 'allocated_has' && !row.voided && !row.removed
+}
+
+export function markShipped(page: Page, packageId: string): Page {
+  return {
+    ...page,
+    rows: page.rows.map(row => row.packageId === packageId && showOrderActions(row)
+      ? { ...row, state: 'shipped' }
+      : row),
+  }
+}

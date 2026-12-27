@@ -58,7 +58,7 @@ test('map products and sibling remarks, keep zero prices and exclude customer de
 })
 
 import { readPicking, pickingQueue, changeTags, tagsFor, encodePicking, parseInput } from '../src/lib/picking.ts'
-import { stateNames, orderStateLabel } from '../src/lib/orderSearch.ts'
+import { stateNames, orderStateLabel, markShipped, showOrderActions } from '../src/lib/orderSearch.ts'
 
 test('editable GZ tags use original product indexes, one parent and no empty template', async () => {
   const id = '123456789012345678', child = '123456789012345679'
@@ -185,4 +185,53 @@ test('label uses parent auth and package, while submission only follows commitPl
   assert.equal(approved.submitted,false)
   assert.equal(missing.authId,'')
   assert.equal(missing.submitted,true)
+})
+
+test('only active allocated_has rows offer print and ship, update the confirmed package in place', () => {
+  const row = { packageId:'123456789012345678', state:'allocated_has', voided:false, removed:false }
+  assert.equal(showOrderActions(row),true)
+  for (const state of ['paid','approved','processed','allocated_out','shipped','refound','']) {
+    assert.equal(showOrderActions({...row,state}),false)
+  }
+  assert.equal(showOrderActions({...row,voided:true}),false)
+  assert.equal(showOrderActions({...row,removed:true}),false)
+  const second = {...row,packageId:'222'}
+  const page = markShipped({rows:[row,second], total:2, pages:1},row.packageId)
+  assert.equal(orderStateLabel(page.rows[0]),'发货成功')
+  assert.equal(showOrderActions(page.rows[0]),false)
+  assert.equal(page.rows[1],second)
+  assert.equal(orderStateLabel(page.rows[1]),'待打单有货')
+})
+
+test('shipGoods posts one packageId, accepts code 0 with null data, never retries', async () => {
+  const script = readFileSync('src-tauri/src/dianxiaomi_ship.js','utf8')
+  const args = {accountKey:'edge:Mock',packageId:'123456789012345678',requestId:'test'}
+  for (const [json,shipped,uncertain] of [
+    [{code:0,msg:'发货成功！',msgCode:null,data:null},true,false],
+    [{code:1,msg:'模拟失败'},false,false],
+    [{msg:'缺少状态码'},false,true],
+    [null,false,true],
+  ]) {
+    const calls = []
+    let reply
+    await vm.runInNewContext(script,{
+      __MPROFILE_QUERY__:args, location:{origin:'https://www.dianxiaomi.com'},
+      URLSearchParams, AbortController, clearTimeout, setTimeout,
+      fetch: async (url,options) => {
+        calls.push([url, options.method, options.credentials, options.body.toString()])
+        if (!json) throw Error('offline')
+        return {ok:true, json:async()=>json}
+      },
+      window:{__TAURI__:{event:{emitTo(target,event,payload){
+        assert.equal(target,'main')
+        assert.equal(event,'dxm-orders-test')
+        reply = payload
+      }}}},
+    })
+    assert.deepEqual(calls,[['/api/package/shipGoods.json','POST','include','packageId='+args.packageId]])
+    assert.equal(reply.packageId,args.packageId)
+    assert.equal(reply.accountKey,args.accountKey)
+    assert.equal(reply.shipped,shipped)
+    assert.equal(reply.uncertain,uncertain)
+  }
 })

@@ -268,3 +268,15 @@
 @media (max-width: 688px) {
   .package-editor { grid-template-columns: minmax(0,1fr); }
 }
+
+.operation-columns:not(:has(.label-operation)) { grid-template-columns: minmax(0,1fr) 36px; }
+@media (min-width: 1021px) {
+  .package-grid:not(:has(.label-operation)) { grid-template-columns: minmax(0,1fr) 205px; }
+}
+.ship-dialog { margin: auto; width: min(370px, 90vw); padding: 20px; border: 1px solid var(--stroke); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 14px; }
+.ship-dialog::backdrop { background: #0f172a66; }
+.ship-dialog h3 { font-weight: 650; font-size: 17px; margin-bottom: 10px; }
+.ship-dialog p { line-height: 1.8; }
+.ship-dialog > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.ship-dialog button { font-size: 14px; padding: 7px 14px; }
+.ship-dialog button.primary-button { color: white; }

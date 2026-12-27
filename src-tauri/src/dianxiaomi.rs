@@ -253,6 +253,25 @@ pub async fn save_dianxiaomi_picking(
     run_order_action(&app, &label, include_str!("dianxiaomi_picking.js"), data)
 }
 
+#[tauri::command]
+pub async fn ship_dianxiaomi_package(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, package_id: String,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口发货".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if package_id.is_empty() || package_id.len() > 32 || package_id.starts_with('0')
+        || !package_id.bytes().all(|b| b.is_ascii_digit())
+        || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err("发货包裹编号无效".into());
+    }
+    let data = serde_json::json!({
+        "accountKey": key, "requestId": request_id, "packageId": package_id,
+    });
+    run_order_action(&app, &label, include_str!("dianxiaomi_ship.js"), data)
+}
+
 fn run_order_action(app: &AppHandle, label: &str, source: &str, data: serde_json::Value) -> Result<(), String> {
     let child = app.get_webview_window(label).ok_or("子环境已关闭，请重新搜索")?;
     let url = child.url().map_err(|_| "无法获取子环境地址")?;
