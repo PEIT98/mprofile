@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { Orders, ParcelIcon } from './components/Orders'
 import { ProfileList } from './components/ProfileList'
 import { BrowserTabs } from './components/BrowserTabs'
 import { CreateProfileModal } from './components/CreateProfileModal'
@@ -13,13 +14,13 @@ import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles
 import { open } from '@tauri-apps/plugin-dialog'
 import type { BrowserType } from './types/profile'
 
-type Page = 'home' | 'settings'
+type Page = 'home' | 'orders' | 'settings'
 
 function App() {
   const profileState = useProfiles()
   const { profiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError } = profileState
   const organization = useOrganization()
-  useDianxiaomiAuto(profiles, organization.value)
+  const acquire = useDianxiaomiAuto(profiles, organization.value)
   const update = useAppUpdate()
   const dock = useEdgeDock()
   const [currentPage, setCurrentPage] = useState<Page>('home')
@@ -188,25 +189,54 @@ function App() {
     }
   }
 
-  // Render Settings page
-  if (currentPage === 'settings') {
-    return <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} organization={organization} profiles={profileState} update={update} />
-  }
-
   return (
-    <div data-dock-hold={showCreateModal || isOperating ? true : undefined} className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      {/* Header */}
-      <header className="sticky top-0 z-10 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-4 py-3">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-semibold text-gray-900 dark:text-white">
-              mprofile
-            </h1>
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              浏览器多开管理
-            </p>
+    <div data-dock-hold={showCreateModal || isOperating ? true : undefined} className="workspace">
+      {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} organization={organization} profiles={profileState} update={update} />}
+      <div hidden={currentPage === 'settings'}>
+      <header className="workspace-bar">
+        <div className="workspace-nav">
+          <h1><svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#2257d8"/>
+            <path d="M7.5 22V12a4.3 4.3 0 0 1 8.5 0v10m0-10a4.3 4.3 0 0 1 8.5 0v10" stroke="white" strokeWidth="3" strokeLinecap="round"/>
+            <circle cx="24.5" cy="22" r="3" fill="#56e6c1"/>
+          </svg><span>mprofile</span></h1>
+          <nav aria-label="工作区">
+            <button aria-pressed={currentPage === 'home'} onClick={() => setCurrentPage('home')}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <rect x="2.5" y="4" width="19" height="16" rx="3"/><path d="M3 9h18M6 6.5h1m2 0h1"/>
+              </svg>浏览器配置
+            </button>
+            <button aria-pressed={currentPage === 'orders'} onClick={() => setCurrentPage('orders')}><ParcelIcon/>订单查询</button>
+          </nav>
+          <div className="workspace-actions">
+            {dock.enabled && dock.attached && (
+              <button className="toolbar-button" type="button" aria-pressed={dock.pinned}
+                disabled={dock.busy} onClick={() => void dock.togglePinned()}>
+                {dock.pinned ? '取消固定' : '固定面板'}
+              </button>
+            )}
+            <button className="toolbar-button" onClick={() => setCurrentPage('settings')}>设置{update.available && <span className="ml-1 inline-block h-2 w-2 rounded-full bg-blue-600" title="有可用更新" />}</button>
           </div>
-          <div className="flex flex-wrap items-center justify-end gap-2">
+        </div>
+        {operationStatus && (
+          <div role="status" className="mx-auto mt-2 flex max-w-4xl items-center gap-2">
+            {isOperating && (
+              <div className="w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
+            )}
+            <p className="text-xs text-blue-600 dark:text-blue-400">{operationStatus}</p>
+          </div>
+        )}
+      </header>
+
+      {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
+
+      <div hidden={currentPage !== 'orders'}>
+        <Orders profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/>
+      </div>
+      {currentPage === 'home' && <main className="profile-area space-y-3">
+        <div className="profile-title">
+          <h2>我的配置 <small>{profiles.filter(p => p.running_status === 'running').length} 个运行中</small></h2>
+          <div className="flex items-center gap-2">
             <button className="primary-button" onClick={() => { setCreateError(null); setShowCreateModal(true) }} disabled={isOperating}>
               ＋ 新建配置
             </button>
@@ -232,29 +262,8 @@ function App() {
                 ))}
               </div>
             </details>
-            {dock.enabled && dock.attached && (
-              <button className="toolbar-button" type="button" aria-pressed={dock.pinned}
-                disabled={dock.busy} onClick={() => void dock.togglePinned()}>
-                {dock.pinned ? '取消固定' : '固定面板'}
-              </button>
-            )}
-            <button className="toolbar-button" onClick={() => setCurrentPage('settings')}>设置{update.available && <span className="ml-1 inline-block h-2 w-2 rounded-full bg-blue-600" title="有可用更新" />}</button>
           </div>
         </div>
-        {operationStatus && (
-          <div role="status" className="mx-auto mt-2 flex max-w-4xl items-center gap-2">
-            {isOperating && (
-              <div className="w-3 h-3 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-            )}
-            <p className="text-xs text-blue-600 dark:text-blue-400">{operationStatus}</p>
-          </div>
-        )}
-      </header>
-
-      {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
-
-      {/* Content */}
-      <main className="p-4 max-w-4xl mx-auto space-y-4">
         {/* Browser Tabs */}
         {!loading && !error && profiles.length > 0 && (
           <BrowserTabs
@@ -278,7 +287,8 @@ function App() {
           isOperating={isOperating}
           onRename={handleRenameProfile}
         />
-      </main>
+      </main>}
+      </div>
 
       {/* Create Profile Modal */}
       {showCreateModal && (

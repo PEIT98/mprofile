@@ -298,7 +298,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
   }
 
   return (
-    <div className="flex items-center gap-3 p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-colors"
+    <div className="profile-tile flex items-center gap-3 p-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xs hover:border-blue-500 dark:hover:border-blue-500 transition-colors"
       style={appearance?.color ? { borderLeft: '3px solid ' + appearance.color } : undefined}>
       {sortHandle}
       <button type="button" onClick={() => void handleOpen()}

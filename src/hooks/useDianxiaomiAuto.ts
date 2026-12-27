@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { listen } from '@tauri-apps/api/event'
 import { startDianxiaomiAutoCheck, finishDianxiaomiAutoCheck } from '../lib/tauri'
-import { classify, verifySession, scheduleAfter, getBadge, setBadge, CHECK_EVENT, CHECK_MS, type DxmLoginEvent, type Outcome } from '../lib/dianxiaomiAuto'
+import { classify, verifySession, scheduleAfter, getBadge, setBadge, CHECK_EVENT, IDLE_MS, CHECK_MS, type DxmLoginEvent, type Outcome } from '../lib/dianxiaomiAuto'
 import { saveDxmCheck } from '../lib/dianxiaomiStatus'
 import { profileKey } from '../lib/profileOrder'
 import type { ProfileWithStatus } from '../types/profile'
@@ -11,6 +11,7 @@ type Entry = {
   profile: ProfileWithStatus
   check: number
   release: number
+  readers: number
   busy: boolean
   manual: boolean
   cancel?: () => void
@@ -20,6 +21,7 @@ let sequence = 0
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 
 export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: Organization) {
+  const acquire = useRef<(key: string) => Promise<() => void>>(async () => { throw Error('检测服务未就绪') })
   const enabled = useRef<ProfileWithStatus[]>([])
   const wake = useRef<() => void>(() => {})
   useEffect(() => {
@@ -97,11 +99,11 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
         const key = profileKey(profile)
         let entry = entries.get(key)
         if (!entry) {
-          entry = { profile, check: 0, release: Infinity, manual: false, busy: false }
+          entry = { profile, check: 0, readers: 0, release: Infinity, manual: false, busy: false }
           entries.set(key, entry)
         }
         entry.profile = profile
-        if (entry.busy || entry.manual) continue
+        if (entry.busy || entry.manual || entry.readers) continue
         if (now >= entry.check) {
           void check(key, entry)
         } else if (now >= entry.release) {
@@ -118,9 +120,35 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
     function request(event: Event) {
       const key = (event as CustomEvent<string>).detail
       const entry = entries.get(key)
-      if (!entry || entry.manual || entry.busy) return
+      if (!entry || entry.manual || entry.busy || entry.readers) return
       entry.check = 0
       tick()
+    }
+    // Reuse warm sessions. If idle cleanup has run, restore once with the normal retry policy.
+    acquire.current = async key => {
+      const deadline = Date.now() + 90_000
+      while (!ready && !disposed && Date.now() < deadline - 85_000) await delay(100)
+      const entry = entries.get(key)
+      if (!entry || disposed) throw Error('请检查店小秘账号是否已启用')
+      const waitForCheck = async () => {
+        while (entry.busy && !entry.manual && !disposed && Date.now() < deadline) await delay(100)
+        if (disposed || entries.get(key) !== entry) throw Error('账号配置已变更')
+        if (entry.busy && !entry.manual) throw Error('登录检测超时，请重试')
+      }
+      const checking = entry.busy && typeof getBadge(key) === 'number'
+      await waitForCheck()
+      if (!checking && !entry.manual && getBadge(key) !== 'ready' && !entry.busy) {
+        void check(key, entry)
+        await waitForCheck()
+      }
+      if (!entry.manual && getBadge(key) !== 'ready') {
+        throw Error(getBadge(key) === 'expired' ? '请重新登录店小秘' : '无法确认登录，请重试')
+      }
+      entry.readers++
+      return () => {
+        entry.readers--
+        if (!entry.manual && getBadge(key) === 'ready') entry.release = Date.now() + IDLE_MS
+      }
     }
     wake.current = tick
     const timer = setInterval(tick, 5000)
@@ -180,4 +208,5 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
       }
     }
   }, [])
+  return (key: string) => acquire.current(key)
 }

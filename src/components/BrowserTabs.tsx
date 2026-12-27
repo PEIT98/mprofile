@@ -18,7 +18,7 @@ export function BrowserTabs({ browsers, counts, selected, onSelect }: BrowserTab
   const totalCount = Object.values(counts).reduce((a, b) => a + b, 0)
 
   return (
-    <div className="flex flex-wrap gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-lg">
+    <div className="browser-filter flex flex-wrap gap-1 p-1 bg-gray-100 dark:bg-gray-800 rounded-lg">
       {/* All tab */}
       <button
         aria-pressed={selected === 'all'}

@@ -74,3 +74,108 @@
     @apply block w-full rounded-md px-2 py-2 text-left text-sm hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-700;
   }
 }
+
+.workspace {
+  --surface: #fff; --base: #f3f6fb; --stroke: #dfe6f0; --soft: #f6f8fc;
+  --text: #172844; --muted: #617089; --blue: #1f53cd; --tint: #eaf1ff;
+  --teal: #087162; --mint: #e8f7f3; --danger: #bb273b;
+  min-height: 100vh; color: var(--text); background: var(--base); font-size: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  .workspace {
+    --surface: #192436; --base: #101926; --stroke: #314058; --soft: #202e43;
+    --text: #e6eefb; --muted: #a6b5cb; --blue: #95baff; --tint: #223a62;
+    --teal: #7be6cb; --mint: #143c3b; --danger: #ff9da6;
+  }
+}
+.workspace-bar { position: sticky; top: 0; z-index: 15; background: var(--surface); border-bottom: 1px solid var(--stroke); }
+.workspace-nav, .profile-area, .orders { max-width: 1060px; margin-inline: auto; padding: 18px 20px; }
+.workspace-nav, .workspace-nav h1, .workspace-nav nav, .workspace-nav nav button, .workspace-actions, .profile-title, .order-heading,
+.order-card header, .account-heading, .order-pages, .result-summary, .order-error, .order-note div { display: flex; align-items: center; gap: 8px; }
+.workspace-nav { min-height: 61px; padding-block: 9px; gap: 22px; }
+.workspace-nav h1 { font-size: 19px; font-weight: 750; letter-spacing: -.6px; }
+.workspace-nav nav { gap: 2px; }
+.workspace-nav nav button { padding: 9px 13px; border-radius: 9px; font-weight: 600; color: var(--muted); }
+.workspace-nav nav button[aria-pressed=true], .browser-filter button[aria-pressed=true] { background: var(--tint); color: var(--blue); box-shadow: none; }
+.workspace-nav nav button:hover, .workspace .toolbar-button:hover, .toolbar-menu summary:hover { color: var(--blue); background: var(--tint); }
+.workspace-actions { margin-left: auto; }
+.workspace .toolbar-button, .toolbar-menu summary { background: var(--surface); border-color: var(--stroke); padding: 7px 11px; }
+.workspace .primary-button { background: #2257d8; box-shadow: 0 2px 4px #1642ad14; }
+.workspace .primary-button:hover { background: #1848bf; }
+.workspace button:disabled { cursor: default; opacity: .52; }
+.profile-title, .order-heading, .result-summary { justify-content: space-between; }
+.profile-title h2, .order-heading h2 { font-weight: 650; font-size: 18px; }
+.profile-title small, .orders small, .orders-empty p, .order-note div, .account-heading span, .result-summary, .package-id {
+  color: var(--muted); font-size: 12px; font-weight: 400;
+}
+.profile-title small { margin-left: 7px; }
+.browser-filter { background: var(--surface); border: 1px solid var(--stroke); border-radius: 11px; }
+.profile-tile, .order-form, .order-card { border: 1px solid var(--stroke); border-radius: 13px; background: var(--surface); box-shadow: 0 2px 5px #102a5006; }
+.profile-tile:hover { border-color: var(--blue); box-shadow: 0 4px 12px #1b4db00a; }
+.order-form { padding: 16px; }
+.order-heading { margin-bottom: 14px; }
+.orders select, .orders input { background: var(--surface); border: 1px solid var(--stroke); border-radius: 8px; min-width: 0; padding: 8px 10px; }
+.orders select { cursor: pointer; }
+.orders input:focus, .orders select:focus { border-color: var(--blue); outline: 3px solid var(--tint); }
+.order-heading select { padding-block: 6px; max-width: 58%; font-size: 13px; background: var(--soft); }
+.order-controls { display: grid; grid-template-columns: 105px minmax(0, 1fr) 110px 94px; gap: 8px; }
+.order-controls button { display: flex; gap: 6px; align-items: center; justify-content: center; }
+.order-form small { display: block; padding-top: 9px; }
+.orders [role=alert] { color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+.order-form [role=alert] { margin-top: 9px; }
+.orders-empty { text-align: center; padding: clamp(36px, 11vh, 110px) 20px; }
+.orders-empty div { display: grid; place-items: center; margin: 0 auto 14px; width: 70px; height: 70px; border-radius: 23px; background: var(--tint); color: var(--blue); }
+.orders-empty svg { width: 36px; height: 36px; stroke-width: 1.35; }
+.orders-empty h3 { font-size: 16px; font-weight: 600; }
+.orders-empty p { margin: 6px auto 16px; max-width: 310px; line-height: 1.8; }
+.result-summary { margin: 13px 3px; }
+.result-summary span, .account-heading h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-results button { color: var(--blue); white-space: nowrap; font-size: 13px; }
+.order-results button:enabled:hover { text-decoration: underline; }
+.account-results { margin-bottom: 22px; }
+.account-heading { margin: 12px 2px 9px; }
+.account-heading h2 { font-weight: 650; }
+.account-heading span, .order-pages { flex-shrink: 0; }
+.order-pages { margin-left: auto; font-size: 12px; }
+.order-card { margin-bottom: 11px; overflow: hidden; overflow-wrap: anywhere; }
+.order-card header { flex-wrap: wrap; padding: 11px 15px; border-bottom: 1px solid var(--stroke); }
+.order-card strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.store-name { color: var(--teal); background: var(--mint); padding: 3px 7px; font-size: 12px; border-radius: 5px; }
+.package-id { margin-left: auto; }
+.line-item { display: grid; align-items: start; grid-template-columns: 74px 1fr auto; gap: 13px; margin: 0 15px; padding: 14px 0; }
+.line-item + .line-item { border-top: 1px dashed var(--stroke); }
+.line-item img, .no-photo { width: 100%; aspect-ratio: 1; object-fit: contain; border: 1px solid var(--stroke); border-radius: 9px; }
+.no-photo { display: grid; place-items: center; color: var(--muted); background: var(--soft); }
+.item-body h3 { font-weight: 550; line-height: 1.45; }
+.variants { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0 3px; }
+.variants span { padding: 2px 6px; background: var(--soft); border-radius: 4px; font-size: 12px; }
+.item-price { text-align: right; font-variant-numeric: tabular-nums; }
+.item-price small { display: block; margin-top: 4px; font-size: 13px; }
+.order-card footer { background: var(--soft); padding: 9px 15px; }
+.order-note { padding-left: 10px; border-left: 4px solid; }
+.order-note + .order-note { margin-top: 10px; }
+.order-note div { flex-wrap: wrap; }
+.order-note p { white-space: pre-wrap; margin-top: 3px; }
+.empty-page, .order-error, .no-products { background: var(--surface); border-radius: 10px; color: var(--muted); padding: 14px; font-size: 13px; }
+.order-error { flex-wrap: wrap; }
+@media (max-width: 660px) {
+  .workspace-nav, .profile-area, .orders { padding: 12px; }
+  .workspace-nav { gap: 8px; }
+  .workspace-nav h1 span, .profile-title small { display: none; }
+  .workspace-nav nav button, .workspace .toolbar-button, .toolbar-menu summary { padding: 7px 8px; font-size: 13px; }
+  .order-controls { grid-template-columns: 1fr 1fr 98px; }
+  .order-controls input { grid-row: 1; grid-column: 1/-1; }
+  .order-form { padding: 12px; }
+  .line-item { grid-template-columns: 60px 1fr; gap: 8px; margin: 0 11px; }
+  .item-price { grid-column: 2; text-align: left; }
+  .item-price small { display: inline; margin-left: 8px; }
+  .package-id { margin-left: 0; }
+}
+@media (max-width: 490px) {
+  .workspace-nav nav svg { display: none; }
+  .workspace-nav nav button { padding-inline: 6px; }
+  .workspace-nav, .workspace-actions { gap: 4px; }
+  .order-controls { grid-template-columns: 1fr 1fr 86px; gap: 5px; }
+  .orders select { padding-inline: 5px; font-size: 13px; }
+  .profile-tile { gap: 6px; padding-inline: 8px; }
+}

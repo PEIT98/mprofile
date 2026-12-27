@@ -209,6 +209,34 @@ pub async fn finish_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle,
         .await.map_err(|e| e.to_string())?
 }
 
+// Only the local UI may send a read-only search to a specific profile.
+#[tauri::command]
+pub async fn search_dianxiaomi_orders(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, search_type: String, order_search_type: String, content: String, page_no: u32,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口查询".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if !matches!(search_type.as_str(), "orderId" | "sellerComment" | "packageNumber" | "fCode" | "sku" | "contactName" | "email")
+        || !matches!(order_search_type.as_str(), "0" | "1" | "2")
+        || page_no == 0 || content.trim().is_empty() || content.len() > 256_000
+        || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err("请检查搜索条件或缩短搜索内容".into());
+    }
+    let child = app.get_webview_window(&label).ok_or("子环境已关闭，请重新搜索")?;
+    let url = child.url().map_err(|_| "无法获取子环境地址")?;
+    if url.origin().ascii_serialization() != "https://www.dianxiaomi.com" {
+        return Err("请在该配置的店小秘子环境完成登录".into());
+    }
+    let data = serde_json::json!({
+        "accountKey": key, "requestId": request_id, "searchType": search_type,
+        "orderSearchType": order_search_type, "content": content, "pageNo": page_no,
+    });
+    let script = include_str!("dianxiaomi_orders.js").replace("__MPROFILE_QUERY__", &data.to_string());
+    child.eval(&script).map_err(|_| "无法提交请求，请重新搜索".to_string())
+}
+
 #[cfg(windows)]
 pub fn verify_auto_lifecycle(app: &AppHandle) -> Result<(), String> {
     let browser = "edge";

@@ -1,0 +1,80 @@
+// Executes inside one store's webview. Only project fields used by the order UI.
+(async () => {
+  if (location.origin !== 'https://www.dianxiaomi.com') return;
+  const { accountKey, requestId, searchType, orderSearchType, content, pageNo } = __MPROFILE_QUERY__;
+  const body = new URLSearchParams({
+    pageNo: String(pageNo), pageSize: '300', state: '', shopId: '-1', history: '',
+    searchType, content, isVoided: '0', isRemoved: '0', commitPlatform: '', platform: '',
+    isGreen: '0', isYellow: '0', isOrange: '0', isRed: '0', isViolet: '0', isBlue: '0',
+    cornflowerBlue: '0', pink: '0', teal: '0', turquoise: '0', unmarked: '0',
+    isSearch: '0', isFree: '0', isBatch: '0', isOversea: '-1', forbiddenStatus: '-1',
+    forbiddenReason: '0', orderField: 'order_pay_time', behindTrack: '-1', storageId: '0',
+    timeOut: '0', orderSearchType, axios_cancelToken: 'true',
+  });
+  const list = items => Array.isArray(items) ? items.filter(v => v && typeof v === 'object') : [];
+  const str = v => typeof v === 'string' || typeof v === 'number' ? String(v) : '';
+  function product(p, unit) {
+    return {
+      name: str(p.productName || p.pname), sku: str(p.displaySku || p.sku || p.skuCode),
+      image: str(p.productImg || p.oriProductImg).replace(/^\/\//, 'https://'),
+      price: str(p.price ?? p.priceStr), unit: str(p.currency || unit),
+      quantity: str(p.productCount ?? p.quantity),
+      attrs: list(p.attrList).map(a => [str(a.pName), str(a.pValue)].filter(Boolean).join('：')).filter(Boolean),
+    };
+  }
+  function order(row) {
+    const products = [], comments = [], seen = new Set(), commentIds = new Set();
+    function add(item) {
+      for (const p of list(item.productList)) {
+        const id = str(p.idStr || p.id);
+        if (id && seen.has(id)) continue;
+        if (id) seen.add(id);
+        products.push(product(p, item.orderUnit || row.orderUnit));
+      }
+      for (const c of list(item.commentList)) {
+        const id = str(c.idStr || c.id);
+        if (!str(c.content).trim() || (id && commentIds.has(id))) continue;
+        if (id) commentIds.add(id);
+        comments.push({ content: str(c.content), color: str(c.commentColor).replace(/^#/, ''),
+          picking: c.commentType === 'sys_picking', operator: str(c.operatorName),
+          time: Number(c.updateTime || c.createTime) || 0, orderId: str(item.orderId) });
+      }
+      list(item.subOrderList).forEach(add);
+    }
+    add(row);
+    return { shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
+  }
+  const result = { accountKey };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch('/api/package/searchPackage.json', {
+      method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'manual',
+      headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      body, signal: controller.signal,
+    });
+    if (response.type === 'opaqueredirect' || response.status === 401) {
+      result.error = '请重新登录店小秘后再试';
+    } else if (!response.ok) {
+      result.error = '查询失败，HTTP ' + response.status;
+    } else {
+      // Preserve long numeric order identifiers on WebView2 with JSON source support.
+      const json = JSON.parse(await response.text(), (_, v, ctx) =>
+        typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v) && ctx?.source ? ctx.source : v);
+      const page = json?.data?.page;
+      if (!Array.isArray(page?.list) || (json.code != null && !['0','200'].includes(String(json.code)))) {
+        result.error = str(json?.msg || json?.message).slice(0, 140) || '店小秘未返回订单列表，请检查登录状态';
+      } else {
+        result.rows = list(page.list).map(order);
+        result.total = Math.max(Number(page.totalSize) || 0, result.rows.length);
+        result.pages = Math.max(Number(page.totalPage) || 0, Math.ceil(result.total / 300), 1);
+      }
+    }
+  } catch (e) {
+    result.error = e.name === 'AbortError' ? '查询超时，请重试' :
+      e.name === 'SyntaxError' ? '返回内容异常，请检查登录状态' : '查询失败，请检查网络后重试';
+  } finally {
+    clearTimeout(timer);
+  }
+  await window.__TAURI__.event.emitTo('main', 'dxm-orders-' + requestId, result);
+})();
