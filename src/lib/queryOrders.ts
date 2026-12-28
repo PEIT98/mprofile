@@ -1,3 +1,4 @@
+import type { PickingWrite, PickingResult } from './batchPicking'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { profileKey } from './profileOrder'
@@ -62,4 +63,13 @@ export async function shipPackage(profile: BrowserProfile, row: Row) {
     throw Error(result.packageId === row.packageId && result.message || '发货结果未确认，请重新查询订单')
   }
   return result
+}
+
+
+export async function savePickingBatch(profile: BrowserProfile, items: PickingWrite[]) {
+  const reply = await request<Reply & { results: PickingResult[] }>(
+    profile, 'batch_dianxiaomi_picking', { items },
+  )
+  if (!Array.isArray(reply.results)) throw Error('未收到批量保存结果，请重新查询核对')
+  return reply.results
 }

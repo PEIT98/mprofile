@@ -348,3 +348,58 @@ test('one pager merges accounts across repeated timestamps, direct jumps and a s
     }
   }
 })
+
+import { pickingEdits, pickingChanges, withPicking } from '../src/lib/batchPicking.ts'
+
+test('batch picking preserves product data and scopes changes to each profile and parent', () => {
+  const block = '[参数][{"338":{"0":[{"name":"5127924492137056247","remark":"  keep  "}]}}][参数]'
+  const hit = (key, packageId, content = '') => ({key, row:{packageId, hasParent:true,
+    comments:[{packageId, picking:true, content, color:'009926'}, {picking:false,content:'unrelated'}]}})
+  const edits = pickingEdits([hit('A','333',block+'\n\nold'),hit('B','333'),hit('A','222'),hit('A','333'), hit('B','444','[参数]bad')])
+  assert.equal(edits.length,4)
+  assert.equal(edits[0].text,'old')
+  assert.equal(pickingChanges(edits).count,0)
+  edits.forEach((e,i)=>{e.text=['','other','99','blocked'][i]})
+  edits[2].color='8E0075'
+  const {groups,clears} = pickingChanges(edits)
+  assert.equal(clears,1)
+  assert.deepEqual(groups.get('A'),[{packageId:'333',content:block,color:'009926'},{packageId:'222',content:'99',color:'8E0075'}])
+  assert.deepEqual(groups.get('B'),[{packageId:'333',content:'other',color:'009926'}])
+  const row = withPicking(edits[0].row,groups.get('A')[0])
+  assert.equal(row.comments[1].content,'unrelated')
+  assert.equal(readPicking(row).other,'')
+  edits[0].saved=true
+  assert.equal(pickingChanges(edits).groups.get('A').length,1)
+  edits[2].text='[参数]'
+  assert.throws(()=>pickingChanges(edits))
+})
+
+test('batch picking posts ordered repeated fields once, trusts only acknowledged ids', async () => {
+  const script = readFileSync('src-tauri/src/dianxiaomi_batch_picking.js','utf8')
+  const ids = ['220111329270292336','220111329270790286','220111329271428792']
+  const items = ids.map((packageId,i)=>({packageId,content:['1 & +\n行','','88'][i],color:['009926','009926','8E0075'][i]}))
+  let calls=0, reply
+  const run = async code => vm.runInNewContext(script,{
+    __MPROFILE_QUERY__:{items,accountKey:'edge:A',requestId:'test'}, location:{origin:'https://www.dianxiaomi.com'},
+    URLSearchParams, AbortController, setTimeout, clearTimeout,
+    window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+    fetch:async (url,options)=>{
+      calls++
+      assert.equal(url,'/api/dxmPackageComment/batchUpdateComment.json')
+      assert.equal(options.method,'POST')
+      assert.deepEqual([...options.body],['packageId','content','color'].flatMap(k=>items.map(item=>[k,item[k]])))
+      return {ok:true,text:async()=>JSON.stringify({code:0,data:{code,bor:{
+        successList:[{id:ids[2]}],failList:[{id:ids[0],msg:'拒绝'}]}}})}
+    }
+  })
+  await run(0)
+  assert.equal(calls,1)
+  assert.equal(reply.accountKey,'edge:A')
+  assert.equal(reply.results[0].message,'拒绝')
+  assert.equal(reply.results[1].saved,false)
+  assert.equal(reply.results[2].saved,true)
+  await run(1)
+  assert.equal(calls,2)
+  assert.ok(reply.error)
+  assert.equal(reply.results,undefined)
+})

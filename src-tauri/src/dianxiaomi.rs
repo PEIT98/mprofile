@@ -285,6 +285,41 @@ pub async fn save_dianxiaomi_picking(
     run_order_action(&app, &label, include_str!("dianxiaomi_picking.js"), data)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickingWrite {
+    package_id: String,
+    content: String,
+    color: String,
+}
+
+#[tauri::command]
+pub async fn batch_dianxiaomi_picking(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, items: Vec<PickingWrite>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口批量保存备注".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if items.is_empty() || items.len() > 300 || request_id.len() != 36
+        || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+    {
+        return Err("批量保存请求无效，请重新选择包裹".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    for item in &items {
+        let id = &item.package_id;
+        if id.is_empty() || id.len() > 32 || id.starts_with('0')
+            || !id.bytes().all(|b| b.is_ascii_digit()) || !seen.insert(id)
+            || !matches!(item.color.len(), 3 | 6) || !item.color.bytes().all(|b| b.is_ascii_hexdigit())
+            || item.content.len() > 256_000
+        {
+            return Err("请检查包裹编号、备注颜色或长度".into());
+        }
+    }
+    let data = serde_json::json!({ "accountKey": key, "requestId": request_id, "items": items });
+    run_order_action(&app, &label, include_str!("dianxiaomi_batch_picking.js"), data)
+}
+
 #[tauri::command]
 pub async fn ship_dianxiaomi_package(
     window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,

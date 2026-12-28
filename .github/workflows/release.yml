@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单首行将国家移到总价左侧，账号加粗显示在店铺左侧，点击可打开或切换到对应的浏览器配置。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "账号移至店铺右侧，去掉底色并保留点击跳转。勾选订单可批量编辑拣货说明和颜色，按账号分别提交，保留商品备注，支持单独重试未成功项。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -347,10 +347,13 @@
 .order-store .store-name { min-width: 0; overflow-wrap: anywhere; }
 .order-results button.source-account {
   flex: none; max-width: min(180px, 48vw); overflow: hidden; text-overflow: ellipsis;
-  padding: 1px 6px; border-radius: 4px; background: #1d4ed8; color: #fff;
-  font-size: 12px; font-weight: 700; line-height: 18px;
+  padding: 0; background: transparent; color: #47628b;
+  font-size: 13px; font-weight: 700; line-height: 18px;
 }
-.order-results button.source-account:enabled:hover { background: #1e40af; }
+@media (prefers-color-scheme: dark) {
+  .order-results button.source-account { color: #a8bfdf; }
+}
+.order-results button.source-account:enabled:hover { color: var(--blue); }
 .order-results button.source-account:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .desk-main .result-summary { flex-wrap: wrap; gap: 6px 12px; }
 .desk-main .result-summary > span { flex: 1 1 115px; }
@@ -379,3 +382,45 @@
   .desk-search .order-controls { grid-template-columns: 1fr 1fr 60px; gap: 4px; }
   .desk-search .order-controls input { grid-row: 1; grid-column: 1/-1; }
 }
+
+.batch-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 9px 0 0; }
+.batch-actions button { padding: 5px 11px; background: var(--surface); border: 1px solid var(--stroke); border-radius: 6px; font-weight: 600; }
+.batch-actions button:enabled:hover { background: var(--tint); }
+.batch-actions span, .batch-done { color: var(--teal); font-size: 12px; }
+.batch-picking {
+  margin: auto; width: min(1000px, 96vw); max-height: 90vh; padding: 0;
+  background: var(--surface); color: var(--text); border-radius: 10px;
+  box-shadow: 0 18px 64px #0f244433; font-size: 13px;
+}
+.batch-picking[open] { display: flex; flex-direction: column; }
+.batch-picking::backdrop { background: #0d1e3759; }
+.batch-head, .batch-foot { display: flex; gap: 12px; align-items: center; padding: 12px 18px; flex: none; }
+.batch-head { background: var(--soft); border-bottom: 1px solid var(--stroke); }
+.batch-head h2 { font-size: 16px; font-weight: 700; }
+.batch-head span, .batch-foot [role=status] { color: var(--muted); }
+.batch-head button { margin-left: auto; font-size: 22px; line-height: 1; width: 26px; }
+.batch-scroll { margin: 16px; min-height: 0; overflow: auto; border: 1px solid var(--stroke); border-radius: 6px; }
+.batch-picking table { width: 100%; min-width: 790px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.batch-picking td, .batch-picking th { text-align: center; vertical-align: middle; padding: 10px; overflow-wrap: anywhere; }
+.batch-picking :is(td,th) + :is(td,th) { border-left: 1px solid var(--stroke); }
+.batch-picking tr + tr td { border-top: 1px solid var(--stroke); }
+.batch-picking th { position: sticky; top: 0; z-index: 3; background: var(--soft); border-bottom: 1px solid var(--stroke); }
+.batch-picking table button { color: var(--blue); font-weight: 600; }
+.batch-picking table button:enabled:hover { text-decoration: underline; }
+.batch-picking small { display: block; font-size: 12px; }
+.batch-product { display: flex; gap: 9px; align-items: center; text-align: left; line-height: 1.5; }
+.batch-product + .batch-product { border-top: 1px dashed var(--stroke); margin-top: 7px; padding-top: 7px; }
+.batch-product img, .batch-product .no-photo { width: 54px; height: 54px; flex: none; object-fit: contain; border-radius: 5px; }
+.batch-product b { color: var(--blue); font-weight: 500; }
+.batch-picking textarea {
+  display: block; width: 100%; min-height: 88px; resize: vertical; padding: 7px 9px;
+  border: 1px solid var(--stroke); border-left-width: 3px; border-radius: 5px; background: var(--surface);
+}
+.batch-picking textarea:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+.batch-picking [data-error] textarea { border-color: var(--danger); }
+.batch-picking .palette-anchor { justify-content: center; }
+.batch-picking .palette-toggle { width: 66px; height: 22px; border: 3px solid var(--surface); }
+.batch-picking .color-choices { left: 50%; top: 50%; bottom: auto; transform: translate(-50%, -50%); }
+.batch-foot { border-top: 1px solid var(--stroke); }
+.batch-foot [role=status] { margin-right: auto; }
+.batch-foot button { flex: none; }

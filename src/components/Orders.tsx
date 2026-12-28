@@ -8,7 +8,9 @@ import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
-import { queryCatalog, queryOrders, savePicking } from '../lib/queryOrders'
+import { BatchPicking } from './BatchPicking'
+import { withPicking, type PickingWrite } from '../lib/batchPicking'
+import { queryCatalog, queryOrders, savePicking, savePickingBatch } from '../lib/queryOrders'
 
 type Props = {
   active: boolean
@@ -30,9 +32,10 @@ type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
   profileName: string; accountName: string; index: number; selected: boolean
   onSelect: (key: string, index: number, checked: boolean) => void
+  onSaved: (key: string, items: PickingWrite[]) => void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, onSelect, onShipped }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, onSelect, onSaved, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const saved = useRef(draft)
   const live = useRef(draft)
@@ -47,12 +50,22 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
     if (dirty || saving) pending.add(identity)
     return () => { pending.delete(identity) }
   }, [identity, dirty, saving, pending])
+  // Batch saves update the parent row. Keep a newer local edit if a single save is still in flight.
+  useEffect(() => {
+    if (live.current !== saved.current || sent.current !== saved.current) return
+    const next = readPicking(row)
+    saved.current = live.current = sent.current = next
+    setDraft(next)
+  }, [row.comments])
   const [enqueue] = useState(() => pickingQueue<typeof draft>(async next => {
     const content = encodePicking(next, row.products)
     const previous = encodePicking(saved.current, row.products)
     if (content !== previous || (content && next.color !== saved.current.color)) {
       const release = await acquire(profileKey(profile))
-      try { await savePicking(profile, row.packageId, content, next.color) }
+      try {
+        await savePicking(profile, row.packageId, content, next.color)
+        onSaved(profileKey(profile), [{ packageId: row.packageId, content, color: next.color }])
+      }
       finally { release() }
     }
     saved.current = next
@@ -108,8 +121,8 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         <span>{row.shipping || '未选物流方式'}</span>
         <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
         <div className="order-store">
-          <ProfileButton profile={profile} name={profileName} accountName={accountName}/>
           <span className="store-name">{row.shop || '未命名店铺'}</span>
+          <ProfileButton profile={profile} name={profileName} accountName={accountName}/>
         </div>
       </div>
     </header>
@@ -218,6 +231,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const [pageNo, setPageNo] = useState(1)
   const [jump, setJump] = useState<string>()
   const bookmarks = useRef(new Map<number, Cursor[]>())
+  const [pickingOpen, setPickingOpen] = useState(false)
+  const [pickingNotice, setPickingNotice] = useState('')
   const [selected, setSelected] = useState(new Set<number>())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -267,7 +282,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     if (!canLeave()) return
     const id = ++version.current
     const previous = paging ? batch : undefined
-    setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
+    setPickingNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
     if (!paging) { bookmarks.current.clear(); setPageNo(1) }
     const sources = [...byKey.keys()].filter(key => !next.owner || next.owner === key)
       .map(key => ({ key, page: 1, offset: 0 }))
@@ -337,6 +352,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       else next.delete(index)
       return next
     })
+  }, [])
+  const pickingSaved = useCallback((key: string, items: PickingWrite[]) => {
+    const updates = new Map(items.map(item => [item.packageId, item]))
+    setBatch(old => old && ({ ...old, hits: old.hits.map(hit => {
+      const item = hit.key === key && updates.get(hit.row.packageId)
+      return item ? { key, row: withPicking(hit.row, item) } : hit
+    }) }))
   }, [])
   const shipped = useCallback((key: string, packageId: string) => {
     setBatch(old => old && ({ ...old, hits: old.hits.map(hit =>
@@ -497,6 +519,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       {error && <p role="alert" className="desk-warning">{error}</p>}
       {!enabled.length ? <p className="empty-page">请打开上方账号开关，选择参与查询的账号。</p> :
         <section className="order-results" aria-busy={busy}>
+          <div className="batch-actions" role="group" aria-label="批量操作">
+            <button type="button" disabled={busy || !selected.size} onClick={() => {
+              if (!canLeave()) return
+              setError(''); setPickingNotice(''); setPickingOpen(true)
+            }}>批量拣货说明</button>
+            <span role="status">{pickingNotice}</span>
+          </div>
           <div className="result-summary">
             <label className="select-orders" title="选择当前页的全部订单">
               <input type="checkbox" disabled={busy || !hits.length} checked={hits.length > 0 && selected.size === hits.length}
@@ -522,10 +551,16 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
-              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onShipped={shipped}
+              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
         </section>}
+      {pickingOpen && <BatchPicking hits={hits.filter((_, i) => selected.has(i))} title={title}
+        submit={(key, items) => usingAccount(key, p => savePickingBatch(p, items))}
+        applied={pickingSaved} close={count => {
+          setPickingOpen(false)
+          if (count) setPickingNotice('已保存 ' + count + ' 个包裹的拣货说明')
+        }}/>}
     </div>
   </main>
 }
