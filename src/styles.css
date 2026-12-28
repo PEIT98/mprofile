@@ -186,7 +186,7 @@
 .order-state[data-state="allocated_out"] { background: #ffe2d5; color: #9e3913; }
 .compact-order .store-name { background: transparent; padding: 0; }
 .shipping-line { display: flex; flex-wrap: wrap; align-items: center; gap: 1px 9px; margin-left: auto; justify-content: flex-end; text-align: right; color: var(--muted); }
-.shipping-line b { color: var(--text); }
+.order-country { color: var(--text); font-weight: 700; }
 .tracking { color: var(--blue); font-variant-numeric: tabular-nums; user-select: all; }
 
 .product-strip { display: grid; align-items: start; gap: 6px; grid-template-columns: 54px minmax(0, 1fr) clamp(180px, 35%, 245px); padding: 4px 7px; }
@@ -343,7 +343,15 @@
 .desk-search .order-controls { flex: 1; min-width: 0; }
 .desk-search .order-controls > * { padding: 6px 9px; font-size: 13px; border-radius: 6px; }
 .desk-warning { padding: 5px 8px; font-size: 12px; color: var(--danger); background: var(--soft); }
-.source-account { padding: 1px 5px; background: var(--tint); color: var(--blue); border-radius: 4px; max-width: 130px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.order-store { display: inline-flex; align-items: center; gap: 7px; min-width: 0; max-width: 100%; text-align: left; }
+.order-store .store-name { min-width: 0; overflow-wrap: anywhere; }
+.order-results button.source-account {
+  flex: none; max-width: min(180px, 48vw); overflow: hidden; text-overflow: ellipsis;
+  padding: 1px 6px; border-radius: 4px; background: #1d4ed8; color: #fff;
+  font-size: 12px; font-weight: 700; line-height: 18px;
+}
+.order-results button.source-account:enabled:hover { background: #1e40af; }
+.order-results button.source-account:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .desk-main .result-summary { flex-wrap: wrap; gap: 6px 12px; }
 .desk-main .result-summary > span { flex: 1 1 115px; }
 .desk-main .total-pager { flex-wrap: wrap; flex-shrink: 1; gap: 4px; font-variant-numeric: tabular-nums; }

@@ -4,7 +4,8 @@ import type { ProfileWithStatus } from '../types/profile'
 import { focusProfileWindow, launchProfile, openOrFocusProfile, type ProfileWindowChoice } from '../lib/tauri'
 import { colors } from '../lib/picking'
 
-export function ProfileButton({ profile, name }: { profile: ProfileWithStatus; name: string }) {
+export function ProfileButton({ profile, name, accountName }: { profile: ProfileWithStatus; name: string; accountName?: string }) {
+  const hint = (accountName ? accountName + ' · ' : '') + '打开或切回 ' + profile.browser + ' 配置「' + name + '」'
   const [choice, setChoice] = useState<ProfileWindowChoice>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -29,9 +30,9 @@ export function ProfileButton({ profile, name }: { profile: ProfileWithStatus; n
     finally { setBusy(false) }
   }
   return <>
-    <button type="button" className="order-browser" disabled={busy} onClick={() => void open()}
-      title={'打开或切回 ' + name} aria-label={'打开' + profile.browser + '配置 ' + name}>
-      <img src={'/icons/' + profile.browser.toLowerCase() + '.png'} alt={profile.browser} width="21" height="21"/>
+    <button type="button" className={accountName ? 'source-account' : 'order-browser'} disabled={busy} onClick={() => void open()}
+      title={hint} aria-label={hint} aria-busy={busy}>
+      {accountName || <img src={'/icons/' + profile.browser.toLowerCase() + '.png'} alt={profile.browser} width="21" height="21"/>}
     </button>
     {error && <p role="alert">{error}</p>}
     {choice && <dialog ref={dialog} data-dock-hold onCancel={() => setChoice(undefined)}

@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "更新支持 GitHub 直连和 6 个加速地址。自动模式先尝试直连，5 秒未完成时并行尝试加速源。使用 GitHub 官方发布信息校验安装包大小和 SHA-256。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单首行将国家移到总价左侧，账号加粗显示在店铺左侧，点击可打开或切换到对应的浏览器配置。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

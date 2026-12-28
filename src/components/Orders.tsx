@@ -28,11 +28,11 @@ export function ParcelIcon() {
 
 type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
-  accountName: string; index: number; selected: boolean
+  profileName: string; accountName: string; index: number; selected: boolean
   onSelect: (key: string, index: number, checked: boolean) => void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, accountName, index, selected, onSelect, onShipped }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, onSelect, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const saved = useRef(draft)
   const live = useRef(draft)
@@ -98,17 +98,19 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, acco
         <input type="checkbox" aria-label={'选择订单 ' + (row.orderId || row.number || index + 1)}
           checked={selected} onChange={e => onSelect(profileKey(profile), index, e.currentTarget.checked)}/>
         <strong>{row.orderId || '无订单号'}</strong>
+        <b className="order-country">{row.country || '国家未知'}</b>
         <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
         <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
         {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
         {row.number && <span className="package-id">包裹 {row.number}</span>}
       </div>
       <div className="shipping-line">
-        <span className="source-account" title={'来源账号 · ' + accountName}>{accountName}</span>
-        <b>{row.country || '国家未知'}</b>
         <span>{row.shipping || '未选物流方式'}</span>
         <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
-        <span className="store-name">{row.shop || '未命名店铺'}</span>
+        <div className="order-store">
+          <ProfileButton profile={profile} name={profileName} accountName={accountName}/>
+          <span className="store-name">{row.shop || '未命名店铺'}</span>
+        </div>
       </div>
     </header>
     <div className="package-grid">
@@ -520,7 +522,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
-              accountName={title(key)} acquire={acquire} pending={pending.current} onShipped={shipped}
+              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onShipped={shipped}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
         </section>}
