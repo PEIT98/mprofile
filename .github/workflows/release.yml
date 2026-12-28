@@ -190,7 +190,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "店小秘订单页支持账号开关、分组统计、跨账号店铺筛选、国家筛选和四种排序。合并展示已启用账号的订单，全部订单与发货成功默认查询最近 90 天。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "按店小秘原始请求修正 11 个分组，支持发货失败、风控中、已退款与已搁置列表。所有账号共用一套分页，支持跳页和调整每页条数。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

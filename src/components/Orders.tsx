@@ -7,7 +7,7 @@ import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, 
 import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
-import { dateRange, defaults, groups, initialSearch, mergePage, sorts, summaries, type Catalog, type Batch, type Cursor, type OrderRequest, type Sort, type State } from '../lib/orderDesk'
+import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
 import { queryCatalog, queryOrders, savePicking } from '../lib/queryOrders'
 
 type Props = {
@@ -213,7 +213,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const [expanded, setExpanded] = useState(false)
   const [shopText, setShopText] = useState('')
   const [batch, setBatch] = useState<Batch>()
-  const [history, setHistory] = useState<Cursor[][]>([])
+  const [pageNo, setPageNo] = useState(1)
+  const [jump, setJump] = useState<string>()
+  const bookmarks = useRef(new Map<number, Cursor[]>())
   const [selected, setSelected] = useState(new Set<number>())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -259,22 +261,33 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     }))
     if (metaVersion.current === id) setLoadingMeta(false)
   }
-  async function run(next: View, cursors?: Cursor[], trail: Cursor[][] = []) {
+  async function run(next: View, page = 1, paging = false) {
     if (!canLeave()) return
     const id = ++version.current
-    setError(''); setSelected(new Set()); setBatch(undefined); setView(next)
-    const sources: Cursor[] = cursors || [...byKey.keys()].filter(key => !next.owner || next.owner === key)
+    const previous = paging ? batch : undefined
+    setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
+    if (!paging) { bookmarks.current.clear(); setPageNo(1) }
+    const sources = [...byKey.keys()].filter(key => !next.owner || next.owner === key)
       .map(key => ({ key, page: 1, offset: 0 }))
-    if (!sources.length) { setHistory([]); setBusy(false); return }
+    if (!sources.length) { setBusy(false); return }
     setBusy(true)
-    setHistory([...trail, sources.map(({key, page, offset, done, total}) => ({ key, page, offset, done, total }))])
-    if (cursors) top.current?.scrollIntoView({ block: 'start' })
+    const read = (key: string, number: number) => {
+      if (version.current !== id) throw Error('查询已切换')
+      return usingAccount(key, p => queryOrders(p, next.request, number))
+    }
     try {
-      const result = await mergePage(sources, next.request.filters, (key, page) =>
-        usingAccount(key, p => queryOrders(p, next.request, page)))
-      if (version.current === id) setBatch(result)
+      let cursors: Cursor[] = sources
+      if (previous && page > 1) {
+        cursors = page === pageNo + 1 ? previous.next : bookmarks.current.get(page)
+          ?? await locatePage(previous.next, next.request.filters, read, page)
+      }
+      const result = await mergePage(cursors, next.request.filters, read)
+      if (version.current !== id) return
+      if (previous && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
+      bookmarks.current.set(page, cursors.map(({data: _data, ...cursor}) => cursor))
+      setPageNo(page); setBatch(result)
     } catch (e) {
-      if (version.current === id) setError(errorText(e))
+      if (version.current === id) { setError(errorText(e)); setBatch(previous) }
     } finally {
       if (version.current === id) setBusy(false)
     }
@@ -297,14 +310,17 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     void run({ owner, request: { ...view.request, filters: { ...filters, ...patch } } })
   }
   function group(state: State) {
-    change({ mode: 'list', state, ...dateRange(state) })
+    change(groupFilters(state))
   }
   function submit() {
     if (busy || !enabled.length) return
     try {
       if (!query.content.trim()) { group(filters.state); return }
       const search = prepare(query)
-      void run({ owner: view.owner, request: { ...search, filters: { ...filters, mode: 'search' } } })
+      const order = search.searchType === 'sellerComment'
+        ? { orderField: 'order_create_time' as const, ascending: true }
+        : { orderField: 'order_pay_time' as const, ascending: false }
+      void run({ owner: view.owner, request: { ...search, filters: { ...filters, ...order, mode: 'search' } } })
     } catch (e) { setError(errorText(e)) }
   }
   function count(field: string) {
@@ -334,11 +350,30 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     })
   }, [])
   const selectedGroup = groups.find(g => g[0] === filters.state)?.[1]
-  const pager = batch && (batch.more || history.length > 1) && <div className="order-pages">
-    <button disabled={busy || history.length < 2} onClick={() => void run(view, history[history.length - 2], history.slice(0, -2))}>上一页</button>
-    第 {history.length} 页
-    <button disabled={busy || !batch.more} onClick={() => void run(view, batch.next, history)}>下一页</button>
-  </div>
+  const pages = Math.max(1, Math.ceil((batch?.total || 0) / filters.pageSize))
+  const offset = (pageNo - 1) * filters.pageSize
+  function goPage(number: number) {
+    if (!Number.isInteger(number) || number < 1 || number > pages) {
+      setError('请输入 1 至 ' + pages + ' 之间的页码'); return
+    }
+    if (!busy && number !== pageNo) void run(view, number, true)
+  }
+  const pager = batch && <form className="order-pages total-pager" aria-label="订单总分页"
+    onSubmit={e => { e.preventDefault(); goPage(Number(jump || pageNo)) }}>
+    <span>{hits.length ? '第 ' + (offset + 1) + '–' + (offset + hits.length) + ' 条，' : ''}
+      {batch.errors.length ? '已获取 ' : '共 '}{batch.total.toLocaleString('zh-CN')} 条记录</span>
+    <button type="button" aria-label="首页" title="首页" disabled={pageNo <= 1} onClick={() => goPage(1)}>«</button>
+    <button type="button" aria-label="上一页" title="上一页" disabled={pageNo <= 1} onClick={() => goPage(pageNo - 1)}>‹</button>
+    <button type="button" aria-label="下一页" title="下一页" disabled={pageNo >= pages || !batch.more} onClick={() => goPage(pageNo + 1)}>›</button>
+    <button type="button" aria-label="末页" title="末页" disabled={pageNo >= pages || !batch.more} onClick={() => goPage(pages)}>»</button>
+    <button type="submit">前往</button>
+    <input aria-label="页码" type="text" inputMode="numeric" pattern="[0-9]*" value={jump ?? String(pageNo)}
+      onFocus={e => e.currentTarget.select()} onChange={e => setJump(e.target.value.replace(/\D/g, ''))}/>
+    <span>/ {pages.toLocaleString('zh-CN')} 页</span>
+    <select aria-label="每页条数" value={filters.pageSize} onChange={e => change({ pageSize: Number(e.target.value) })}>
+      {pageSizes.map(n => <option key={n} value={n}>{n} 条/页</option>)}
+    </select>
+  </form>
   const searchHelp = query.searchType === 'orderId' ? '逗号或空格分隔，最多 ' + modes[query.orderSearchType].limit + ' 个订单号' : '输入' + fields[query.searchType] + '，跨分组搜索'
   if (!accounts.length) return <main className="orders orders-empty">
     <div><ParcelIcon/></div><h3>还没有启用店小秘账号</h3>
@@ -351,14 +386,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       {groups.map(([key, label, field]) => <div key={key}>
         {key === 'processed' && <h3>运单号申请</h3>}
         {key === 'allocated_has' && <h3>待打单</h3>}
-        {key === 'shipped_time' && <h3>已交运</h3>}
+        {key === 'ship_failed' && <h3>已交运</h3>}
+        {key === 'risk_control' && <h3>其他</h3>}
         <button aria-pressed={!searching && filters.state === key} disabled={!enabled.length || busy}
           onClick={() => group(key)} title={field ? '已启用账号的分组总数，不受店铺和日期筛选影响' : '最近 90 天'}>
           {label}{field && <span>{count(field)}</span>}
         </button>
       </div>)}
-      <h3>其他统计</h3>
-      {summaries.map(([label, field]) => <div className="desk-stat" key={field}>{label}<span>{count(field)}</span></div>)}
       <p>数量按启用账号汇总</p>
     </aside>
     <div className="desk-main" ref={top}>
@@ -420,10 +454,10 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           </div>}
           <div className="desk-row">
             <h3>排序</h3><div className="desk-options">
-              {(Object.keys(sorts) as Sort[]).map(field => {
+              {sortFields(filters).map(field => {
                 const on = filters.orderField === field
                 return <button key={field} disabled={busy} aria-pressed={on} title="再次点击切换升降序"
-                  onClick={() => change({ orderField: field, ascending: on ? !filters.ascending : field === 'sku' || field === 'order_timeout_time' })}>
+                  onClick={() => change({ orderField: field, ascending: on ? !filters.ascending : !['order_create_time', 'order_pay_time'].includes(field) })}>
                   {sorts[field]} {on && (filters.ascending ? '↑' : '↓')}
                 </button>
               })}
@@ -469,7 +503,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               全选 <span>已选 {selected.size} / {hits.length}</span>
             </label>
             <span>{searching ? fields[view.request.searchType] + ' · ' + view.request.content : selectedGroup}
-              {batch && '　' + (batch.errors.length ? '已获取 ' : '共 ') + batch.total.toLocaleString('zh-CN') + ' 条'}</span>
+              {chosen && ' · ' + chosen.name}</span>
             {searching && <button disabled={busy} onClick={() => { setQuery(initialSearch); group(filters.state) }}>返回分组</button>}
             {pager}
           </div>
@@ -489,7 +523,6 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               accountName={title(key)} acquire={acquire} pending={pending.current} onShipped={shipped}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
-          {pager && <div className="desk-footer">{pager}</div>}
         </section>}
     </div>
   </main>

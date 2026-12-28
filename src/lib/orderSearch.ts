@@ -23,6 +23,7 @@ export function prepare(query: Search): Search {
 export const stateNames: Record<string, string> = {
   approved: '待处理', paid: '待审核', processed: '运单号申请', allocated_has: '待打单有货',
   allocated_out: '待打单缺货', shipped: '发货成功', refound: '已退款',
+  ship_failed: '发货失败', risk_control: '风控中', voided: '已搁置',
 }
 export function orderStateLabel({ state, voided }: Pick<Row, 'state' | 'voided'>): string {
   if (state === 'approved' && voided) return '已搁置'
@@ -39,6 +40,7 @@ export type Remark = {
   content: string; color: string; operator: string; time: number; picking: boolean; orderId: string
 }
 export type Row = {
+  id: string; shipped_time: number; refunded_time: number
   order_create_time: number; order_pay_time: number; order_timeout_time: number
   countryCode: string; shopId: string
   orderAmount: string; orderUnit: string
@@ -47,7 +49,7 @@ export type Row = {
   packageId: string; hasParent: boolean; state: string; voided: boolean; removed: boolean; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
 }
-export type Page = { rows: Row[]; total: number; pages: number }
+export type Page = { pageSize?: number; rows: Row[]; total: number; pages: number }
 
 export function orderTotal({ orderAmount, orderUnit }: Pick<Row, 'orderAmount' | 'orderUnit'>): string {
   const amount = orderAmount.trim()

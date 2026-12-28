@@ -3,11 +3,14 @@ import type { Page, Row, Search } from './orderSearch'
 export const groups = [
   ['-1', '全部订单', ''], ['paid', '待审核', 'paidCount'], ['approved', '待处理', 'approvedCount'],
   ['processed', '自营仓库', 'processedCount'], ['allocated_has', '有货', 'allocatedHasCount'],
-  ['allocated_out', '缺货', 'allocatedOutCount'], ['shipped_time', '发货成功', 'commitSuccessNum'],
+  ['allocated_out', '缺货', 'allocatedOutCount'],
+  ['ship_failed', '发货失败', 'commitFailNum'], ['shipped', '发货成功', 'commitSuccessNum'],
+  ['risk_control', '风控中', 'riskControlCount'], ['refound', '已退款', 'refoundCount'],
+  ['voided', '已搁置', 'voidedCount'],
 ] as const
-export const summaries = [['发货失败','commitFailNum'], ['风控中','riskControlCount'], ['已退款','refoundCount'], ['已搁置','voidedCount']] as const
 export const sorts = {
   sku: '产品 SKU', order_create_time: '下单时间', order_timeout_time: '剩余发货时间', order_pay_time: '付款时间',
+  shipped_time: '发货时间', refunded_time: '退款时间', id: '包裹 ID',
 }
 export type State = typeof groups[number][0]
 export type Sort = keyof typeof sorts
@@ -16,25 +19,48 @@ export type Catalog = {
   counts: Record<string, number>; warnings: string[]
 }
 export type Filters = {
-  state: State; shopId: string; country: string; orderField: Sort; ascending: boolean
+  pageSize: number; state: State; shopId: string; country: string; orderField: Sort; ascending: boolean
   startTime: string; endTime: string; mode: 'list' | 'catalog' | 'search'
 }
 export type OrderRequest = Search & { filters: Filters }
 export const initialSearch: Search = { searchType: 'sellerComment', orderSearchType: '0', content: '' }
 export const defaults: Filters = {
-  mode: 'list', state: 'paid', shopId: '-1', country: '', orderField: 'order_pay_time', ascending: false,
+  pageSize: 100, mode: 'list', state: 'paid', shopId: '-1', country: '', orderField: 'order_pay_time', ascending: false,
   startTime: '', endTime: '',
 }
 export function dateRange(state: State, today = new Date()) {
-  if (state !== '-1' && state !== 'shipped_time') return { startTime: '', endTime: '' }
+  if (state !== '-1' && state !== 'shipped') return { startTime: '', endTime: '' }
   const end = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()))
   const start = new Date(end.getTime() - 89 * 86400000)
   return { startTime: start.toISOString().slice(0, 10), endTime: end.toISOString().slice(0, 10) }
 }
 
+// The UI group is not always the value submitted as state.
+export function groupFilters(state: State, today = new Date()) {
+  const [orderField, ascending]: [Sort, boolean] =
+    state === 'shipped' ? ['shipped_time', true] :
+    state === 'refound' ? ['refunded_time', true] :
+    state === 'voided' ? ['id', true] :
+    state === '-1' || state === 'risk_control' ? ['order_create_time', state === '-1'] :
+    ['order_pay_time', false]
+  return { mode: 'list' as const, state, orderField, ascending, ...dateRange(state, today) }
+}
+
+export function sortFields(filters: Filters): Sort[] {
+  const fields: Sort[] = ['sku', 'order_create_time', 'order_timeout_time', 'order_pay_time']
+  const preferred = groupFilters(filters.state).orderField
+  if (filters.mode === 'list' && !fields.includes(preferred)) fields.push(preferred)
+  return fields
+}
+
 const skuOrder = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
 export function compareRows(a: Row, b: Row, { orderField, ascending }: Filters) {
   const direction = ascending ? 1 : -1
+  if (orderField === 'id') {
+    // Compare decimal IDs without losing precision in Number.
+    const left = a.id || a.packageId, right = b.id || b.packageId
+    return direction * (left.length - right.length || (left < right ? -1 : left > right ? 1 : 0))
+  }
   if (orderField === 'sku') {
     const left = a.products[0]?.sku || '', right = b.products[0]?.sku || ''
     return left && right ? direction * skuOrder.compare(left, right) : Number(!left) - Number(!right)
@@ -44,13 +70,13 @@ export function compareRows(a: Row, b: Row, { orderField, ascending }: Filters) 
   return left && right ? direction * (left - right) : Number(!left) - Number(!right)
 }
 
-export type Cursor = { key: string; page: number; offset: number; data?: Page; total?: number; done?: boolean }
+export type Cursor = { key: string; page: number; offset: number; data?: Page; total?: number; size?: number; done?: boolean }
 export type Hit = { key: string; row: Row }
 export type Batch = { hits: Hit[]; next: Cursor[]; errors: { key: string; message: string }[]; total: number; more: boolean }
-export const batchSize = 100
+export const pageSizes = [20, 50, 100, 200, 300]
 
 // Merge sorted streams. Advance an account only when its current page is consumed.
-export async function mergePage(input: Cursor[], filters: Filters, read: (key: string, page: number) => Promise<Page>, limit = batchSize): Promise<Batch> {
+export async function mergePage(input: Cursor[], filters: Filters, read: (key: string, page: number) => Promise<Page>, limit = filters.pageSize): Promise<Batch> {
   const next = input.map(cursor => ({ ...cursor }))
   const hits: Hit[] = [], errors: Batch['errors'] = []
   const compare = (a: Row, b: Row) => compareRows(a, b, filters)
@@ -58,6 +84,7 @@ export async function mergePage(input: Cursor[], filters: Filters, read: (key: s
     try {
       const data = await read(c.key, c.page)
       c.total = data.total
+      c.size = data.pageSize || filters.pageSize
       c.data = { ...data, rows: [...data.rows].sort(compare) }
       if (!data.rows.length || c.offset >= data.rows.length) c.done = true
     } catch (e) {
@@ -82,4 +109,51 @@ export async function mergePage(input: Cursor[], filters: Filters, read: (key: s
     }
   }
   return { hits, next, errors, total: next.reduce((n, c) => n + (c.total || 0), 0), more: next.some(c => !c.done) }
+}
+
+// Locate a global page without fetching every earlier page. At most one prefix
+// per step is discarded: its last row ranks within the remaining skip count.
+export async function locatePage(sources: Cursor[], filters: Filters, read: (key: string, page: number) => Promise<Page>, page: number): Promise<Cursor[]> {
+  const streams = sources.filter(c => c.total != null).map(c => ({
+    key: c.key, total: c.total!, size: c.size || filters.pageSize, position: 0,
+    cache: new Map<number, Page>(),
+  }))
+  const total = streams.reduce((n, s) => n + s.total, 0)
+  const rank = (page - 1) * filters.pageSize
+  if (rank < 0 || rank >= total) throw Error('页码超出范围')
+  const reverse = rank > total / 2
+  const direction = reverse ? -1 : 1
+  let skip = reverse ? total - rank : rank
+  while (skip > 0) {
+    const active = streams.filter(s => s.position < s.total)
+    if (active.length === 1) { active[0].position += skip; break }
+    const step = Math.max(1, Math.floor(skip / active.length))
+    const probes = await Promise.all(active.map(async stream => {
+      const take = Math.min(step, stream.total - stream.position)
+      const at = reverse ? stream.total - stream.position - take : stream.position + take - 1
+      const number = Math.floor(at / stream.size) + 1
+      let data = stream.cache.get(number)
+      if (!data) {
+        const loaded = await read(stream.key, number)
+        if (loaded.total !== stream.total) throw Error('订单数量已变化，请刷新后再跳页')
+        data = { ...loaded, rows: [...loaded.rows].sort((a,b) => compareRows(a,b,filters)) }
+        if (stream.cache.size >= 3) stream.cache.delete(stream.cache.keys().next().value!)
+        stream.cache.set(number, data)
+      }
+      const row = data.rows[at % stream.size]
+      if (!row) throw Error('订单页已变化，请刷新后再跳页')
+      return { stream, row, take }
+    }))
+    const best = probes.reduce((a,b) => {
+      const cmp = compareRows(a.row, b.row, filters) * direction
+      return cmp < 0 || (cmp === 0 && !reverse) ? a : b
+    })
+    best.stream.position += best.take
+    skip -= best.take
+  }
+  return streams.map(({key, total, size, position, cache}) => {
+    const start = reverse ? total - position : position
+    const number = Math.floor(start / size) + 1
+    return { key, total, size, page: number, offset: start % size, done: start >= total, data: cache.get(number) }
+  })
 }

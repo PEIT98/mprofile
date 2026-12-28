@@ -212,6 +212,7 @@ pub async fn finish_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle,
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OrderFilters {
+    page_size: u32,
     mode: String,
     state: String,
     shop_id: String,
@@ -226,9 +227,12 @@ impl OrderFilters {
     fn valid(&self) -> bool {
         let date = |s: &str| s.is_empty() || (s.len() == 10 && s.bytes().enumerate().all(|(i,b)|
             if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
-        matches!(self.mode.as_str(), "catalog" | "list" | "search")
-            && matches!(self.state.as_str(), "-1" | "paid" | "approved" | "processed" | "allocated_has" | "allocated_out" | "shipped_time")
-            && matches!(self.order_field.as_str(), "sku" | "order_create_time" | "order_timeout_time" | "order_pay_time")
+        matches!(self.page_size, 20 | 50 | 100 | 200 | 300)
+            && matches!(self.mode.as_str(), "catalog" | "list" | "search")
+            && matches!(self.state.as_str(), "-1" | "paid" | "approved" | "processed" | "allocated_has" | "allocated_out"
+                | "ship_failed" | "shipped" | "risk_control" | "refound" | "voided")
+            && matches!(self.order_field.as_str(), "sku" | "order_create_time" | "order_timeout_time" | "order_pay_time"
+                | "shipped_time" | "refunded_time" | "id")
             && (self.shop_id == "-1" || ((1..=32).contains(&self.shop_id.len()) && self.shop_id.bytes().all(|b| b.is_ascii_digit())))
             && (self.country.is_empty() || (self.country.len() == 2 && self.country.bytes().all(|b| b.is_ascii_uppercase())))
             && date(&self.start_time) && date(&self.end_time)

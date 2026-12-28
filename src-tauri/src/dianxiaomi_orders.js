@@ -5,7 +5,16 @@
   // The site's remark search spans voided and removed packages as well as active ones.
   const browsing = filters?.mode === 'list';
   const byRemark = !browsing && searchType === 'sellerComment';
-  const pageSize = byRemark ? 100 : 300;
+  const pageSize = filters?.pageSize || (browsing || byRemark ? 100 : 300);
+  const group = browsing ? filters.state : '';
+  const overrides = {
+    '-1': { state: '', isVoided: '-1', isRemoved: '-1', isFree: '-1', isBatch: '-1' },
+    processed: { applyStatus: 'success', isOversea: '0' },
+    ship_failed: { state: 'shipped', commitPlatform: 'fail', isFree: '-1', isBatch: '-1', behindTrack: '0' },
+    shipped: { commitPlatform: 'success', isFree: '-1', isBatch: '-1' },
+    refound: { isFree: '-1', isBatch: '-1' },
+    voided: { state: '', isVoided: '1' },
+  };
   const scope = byRemark ? '-1' : '0';
   const body = new URLSearchParams(browsing ? {
     pageNo: String(pageNo), pageSize: String(pageSize), shopId: filters.shopId, state: filters.state,
@@ -16,6 +25,7 @@
     storageId: '0', isOversea: '-1', isFree: '0', isBatch: '0', history: '', custom: '-1',
     timeOut: '0', refundStatus: '0', buyerAccount: '', forbiddenStatus: '-1', forbiddenReason: '0',
     behindTrack: '-1', orderId: '', axios_cancelToken: 'true',
+    ...overrides[group],
   } : {
     pageNo: String(pageNo), pageSize: String(pageSize), state: '', shopId: filters?.shopId || '-1', history: '',
     searchType, content, isVoided: scope, isRemoved: scope, commitPlatform: '', platform: '',
@@ -43,7 +53,7 @@
     const fields = [
       ['下单','orderCreateTime'], ['付款','orderPayTime'], ['审核','approvedTime'],
       ['申请','applyTime'], ['提交','commitPlatformTime'], ['发货','shippedTime'],
-      ['送达','latestDeliveryDate'], ['搁置','voidTime'], ['退款','refunedTime'],
+      ['送达','latestDeliveryDate'], ['搁置','voidTime'], ['退款',row.refunedTime || row.refunedTimeStr ? 'refunedTime' : 'refundedTime'],
     ];
     const times = [];
     for (const [label, key] of fields) {
@@ -94,14 +104,19 @@
     }
     add(row);
     const times = operationTimes(row);
+    let state = str(row.orderState);
+    if (group === 'ship_failed' || (state === 'shipped' && row.commitPlatformStatus === 'fail')) state = 'ship_failed';
+    else if (group === 'voided' || group === 'risk_control' || group === 'refound') state = group;
     const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
     return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
       authId, packageId: target, hasParent: target === packageId,
-      state: str(row.orderState), voided: Number(row.isVoided) === 1, removed: Number(row.isRemoved) === 1, country: str(row.countryCN || row.buyerCountry),
+      state, voided: Number(row.isVoided) === 1, removed: Number(row.isRemoved) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
       shopId: str(row.shopId), countryCode: str(row.buyerCountry),
       order_create_time: Number(row.orderCreateTime) || 0, order_pay_time: Number(row.orderPayTime) || 0,
       order_timeout_time: Number(row.orderTimeoutTime) || 0,
+      id: packageId, shipped_time: Number(row.shippedTime) || 0,
+      refunded_time: Number(row.refunedTime || row.refundedTime) || 0,
       orderAmount: str(row.orderAmount), orderUnit: str(row.orderUnit),
       shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
   }
@@ -138,6 +153,7 @@
           } else roots.push(row);
         }
         result.rows = roots.map(order);
+        result.pageSize = Number(page.pageSize) || pageSize;
         result.total = Math.max(Number(page.totalSize) || 0, result.rows.length);
         result.pages = Math.max(Number(page.totalPage) || 0, Math.ceil(result.total / (Number(page.pageSize) || pageSize)), 1);
       }

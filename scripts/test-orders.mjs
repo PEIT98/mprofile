@@ -33,7 +33,7 @@ export async function runSearch(json, options = {}, expected = {}) {
       assert.equal(url, browsing ? '/api/package/list.json' : '/api/package/searchPackage.json')
       assert.equal(method, 'POST')
       assert.equal(credentials, 'include')
-      for (const [key, value] of Object.entries({pageSize:'300',pageNo:'2',...(!browsing && {content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1'}), ...expected})) {
+      for (const [key, value] of Object.entries({pageSize:browsing?'100':'300',pageNo:'2',...(!browsing && {content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1'}), ...expected})) {
         assert.equal(body.get(key), value)
       }
       return { ok: true, text: async () => JSON.stringify(json) }
@@ -248,17 +248,17 @@ test('shipGoods posts one packageId, accepts code 0 with null data, never retrie
   }
 })
 
-import { dateRange, defaults, mergePage } from '../src/lib/orderDesk.ts'
+import { dateRange, defaults, mergePage, groupFilters, compareRows, locatePage } from '../src/lib/orderDesk.ts'
 
 test('desk list forwards group, country, sort, shop and inclusive date boundaries', async () => {
   const today = new Date(2026, 11, 28)
   const dates = { startTime: '2026-09-30', endTime: '2026-12-28' }
   assert.deepEqual(dateRange('-1', today), dates)
-  assert.deepEqual(dateRange('shipped_time', today), dates)
+  assert.deepEqual(dateRange('shipped', today), dates)
   assert.deepEqual(dateRange('paid', today), { startTime: '', endTime: '' })
-  const filters = { ...defaults, ...dates, state:'shipped_time', country:'CA', shopId:'111', ascending:true, orderField:'order_timeout_time' }
+  const filters = { ...defaults, ...dates, state:'shipped', country:'CA', shopId:'111', ascending:true, orderField:'order_timeout_time' }
   const result = await runSearch({ code: 0, data: {page:{list:[{id: '100', orderTimeoutTime:12345}]}} }, { filters, content:'' },
-    { ...dates, country:'CA', state:'shipped_time', shopId:'111', isSearch:'1', orderField:'order_timeout_time', orderId:'', authId:'-1' })
+    { ...dates, country:'CA', state:'shipped', commitPlatform:'success', shopId:'111', isSearch:'1', orderField:'order_timeout_time', orderId:'', authId:'-1' })
   assert.equal(result.rows[0].order_timeout_time, 12345)
 })
 
@@ -304,4 +304,47 @@ test('desk catalog projects only shop labels and order counts', async () => {
   assert.equal(result.counts.paidCount,23)
   assert.equal(result.counts.commitSuccessNum,0)
   assert(!JSON.stringify(result).includes('private'))
+})
+
+test('desk list group presets keep distinct shipping outcomes and platform flags', async () => {
+  for (const [key, expected, label] of [
+    ['-1', { state:'', isVoided:'-1', isRemoved:'-1', isFree:'-1', isBatch:'-1', orderField:'order_create_time', isSearch:'1' }],
+    ['processed', { state:'processed', applyStatus:'success', isOversea:'0' }],
+    ['allocated_out', { state:'allocated_out', isFree:'0', isBatch:'0', orderField:'order_pay_time', isSearch:'0' }],
+    ['ship_failed', { state:'shipped', commitPlatform:'fail', behindTrack:'0', isFree:'-1', isBatch:'-1', orderField:'order_pay_time', isSearch:'0' }, '发货失败'],
+    ['shipped', { state:'shipped', commitPlatform:'success', behindTrack:'-1', isFree:'-1', isBatch:'-1', orderField:'shipped_time', isSearch:'1' }, '发货成功'],
+    ['risk_control', { state:'risk_control', orderField:'order_create_time', isSearch:'0' }, '风控中'],
+    ['refound', { state:'refound', orderField:'refunded_time', isSearch:'1', isFree:'-1', isBatch:'-1' }, '已退款'],
+    ['voided', { state:'', isVoided:'1', isRemoved:'0', orderField:'id', isSearch:'1' }, '已搁置'],
+  ]) {
+    const filters = { ...defaults, ...groupFilters(key) }
+    const page = await runSearch({code:0,data:{page:{list:[{ id:'23',orderState:expected.state }]}}}, { filters, content:'' }, expected)
+    assert.ok(page.rows, key + ': ' + page.error)
+    if (label) assert.equal(orderStateLabel(page.rows[0]), label)
+    assert.equal(showOrderActions(page.rows[0]), false)
+  }
+  const order = groupFilters('voided')
+  assert(compareRows({id:'220111329261322034'}, {id:'220111329261322035'}, order) < 0)
+})
+
+test('one pager merges accounts across repeated timestamps, direct jumps and a short last page', async () => {
+  const input = ['a','b','c'].map(key => ({ key, page:1, offset:0 }))
+  const data = Object.fromEntries(input.map(({key},i)=>[key,Array.from({length:[123,74,8][i]},(_,n)=>({
+    id:key+n,order_pay_time:500-Math.floor(n*(i+1)/2),
+  }))]))
+  const expected = Object.values(data).flat().sort((a,b)=>b.order_pay_time-a.order_pay_time)
+  for (const pageSize of [20, 50, 100, 200, 300]) {
+    const filters = { ...defaults, pageSize }
+    const read = async (key,page) => {
+      const all = data[key]
+      return {rows:all.slice((page-1)*pageSize,page*pageSize),total:all.length,pageSize,pages:Math.ceil(all.length/pageSize)}
+    }
+    const first = await mergePage(input,filters,read)
+    assert.equal(first.total,205)
+    for (let n = Math.ceil(first.total/pageSize); n >= 1; n--) {
+      const cursors = await locatePage(first.next,filters,read,n)
+      const current = await mergePage(cursors,filters,read)
+      assert.deepEqual(current.hits.map(h=>h.row.id),expected.slice((n-1)*pageSize,n*pageSize).map(r=>r.id))
+    }
+  }
 })
