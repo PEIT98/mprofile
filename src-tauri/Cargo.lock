@@ -2200,8 +2200,9 @@ dependencies = [
 
 [[package]]
 name = "mprofile"
-version = "0.1.49"
+version = "0.1.50"
 dependencies = [
+ "futures-util",
  "log",
  "reqwest",
  "semver",
@@ -2218,6 +2219,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tempfile",
+ "tokio",
  "windows",
 ]
 

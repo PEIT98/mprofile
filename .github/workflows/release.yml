@@ -19,6 +19,8 @@ jobs:
   release:
     if: github.repository == 'PEIT98/mprofile' && github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    env:
+      UPDATE_ONLY: ${{ contains(github.event.head_commit.message || '', '[update-only]') }}
     permissions:
       contents: write
 
@@ -40,18 +42,18 @@ jobs:
         if: ${{ contains(github.event.head_commit.message || '', '[orders-only]') }}
         run: node --test scripts/test-orders.mjs
       - name: Verify Edge display names and account isolation
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (contains(github.event.head_commit.message || '', '[edge-name-only]') || !contains(github.event.head_commit.message || '', '[dxm-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (contains(github.event.head_commit.message || '', '[edge-name-only]') || !contains(github.event.head_commit.message || '', '[dxm-only]'))) }}
         run: node --test scripts/test-edge-display-name.mjs
       - name: Verify Dianxiaomi login response and retry
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[status-only]') && !contains(github.event.head_commit.message || '', '[auto-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[status-only]') && !contains(github.event.head_commit.message || '', '[auto-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-dianxiaomi-login.mjs
       - name: Verify Dianxiaomi status survives closing and restarting
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[auto-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[auto-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-dianxiaomi-status.mjs
       - name: Verify automatic Dianxiaomi session reuse and cleanup
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-dianxiaomi-auto.mjs
-      - if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+      - if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
       - name: Verify label URL and render a synthetic PDF without printing
@@ -63,11 +65,11 @@ jobs:
           if (-not $app.WaitForExit(30000)) { $app.Kill(); throw 'Label check timed out.' }
           if ($app.ExitCode -ne 0) { throw "PDF rendering check failed ($($app.ExitCode))." }
       - name: Verify Edge installed apps are isolated from browser profile windows
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (contains(github.event.head_commit.message || '', '[edge-apps]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (contains(github.event.head_commit.message || '', '[edge-apps]'))) }}
         run: cargo test --release --locked --lib process::tests::edge_installed_app
         working-directory: src-tauri
       - name: Verify app opens on Windows
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         shell: pwsh
         run: |
           $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
@@ -91,7 +93,7 @@ jobs:
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
           }
       - name: Verify Windows profile shortcut
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         shell: pwsh
         run: |
           $env:MPROFILE_SHORTCUT_EXE = (Resolve-Path src-tauri/target/release/mprofile.exe).Path
@@ -110,13 +112,13 @@ jobs:
             throw 'Shortcut does not point to the expected executable and profile.'
           }
       - name: Verify two live Edge profiles
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         env:
           MPROFILE_TEST_LIVE_EDGE: 1
         run: cargo test --release --locked --lib process::tests
         working-directory: src-tauri
       - name: Verify new profile creation and legacy folder recovery
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: cargo test --release --locked --lib commands::creation_tests
         working-directory: src-tauri
       - name: Verify application updater and published installer integrity
@@ -126,11 +128,11 @@ jobs:
         run: cargo test --release --locked --lib update::tests
         working-directory: src-tauri
       - name: Verify monitor and dock geometry
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: cargo test --release --locked --lib dock::tests
         working-directory: src-tauri
       - name: Verify dock attachment, detachment and restart positions
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]')) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]')) }}
         env:
           MPROFILE_DOCK_ONLY: ${{ contains(github.event.head_commit.message || '', '[dock-only]') && '1' || '0' }}
         shell: powershell
@@ -138,7 +140,7 @@ jobs:
           $script = Get-Content scripts/test-edge-dock.ps1 -Raw -Encoding UTF8
           & ([scriptblock]::Create($script))
       - name: Verify automatic upgrade from v0.1.25
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -148,7 +150,7 @@ jobs:
           if (-not $installer) { throw 'Windows installer was not generated.' }
           & ./scripts/test-auto-upgrade.ps1 -Installer $installer.FullName -Version $version
       - name: Verify Dianxiaomi window lifecycle on Windows
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[login-only]') && !contains(github.event.head_commit.message || '', '[status-only]') && !contains(github.event.head_commit.message || '', '[auto-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[login-only]') && !contains(github.event.head_commit.message || '', '[status-only]') && !contains(github.event.head_commit.message || '', '[auto-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         shell: pwsh
         env:
           MPROFILE_TEST_DXM_WINDOW: '1'
@@ -161,7 +163,7 @@ jobs:
           if ($app.ExitCode -ne 0) { throw "Dianxiaomi window lifecycle test failed: $($app.ExitCode)" }
           Write-Host 'Verified open, visible, restore, close, reopen, and native close.'
       - name: Verify automatic hidden window lifecycle on Windows
-        if: ${{ !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
+        if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         shell: pwsh
         env:
           MPROFILE_TEST_DXM_AUTO: '1'
@@ -190,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "按店小秘原始请求修正 11 个分组，支持发货失败、风控中、已退款与已搁置列表。所有账号共用一套分页，支持跳页和调整每页条数。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "更新支持 GitHub 直连和 6 个加速地址。自动模式先尝试直连，5 秒未完成时并行尝试加速源。使用 GitHub 官方发布信息校验安装包大小和 SHA-256。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -203,3 +205,27 @@ jobs:
           }
           if (-not $verified) { throw 'Published installer digest was not validated.' }
           Write-Host "Verified published installer SHA-256: $expected"
+
+      - name: Check public download mirrors against the published installer
+        if: env.UPDATE_ONLY == 'true'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          $url = "https://github.com/PEIT98/mprofile/releases/download/v$version-zh/$($installer.Name)"
+          $expected = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          $tmp = Join-Path $env:RUNNER_TEMP 'mprofile-mirror-check.part'
+          foreach ($domain in @('gh-proxy.org', 'ghfast.top', 'ghproxy.net', 'gh-proxy.com', 'gh.acmsz.top', 'git.yylx.win')) {
+            try {
+              curl.exe -fsS --connect-timeout 6 --max-time 16 --max-filesize $installer.Length --output $tmp "https://$domain/$url"
+              if ($LASTEXITCODE -eq 0 -and (Get-FileHash -LiteralPath $tmp -Algorithm SHA256).Hash -eq $expected) {
+                Write-Host "MIRROR_OK $domain"
+              } else {
+                Write-Host "MIRROR_UNVERIFIED $domain"
+              }
+            } finally {
+              Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            }
+          }
+          exit 0

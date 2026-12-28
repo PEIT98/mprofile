@@ -130,6 +130,17 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
               <input type="checkbox" checked={update.autoCheck} disabled={update.installing}
                 onChange={e => { try { update.setAutoCheck(e.target.checked) } catch { /* local storage unavailable */ } }}/>
             </label>
+            <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              更新下载线路
+              <select value={update.route} disabled={update.installing || update.checking}
+                className="max-w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-800"
+                onChange={e => update.chooseRoute(e.target.value)}>
+                {Object.entries(update.routes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+            {update.route === 'auto' && <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">
+              优先直连 GitHub，5 秒未完成或直连失败时依次尝试加速源。使用最先通过校验的安装包。
+            </p>}
             {update.available && (
               <div className="rounded-lg bg-blue-50 p-3 dark:bg-blue-950/60">
                 <p className="font-semibold text-blue-800 dark:text-blue-300">可更新到 v{update.available.version}</p>
@@ -144,12 +155,17 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
               {update.available && <button className="primary-button" disabled={update.checking || update.installing}
                 onClick={() => void update.install()}>{update.installing ? '下载更新中…' : '立即更新'}</button>}
             </div>
-            {update.installing && update.progress && (
-              <div><progress className="h-2 w-full" value={update.progress.downloaded} max={update.progress.total}/>
-                <p className="mt-1 text-xs text-gray-500">{Math.floor(update.progress.downloaded * 100 / Math.max(1, update.progress.total))}%</p></div>
-            )}
+            {update.installing && Object.values(update.progress).map(item => (
+              <div className="text-xs" key={item.source}>
+                <div className="flex justify-between gap-2">
+                  <span>{item.source}</span>
+                  <span>{item.failed ? '该线路未成功' : Math.floor(item.downloaded * 100 / Math.max(1, item.total)) + '%'}</span>
+                </div>
+                {!item.failed && <progress className="mt-1 h-2 w-full" value={item.downloaded} max={item.total}/>}
+              </div>
+            ))}
             {update.status && <p role="status" className="break-words text-sm text-gray-600 dark:text-gray-300">{update.status}</p>}
-            <p className="text-xs text-gray-500">通过 GitHub 官方发布页下载，并在安装前校验安装包的 SHA-256。升级时保留原设置和浏览器窗口。</p>
+            <p className="text-xs text-gray-500">加速源由第三方提供，仅用于下载公开安装包。版本和 SHA-256 均从 GitHub 官方获取，大小或校验值不符时不会安装。</p>
           </div>
         </section>
 
