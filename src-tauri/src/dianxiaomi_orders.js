@@ -1,18 +1,28 @@
 // Executes inside one store's webview. Only project fields used by the order UI.
 (async () => {
   if (location.origin !== 'https://www.dianxiaomi.com') return;
-  const { accountKey, requestId, searchType, orderSearchType, content, pageNo } = __MPROFILE_QUERY__;
+  const { accountKey, requestId, searchType, orderSearchType, content, pageNo, filters } = __MPROFILE_QUERY__;
   // The site's remark search spans voided and removed packages as well as active ones.
-  const byRemark = searchType === 'sellerComment';
+  const browsing = filters?.mode === 'list';
+  const byRemark = !browsing && searchType === 'sellerComment';
   const pageSize = byRemark ? 100 : 300;
   const scope = byRemark ? '-1' : '0';
-  const body = new URLSearchParams({
-    pageNo: String(pageNo), pageSize: String(pageSize), state: '', shopId: '-1', history: '',
+  const body = new URLSearchParams(browsing ? {
+    pageNo: String(pageNo), pageSize: String(pageSize), shopId: filters.shopId, state: filters.state,
+    platform: '', isSearch: filters.ascending ? '1' : '0', searchType: 'orderId', authId: '-1',
+    startTime: filters.startTime, endTime: filters.endTime, country: filters.country, orderField: filters.orderField,
+    isVoided: '0', isRemoved: '0', ruleId: '-1', sysRule: '', applyType: '', applyStatus: '',
+    printJh: '-1', printMd: '-1', commitPlatform: '', productStatus: '', jhComment: '-1',
+    storageId: '0', isOversea: '-1', isFree: '0', isBatch: '0', history: '', custom: '-1',
+    timeOut: '0', refundStatus: '0', buyerAccount: '', forbiddenStatus: '-1', forbiddenReason: '0',
+    behindTrack: '-1', orderId: '', axios_cancelToken: 'true',
+  } : {
+    pageNo: String(pageNo), pageSize: String(pageSize), state: '', shopId: filters?.shopId || '-1', history: '',
     searchType, content, isVoided: scope, isRemoved: scope, commitPlatform: '', platform: '',
     isGreen: '0', isYellow: '0', isOrange: '0', isRed: '0', isViolet: '0', isBlue: '0',
     cornflowerBlue: '0', pink: '0', teal: '0', turquoise: '0', unmarked: '0',
-    isSearch: byRemark ? '1' : '0', isFree: scope, isBatch: scope, isOversea: '-1', forbiddenStatus: '-1',
-    forbiddenReason: '0', orderField: byRemark ? 'order_create_time' : 'order_pay_time', behindTrack: '-1', storageId: '0',
+    isSearch: filters ? (filters.ascending ? '1' : '0') : byRemark ? '1' : '0', isFree: scope, isBatch: scope, isOversea: '-1', forbiddenStatus: '-1',
+    forbiddenReason: '0', orderField: filters?.orderField || (byRemark ? 'order_create_time' : 'order_pay_time'), behindTrack: '-1', storageId: '0',
     timeOut: '0', orderSearchType, axios_cancelToken: 'true',
   });
   const list = items => Array.isArray(items) ? items.filter(v => v && typeof v === 'object') : [];
@@ -89,6 +99,9 @@
       authId, packageId: target, hasParent: target === packageId,
       state: str(row.orderState), voided: Number(row.isVoided) === 1, removed: Number(row.isRemoved) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),
+      shopId: str(row.shopId), countryCode: str(row.buyerCountry),
+      order_create_time: Number(row.orderCreateTime) || 0, order_pay_time: Number(row.orderPayTime) || 0,
+      order_timeout_time: Number(row.orderTimeoutTime) || 0,
       orderAmount: str(row.orderAmount), orderUnit: str(row.orderUnit),
       shop: str(row.shopPlatform), orderId: str(row.orderId), number: str(row.packageNumber), products, comments };
   }
@@ -96,7 +109,7 @@
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
   try {
-    const response = await fetch('/api/package/searchPackage.json', {
+    const response = await fetch(browsing ? '/api/package/list.json' : '/api/package/searchPackage.json', {
       method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'manual',
       headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       body, signal: controller.signal,

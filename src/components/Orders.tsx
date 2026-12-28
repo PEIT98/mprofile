@@ -3,19 +3,21 @@ import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
-import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, markShipped, type Search, type Row, type Page } from '../lib/orderSearch'
+import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, type Search, type Row } from '../lib/orderSearch'
 import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
-import { queryOrders, savePicking } from '../lib/queryOrders'
+import { dateRange, defaults, groups, initialSearch, mergePage, sorts, summaries, type Catalog, type Batch, type Cursor, type OrderRequest, type Sort, type State } from '../lib/orderDesk'
+import { queryCatalog, queryOrders, savePicking } from '../lib/queryOrders'
 
 type Props = {
+  active: boolean
   profiles: ProfileWithStatus[]
   org: Organization
   acquire: (key: string) => Promise<() => void>
   goHome: () => void
 }
-type Result = { key: string; query: Search; page: number; busy: boolean; error?: string; data?: Page; selected?: ReadonlySet<number> }
+
 const errorText = (e: unknown) => e instanceof Error ? e.message : String(e)
 
 export function ParcelIcon() {
@@ -26,11 +28,11 @@ export function ParcelIcon() {
 
 type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
-  index: number; selected: boolean
+  accountName: string; index: number; selected: boolean
   onSelect: (key: string, index: number, checked: boolean) => void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, index, selected, onSelect, onShipped }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, accountName, index, selected, onSelect, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const saved = useRef(draft)
   const live = useRef(draft)
@@ -102,6 +104,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, inde
         {row.number && <span className="package-id">包裹 {row.number}</span>}
       </div>
       <div className="shipping-line">
+        <span className="source-account" title={'来源账号 · ' + accountName}>{accountName}</span>
         <b>{row.country || '国家未知'}</b>
         <span>{row.shipping || '未选物流方式'}</span>
         <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
@@ -182,150 +185,312 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, inde
   </article>
 })
 
-export function Orders({ profiles, org, acquire, goHome }: Props) {
+
+const storageKey = 'mprofile.orders.disabled.v1'
+function disabledAccounts(): string[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey) || '[]')
+    return Array.isArray(data) ? data.filter(v => typeof v === 'string') : []
+  } catch { return [] }
+}
+
+const codes = ('US CA GB FR DE RU BR AU JP ES IT NL SE IL CH UA PL MX BE NO AT DK NZ IE PT FI GR CZ HU RO BG HR CY EE LV LT LU MT SK SI IS RS TR ZA CL AR CO PE UY EC AE SA QA KW EG MA IN PK BD LK ID PH SG MY VN TH KR HK TW CN MO KH KZ NG KE BH OM JO CR PA DO PR AD AF AG AI AL AM AO AQ AS AT AW AX AZ BA BB BF BI BJ BL BM BN BO BQ BS BT BV BW BY BZ CC CD CF CG CI CK CM CV CW CX DJ DM DZ EH ER ET FJ FK FM FO GA GD GE GF GG GH GI GL GM GN GP GQ GS GT GU GW GY HM HN HT IM IO IQ IR IS JE JM KG KI KM KN KP KY LA LB LC LI LR LS LY MC MD ME MF MG MH MK ML MM MN MP MQ MR MS MU MV MW MZ NA NC NE NF NI NP NR NU PF PG PM PN PS PT PW PY QA RE RS RW SB SC SD SH SI SJ SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TJ TK TL TM TN TO TT TV TW TZ UG UM UZ VA VC VE VG VI VN VU WF WS XK YE YT ZA ZM ZW').split(' ')
+const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' })
+const countryOptions = [...new Set(codes)].map(code => ({ code, label: names.of(code) || code }))
+const emptyCatalog: Catalog = { account: '', shops: [], counts: {}, warnings: [] }
+type View = { request: OrderRequest; owner: string }
+const start: View = { request: { ...initialSearch, filters: defaults }, owner: '' }
+
+export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const accounts = profiles.filter(p => org.accounts[profileKey(p)]?.dianxiaomi)
-  const name = (p: ProfileWithStatus) => displayNameFor(p, org.accounts[profileKey(p)])
-  const [scope, setScope] = useState('')
-  const [query, setQuery] = useState<Search>({ content: '', searchType: 'sellerComment', orderSearchType: '0' })
-  const [results, setResults] = useState<Result[]>([])
+  const [disabled, setDisabled] = useState(disabledAccounts)
+  const enabled = accounts.filter(p => !disabled.includes(profileKey(p)))
+  const byKey = new Map(enabled.map(p => [profileKey(p), p]))
+  const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
+  const [loadingMeta, setLoadingMeta] = useState(false)
+  const [view, setView] = useState<View>(start)
+  const [query, setQuery] = useState<Search>(initialSearch)
+  const [expanded, setExpanded] = useState(false)
+  const [shopText, setShopText] = useState('')
+  const [batch, setBatch] = useState<Batch>()
+  const [history, setHistory] = useState<Cursor[][]>([])
+  const [selected, setSelected] = useState(new Set<number>())
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const pending = useRef(new Set<string>())
-  function canLeave() {
+  const version = useRef(0)
+  const metaVersion = useRef(0)
+  const started = useRef('')
+  const top = useRef<HTMLDivElement>(null)
+  const { filters } = view.request
+  const searching = filters.mode === 'search'
+  const name = (p: ProfileWithStatus) => displayNameFor(p, org.accounts[profileKey(p)])
+  const title = (key: string) => catalogs[key]?.account || (byKey.has(key) ? name(byKey.get(key)!) : key)
+  const shops = enabled.flatMap(p => {
+    const key = profileKey(p)
+    return (catalogs[key]?.shops || []).map(shop => ({ ...shop, key }))
+  })
+  const chosen = shops.find(shop => shop.key === view.owner && shop.id === filters.shopId)
+  const matches = shops.filter(s => [s.name, s.id, s.platform, title(s.key)].join(' ').toLowerCase().includes(shopText.trim().toLowerCase()))
+  const shopList = expanded || shopText ? matches : matches.slice(0, 8)
+  if (chosen && !shopText && !shopList.includes(chosen)) shopList.unshift(chosen)
+  const hits = batch?.hits || []
+  const canLeave = () => {
     if (!pending.current.size) return true
     document.querySelector('.compact-order[data-pending], .label-operation[data-pending]')?.scrollIntoView({ block: 'center' })
+    setError('请等待操作完成，或处理未保存的备注')
     return false
   }
-  const active = accounts.some(p => profileKey(p) === scope) ? scope : ''
-  const busy = results.some(r => r.busy)
-  const accountKeys = new Set(accounts.map(profileKey))
-  const visible = results.filter(item => accountKeys.has(item.key))
-  const count = visible.reduce((n, item) => n + (item.data?.rows.length ?? 0), 0)
-  const selectedCount = visible.reduce((n, item) => n + (item.selected?.size ?? 0), 0)
-  const selectOne = useCallback((key: string, index: number, checked: boolean) => {
-    setResults(current => current.map(item => {
-      if (item.key !== key || !item.data?.rows[index]) return item
-      const selected = new Set(item.selected)
-      if (checked) selected.add(index)
-      else selected.delete(index)
-      return { ...item, selected }
-    }))
-  }, [])
-  function selectAll(checked: boolean) {
-    setResults(current => current.map(item => ({
-      ...item,
-      selected: checked && item.data && accountKeys.has(item.key) ? new Set(item.data.rows.keys()) : undefined,
-    })))
+  async function usingAccount<T>(key: string, read: (profile: ProfileWithStatus) => Promise<T>) {
+    const profile = byKey.get(key)
+    if (!profile) throw Error('账号未启用')
+    const release = await acquire(key)
+    try { return await read(profile) } finally { release() }
   }
-  const orderIds = query.searchType === 'orderId'
-  const limit = modes[query.orderSearchType].limit
-
-  async function load(profile: ProfileWithStatus, item: Result, page: number) {
-    const update = (next: Result) => setResults(old => old.map(r => r.key === item.key ? next : r))
-    // Selection indexes belong only to this account's current page.
-    update({ key: item.key, query: item.query, busy: true, page })
+  async function refreshMeta() {
+    const id = ++metaVersion.current
+    setLoadingMeta(true)
+    await Promise.all(enabled.map(async p => {
+      const key = profileKey(p)
+      let data: Catalog
+      try { data = await usingAccount(key, queryCatalog) }
+      catch (e) { data = { ...emptyCatalog, warnings: [errorText(e)] } }
+      if (metaVersion.current === id) setCatalogs(old => ({ ...old, [key]: data }))
+    }))
+    if (metaVersion.current === id) setLoadingMeta(false)
+  }
+  async function run(next: View, cursors?: Cursor[], trail: Cursor[][] = []) {
+    if (!canLeave()) return
+    const id = ++version.current
+    setError(''); setSelected(new Set()); setBatch(undefined); setView(next)
+    const sources: Cursor[] = cursors || [...byKey.keys()].filter(key => !next.owner || next.owner === key)
+      .map(key => ({ key, page: 1, offset: 0 }))
+    if (!sources.length) { setHistory([]); setBusy(false); return }
+    setBusy(true)
+    setHistory([...trail, sources.map(({key, page, offset, done, total}) => ({ key, page, offset, done, total }))])
+    if (cursors) top.current?.scrollIntoView({ block: 'start' })
     try {
-      const release = await acquire(item.key)
-      try {
-        const data = await queryOrders(profile, item.query, page)
-        update({ key: item.key, query: item.query, busy: false, data, page })
-      } finally { release() }
+      const result = await mergePage(sources, next.request.filters, (key, page) =>
+        usingAccount(key, p => queryOrders(p, next.request, page)))
+      if (version.current === id) setBatch(result)
     } catch (e) {
-      update({ key: item.key, query: item.query, busy: false, error: errorText(e), page })
+      if (version.current === id) setError(errorText(e))
+    } finally {
+      if (version.current === id) setBusy(false)
     }
   }
-  const shipped = useCallback((key: string, packageId: string) => {
-    setResults(current => current.map(item => item.key === key && item.data
-      ? { ...item, data: markShipped(item.data, packageId) }
-      : item))
-  }, [])
+  const signature = JSON.stringify([...byKey.keys()].sort())
+  useEffect(() => {
+    if (!active || signature === started.current || !canLeave()) return
+    started.current = signature
+    const keep = !view.owner || byKey.has(view.owner)
+    void refreshMeta()
+    void run(keep ? view : { owner: '', request: { ...view.request, filters: { ...filters, shopId: '-1' } } })
+  }, [active, signature])
+  function toggle(key: string) {
+    if (!canLeave()) return
+    const next = disabled.includes(key) ? disabled.filter(k => k !== key) : [...disabled, key]
+    try { localStorage.setItem(storageKey, JSON.stringify(next)) } catch { setError('无法保存账号开关'); return }
+    setDisabled(next)
+  }
+  function change(patch: Partial<typeof filters>, owner = view.owner) {
+    void run({ owner, request: { ...view.request, filters: { ...filters, ...patch } } })
+  }
+  function group(state: State) {
+    change({ mode: 'list', state, ...dateRange(state) })
+  }
   function submit() {
-    if (busy || !accounts.length || !canLeave()) return
+    if (busy || !enabled.length) return
     try {
+      if (!query.content.trim()) { group(filters.state); return }
       const search = prepare(query)
-      setError('')
-      const targets = accounts.filter(p => !active || profileKey(p) === active)
-      const items = targets.map(p => ({ key: profileKey(p), query: search, page: 1, busy: true }))
-      setResults(items)
-      targets.forEach((p, i) => { void load(p, items[i], 1) })
+      void run({ owner: view.owner, request: { ...search, filters: { ...filters, mode: 'search' } } })
     } catch (e) { setError(errorText(e)) }
   }
-  return <main className="orders">
-    <form className="order-form" onSubmit={e => { e.preventDefault(); submit() }}>
-      <div className="order-heading">
-        <h2>店小秘订单</h2>
-        <select aria-label="店小秘账号" value={active} disabled={busy || !accounts.length} onChange={e => { if (!canLeave()) return; setScope(e.target.value); setResults([]); setError('') }}>
-          <option value="">全部账号（{accounts.length}）</option>
-          {accounts.map(p => <option key={profileKey(p)} value={profileKey(p)}>{name(p)} · {p.browser}</option>)}
-        </select>
-      </div>
-      <div className="order-controls">
-        <select aria-label="搜索方式" value={query.searchType} onChange={e => {
-          setQuery({ ...query, searchType: e.target.value as Search['searchType'] }); setError('')
-        }}>{Object.entries(fields).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-        <input type="search" autoComplete="off" aria-label="搜索内容" value={query.content}
-          onChange={e => { setQuery({ ...query, content: e.target.value }); setError('') }}
-          onPaste={e => {
-            const value = e.clipboardData.getData('text')
-            if (orderIds && /[\r\n]/.test(value)) {
-              e.preventDefault()
-              const el = e.currentTarget
-              setQuery({ ...query, content: el.value.slice(0, el.selectionStart ?? 0) + value.replace(/[\r\n]+/g, ' ') + el.value.slice(el.selectionEnd ?? el.value.length) })
-              setError('')
-            }
-          }}
-          placeholder={'请输入' + fields[query.searchType]}/>
-        <select aria-label="匹配方式" value={query.orderSearchType} onChange={e => {
-          setQuery({ ...query, orderSearchType: e.target.value as Search['orderSearchType'] }); setError('')
-        }}>{(['1','0','2'] as const).map(id => <option key={id} value={id}>{modes[id].label}</option>)}</select>
-        <button type="submit" className="primary-button" disabled={busy || !accounts.length}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-          {busy ? '查询中' : '搜索'}
+  function count(field: string) {
+    const values = enabled.map(p => catalogs[profileKey(p)]?.counts[field])
+    if (!values.length || values.some(n => n == null)) return '—'
+    return values.reduce((sum, n) => sum + n, 0).toLocaleString('zh-CN')
+  }
+  const selectOne = useCallback((_key: string, index: number, checked: boolean) => {
+    setSelected(old => {
+      const next = new Set(old)
+      if (checked) next.add(index)
+      else next.delete(index)
+      return next
+    })
+  }, [])
+  const shipped = useCallback((key: string, packageId: string) => {
+    setBatch(old => old && ({ ...old, hits: old.hits.map(hit =>
+      hit.key === key && hit.row.packageId === packageId && showOrderActions(hit.row)
+        ? { key, row: { ...hit.row, state: 'shipped' } } : hit) }))
+    setCatalogs(old => {
+      const catalog = old[key]
+      if (!catalog) return old
+      const counts = { ...catalog.counts }
+      if (counts.allocatedHasCount > 0) counts.allocatedHasCount--
+      if (counts.commitSuccessNum != null) counts.commitSuccessNum++
+      return { ...old, [key]: { ...catalog, counts } }
+    })
+  }, [])
+  const selectedGroup = groups.find(g => g[0] === filters.state)?.[1]
+  const pager = batch && (batch.more || history.length > 1) && <div className="order-pages">
+    <button disabled={busy || history.length < 2} onClick={() => void run(view, history[history.length - 2], history.slice(0, -2))}>上一页</button>
+    第 {history.length} 页
+    <button disabled={busy || !batch.more} onClick={() => void run(view, batch.next, history)}>下一页</button>
+  </div>
+  const searchHelp = query.searchType === 'orderId' ? '逗号或空格分隔，最多 ' + modes[query.orderSearchType].limit + ' 个订单号' : '输入' + fields[query.searchType] + '，跨分组搜索'
+  if (!accounts.length) return <main className="orders orders-empty">
+    <div><ParcelIcon/></div><h3>还没有启用店小秘账号</h3>
+    <p>在配置的「⋮」菜单中打开「分组 / 图标 / 颜色」，勾选「店小秘账号」并登录。</p>
+    <button className="toolbar-button" onClick={goHome}>去配置</button>
+  </main>
+  return <main className="orders order-desk">
+    <aside className="desk-sidebar" aria-label="订单分组">
+      <div className="desk-side-title"><ParcelIcon/>订单分组</div>
+      {groups.map(([key, label, field]) => <div key={key}>
+        {key === 'processed' && <h3>运单号申请</h3>}
+        {key === 'allocated_has' && <h3>待打单</h3>}
+        {key === 'shipped_time' && <h3>已交运</h3>}
+        <button aria-pressed={!searching && filters.state === key} disabled={!enabled.length || busy}
+          onClick={() => group(key)} title={field ? '已启用账号的分组总数，不受店铺和日期筛选影响' : '最近 90 天'}>
+          {label}{field && <span>{count(field)}</span>}
         </button>
-      </div>
-      {orderIds && <small>多个订单号用逗号、空格或换行隔开，最多支持 {limit} 个</small>}
-      {error && <p role="alert">{error}</p>}
-    </form>
-    {!accounts.length || !results.length ? <div className="orders-empty">
-      <div><ParcelIcon/></div>
-      {accounts.length ? <><h3>输入关键词查询订单</h3><p>已选择{active ? ' 1 个' : '全部 ' + accounts.length + ' 个'}店小秘账号，按 Enter 搜索</p></>
-        : <><h3>还没有启用店小秘账号</h3><p>在配置的「⋮」菜单中打开「分组 / 图标 / 颜色」，勾选「店小秘账号」并登录。</p>
-          <button className="toolbar-button" onClick={goHome}>去配置</button></>}
-    </div> : <section aria-live="polite" className="order-results">
-      <div className="result-summary">
-        <label className="select-orders" title="选择本次查询各账号当前页显示的订单">
-          <input type="checkbox" disabled={busy || !count} checked={count > 0 && selectedCount === count}
-            ref={el => { if (el) el.indeterminate = selectedCount > 0 && selectedCount < count }}
-            onChange={e => selectAll(e.currentTarget.checked)}/>
-          全选 <span>已选 {selectedCount} / {count}</span>
-        </label>
-        <span>{fields[results[0].query.searchType]} · {modes[results[0].query.orderSearchType].label}　{results[0].query.content}</span>
-        <button disabled={busy} onClick={() => { if (!canLeave()) return; setResults([]); setQuery({ ...query, content: '' }); setError('') }}>清空结果</button>
-      </div>
-      {results.map(item => {
-        const profile = accounts.find(p => profileKey(p) === item.key)
-        if (!profile) return null
-        const page = item.data
-        return <section key={item.key} className="account-results">
-          <div className="account-heading">
-            <ProfileButton profile={profile} name={name(profile)}/>
-            <h2>{name(profile)}</h2>
-            {item.busy ? <span>正在查询…</span> : page && <span>共 {page.total} 条</span>}
-            {page && page.pages > 1 && <div className="order-pages">
-              <button disabled={item.busy || item.page <= 1} onClick={() => { if (canLeave()) void load(profile, item, item.page - 1) }}>上一页</button>
-              {item.page} / {page.pages}
-              <button disabled={item.busy || item.page >= page.pages} onClick={() => { if (canLeave()) void load(profile, item, item.page + 1) }}>下一页</button>
-            </div>}
+      </div>)}
+      <h3>其他统计</h3>
+      {summaries.map(([label, field]) => <div className="desk-stat" key={field}>{label}<span>{count(field)}</span></div>)}
+      <p>数量按启用账号汇总</p>
+    </aside>
+    <div className="desk-main" ref={top}>
+      <section className="desk-panel">
+        <div className="desk-head">
+          <h2>店小秘订单</h2><small>已启用 {enabled.length} / {accounts.length}</small>
+          <div className="desk-accounts">
+            {accounts.map(p => {
+              const key = profileKey(p), on = byKey.has(key), account = catalogs[key]?.account
+              return <div className="desk-account" key={key} data-on={on}>
+                <ProfileButton profile={p} name={name(p)}/>
+                <button role="switch" aria-checked={on} onClick={() => toggle(key)}
+                  title={name(p) + ' · ' + (account || p.browser) + (on ? ' · 停用订单查询' : ' · 启用订单查询')}>
+                  <span>{name(p)}</span><i/>
+                </button>
+              </div>
+            })}
           </div>
-          {item.error && <div className="order-error"><p role="alert">{item.error}</p>
-            <button onClick={() => void load(profile, item, item.page)}>重试</button>
-            <button onClick={() => { void openDianxiaomi(profile.browser, profile.id, name(profile)).catch(e => setError(errorText(e))) }}>打开店小秘</button></div>}
-          {!item.busy && page && (page.rows.length
-            ? page.rows.map((row, i) => <OrderCard key={item.page + ':' + i + ':' + row.packageId}
-                row={row} profile={profile} acquire={acquire} pending={pending.current} onShipped={shipped}
-                index={i} selected={!!item.selected?.has(i)} onSelect={selectOne}/>)
-            : <p className="empty-page">未找到匹配的订单</p>)}
-        </section>
-      })}
-    </section>}
+          <button className="desk-refresh" disabled={busy || loadingMeta || !enabled.length}
+            onClick={() => { if (canLeave()) { void refreshMeta(); void run(view) } }}>
+            {loadingMeta ? '同步中…' : '刷新'}
+          </button>
+        </div>
+        {enabled.map(p => {
+          const key = profileKey(p), messages = catalogs[key]?.warnings
+          return messages?.length ? <div key={key} className="desk-warning">
+            {name(p)} · {messages.join('，')} <button onClick={() => void refreshMeta()} disabled={loadingMeta}>重试</button>
+            <button onClick={() => void openDianxiaomi(p.browser, p.id, name(p)).catch(e => setError(errorText(e)))}>打开店小秘</button>
+          </div> : null
+        })}
+        {!!enabled.length && <>
+          <div className="desk-row">
+            <h3>店铺</h3>
+            <div className="desk-options shops">
+              <button aria-pressed={!view.owner} disabled={busy} onClick={() => { setShopText(''); change({ shopId: '-1' }, '') }}>全部</button>
+              {shopList.map(shop => <button key={shop.key + '/' + shop.id} disabled={busy}
+                aria-pressed={chosen === shop} title={[title(shop.key), shop.name, shop.platform, shop.id].join(' · ')}
+                onClick={() => { setShopText(''); change({shopId: shop.id}, shop.key) }}>
+                <small>{title(shop.key)}</small>{shop.name}
+              </button>)}
+              {!matches.length && <small>{loadingMeta ? '加载店铺中…' : shopText ? '未找到匹配店铺' : '暂无店铺'}</small>}
+            </div>
+            <div className="desk-more">
+              <input type="search" aria-label="筛选店铺" placeholder="查找店铺" value={shopText} onChange={e => setShopText(e.target.value)}/>
+              {shops.length > 8 && !shopText && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '展开 ' + shops.length + ' 家'}</button>}
+            </div>
+          </div>
+          {!searching && <div className="desk-row">
+            <h3>国家</h3>
+            <div className="desk-options">
+              <button disabled={busy} aria-pressed={!filters.country} onClick={() => change({ country: '' })}>全部</button>
+              {countryOptions.slice(0, 12).map(({code, label}) => <button key={code} disabled={busy}
+                aria-pressed={filters.country === code} onClick={() => change({ country: code })}>{label}</button>)}
+              <select aria-label="更多国家和地区" value={filters.country} disabled={busy} onChange={e => change({ country: e.target.value })}>
+                <option value="">更多国家</option>
+                {countryOptions.map(({code, label}) => <option key={code} value={code}>{label} · {code}</option>)}
+              </select>
+            </div>
+          </div>}
+          <div className="desk-row">
+            <h3>排序</h3><div className="desk-options">
+              {(Object.keys(sorts) as Sort[]).map(field => {
+                const on = filters.orderField === field
+                return <button key={field} disabled={busy} aria-pressed={on} title="再次点击切换升降序"
+                  onClick={() => change({ orderField: field, ascending: on ? !filters.ascending : field === 'sku' || field === 'order_timeout_time' })}>
+                  {sorts[field]} {on && (filters.ascending ? '↑' : '↓')}
+                </button>
+              })}
+              {!searching && filters.startTime && <small className="desk-dates">近 90 天　{filters.startTime} 至 {filters.endTime}</small>}
+            </div>
+          </div>
+          <form className="desk-row desk-search" onSubmit={e => { e.preventDefault(); submit() }}>
+            <h3>搜索</h3>
+            <div className="order-controls">
+              <select aria-label="搜索方式" value={query.searchType} onChange={e => setQuery({ ...query, searchType: e.target.value as Search['searchType'] })}>
+                {Object.entries(fields).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+              <input type="search" autoComplete="off" aria-label="搜索内容" value={query.content}
+                onChange={e => { setQuery({ ...query, content: e.target.value }); setError('') }}
+                onPaste={e => {
+                  const value = e.clipboardData.getData('text')
+                  if (query.searchType === 'orderId' && /[\r\n]/.test(value)) {
+                    e.preventDefault()
+                    const el = e.currentTarget
+                    setQuery({ ...query, content: el.value.slice(0, el.selectionStart ?? 0) + value.replace(/[\r\n]+/g, ' ') + el.value.slice(el.selectionEnd ?? el.value.length) })
+                  }
+                }} placeholder={searchHelp}/>
+              <select aria-label="匹配方式" value={query.orderSearchType} onChange={e => setQuery({ ...query, orderSearchType: e.target.value as Search['orderSearchType'] })}>
+                {(['1','0','2'] as const).map(id => <option key={id} value={id}>{modes[id].label}</option>)}
+              </select>
+              <button type="submit" className="primary-button" disabled={busy}>{busy ? '查询中' : '搜索'}</button>
+            </div>
+            <button type="button" className="desk-reset" disabled={busy} onClick={() => {
+              if (!canLeave()) return
+              setQuery(initialSearch); setShopText(''); setExpanded(false); void run(start)
+            }}>重置</button>
+          </form>
+        </>}
+      </section>
+      {error && <p role="alert" className="desk-warning">{error}</p>}
+      {!enabled.length ? <p className="empty-page">请打开上方账号开关，选择参与查询的账号。</p> :
+        <section className="order-results" aria-busy={busy}>
+          <div className="result-summary">
+            <label className="select-orders" title="选择当前页的全部订单">
+              <input type="checkbox" disabled={busy || !hits.length} checked={hits.length > 0 && selected.size === hits.length}
+                ref={el => { if (el) el.indeterminate = !!selected.size && selected.size < hits.length }}
+                onChange={e => setSelected(e.currentTarget.checked ? new Set(hits.keys()) : new Set())}/>
+              全选 <span>已选 {selected.size} / {hits.length}</span>
+            </label>
+            <span>{searching ? fields[view.request.searchType] + ' · ' + view.request.content : selectedGroup}
+              {batch && '　' + (batch.errors.length ? '已获取 ' : '共 ') + batch.total.toLocaleString('zh-CN') + ' 条'}</span>
+            {searching && <button disabled={busy} onClick={() => { setQuery(initialSearch); group(filters.state) }}>返回分组</button>}
+            {pager}
+          </div>
+          {batch?.errors.map(({key, message}) => {
+            const p = byKey.get(key)
+            return p && <div className="order-error" key={key}>
+              <p role="alert">{name(p)} · {message}</p>
+              <button onClick={() => void run(view)}>重新查询</button>
+              <button onClick={() => void openDianxiaomi(p.browser, p.id, name(p)).catch(e => setError(errorText(e)))}>打开店小秘</button>
+            </div>
+          })}
+          {busy && <p className="empty-page" role="status">正在查询{view.owner ? title(view.owner) : enabled.length + ' 个账号'}的订单…</p>}
+          {batch && !hits.length && !batch.errors.length && <p className="empty-page">未找到匹配的订单</p>}
+          {hits.map(({key, row}, i) => {
+            const profile = byKey.get(key)
+            return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
+              accountName={title(key)} acquire={acquire} pending={pending.current} onShipped={shipped}
+              index={i} selected={selected.has(i)} onSelect={selectOne}/>
+          })}
+          {pager && <div className="desk-footer">{pager}</div>}
+        </section>}
+    </div>
   </main>
 }

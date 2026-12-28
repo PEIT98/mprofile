@@ -239,7 +239,7 @@ function App() {
       {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
 
       <div hidden={currentPage !== 'orders'}>
-        <Orders profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/>
+        <Orders active={ordersOpen} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/>
       </div>
       {currentPage === 'home' && <main className="profile-area space-y-3">
         <div className="profile-title">

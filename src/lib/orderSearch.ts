@@ -39,6 +39,8 @@ export type Remark = {
   content: string; color: string; operator: string; time: number; picking: boolean; orderId: string
 }
 export type Row = {
+  order_create_time: number; order_pay_time: number; order_timeout_time: number
+  countryCode: string; shopId: string
   orderAmount: string; orderUnit: string
   submitted: boolean; authId: string
   childCount: number; times: { label: string; time: string }[]

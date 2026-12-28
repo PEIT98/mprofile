@@ -29,10 +29,11 @@ export async function runSearch(json, options = {}, expected = {}) {
       result = payload
     } } } },
     fetch: async (url, { body, method, credentials }) => {
-      assert.equal(url, '/api/package/searchPackage.json')
+      const browsing = query.filters?.mode === 'list'
+      assert.equal(url, browsing ? '/api/package/list.json' : '/api/package/searchPackage.json')
       assert.equal(method, 'POST')
       assert.equal(credentials, 'include')
-      for (const [key, value] of Object.entries({pageSize:'300',pageNo:'2',content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1', ...expected})) {
+      for (const [key, value] of Object.entries({pageSize:'300',pageNo:'2',...(!browsing && {content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1'}), ...expected})) {
         assert.equal(body.get(key), value)
       }
       return { ok: true, text: async () => JSON.stringify(json) }
@@ -245,4 +246,62 @@ test('shipGoods posts one packageId, accepts code 0 with null data, never retrie
     assert.equal(reply.shipped,shipped)
     assert.equal(reply.uncertain,uncertain)
   }
+})
+
+import { dateRange, defaults, mergePage } from '../src/lib/orderDesk.ts'
+
+test('desk list forwards group, country, sort, shop and inclusive date boundaries', async () => {
+  const today = new Date(2026, 11, 28)
+  const dates = { startTime: '2026-09-30', endTime: '2026-12-28' }
+  assert.deepEqual(dateRange('-1', today), dates)
+  assert.deepEqual(dateRange('shipped_time', today), dates)
+  assert.deepEqual(dateRange('paid', today), { startTime: '', endTime: '' })
+  const filters = { ...defaults, ...dates, state:'shipped_time', country:'CA', shopId:'111', ascending:true, orderField:'order_timeout_time' }
+  const result = await runSearch({ code: 0, data: {page:{list:[{id: '100', orderTimeoutTime:12345}]}} }, { filters, content:'' },
+    { ...dates, country:'CA', state:'shipped_time', shopId:'111', isSearch:'1', orderField:'order_timeout_time', orderId:'', authId:'-1' })
+  assert.equal(result.rows[0].order_timeout_time, 12345)
+})
+
+test('desk merges three independent cursors across pages and retains each account', async () => {
+  const keys = ['a','b','c']
+  const input = keys.map(key => ({key, page:1, offset:0}))
+  const read = async (key, page) => {
+    const times = {a:[[10,9],[8,1]], b:[[7,5]], c:[[6,4]]}[key]
+    return { rows:times[page-1].map(order_pay_time => ({packageId:'same',order_pay_time})), pages:times.length, total:2*times.length }
+  }
+  const a = await mergePage(input, defaults, read, 4)
+  assert.deepEqual(a.hits.map(h=>h.key), ['a','a','a','b'])
+  assert.equal(a.total, 8)
+  const b = await mergePage(a.next, defaults, read, 4)
+  assert.deepEqual(b.hits.map(h=>h.row.order_pay_time), [6,5,4,1])
+  assert.equal(b.more, false)
+  const partial = await mergePage(input, defaults, (k,p)=> k==='a' ? Promise.reject(Error('offline')) : read(k,p))
+  assert.equal(partial.errors[0].key, 'a')
+  assert.equal(partial.hits.length, 4)
+})
+
+test('desk catalog projects only shop labels and order counts', async () => {
+  const source = readFileSync('src-tauri/src/dianxiaomi_catalog.js','utf8')
+  let result
+  await vm.runInNewContext(source, {
+    __MPROFILE_QUERY__: { accountKey:'a', requestId:'x' }, location:{origin:'https://www.dianxiaomi.com'},
+    URLSearchParams, AbortController, setTimeout, clearTimeout,
+    fetch: async (url, opts) => {
+      const user = url === '/api/userIn.json'
+      if (!user) {
+        assert.equal(url,'/api/package/getStateCount.json')
+        assert.equal(opts.body.get('getType'),'')
+      }
+      assert.equal(opts.method, user?'GET':'POST')
+      const data = user ? {account:'a', shopMap:{11:{id:11,name:'test',extra:'private'},12:{isDel:1}}}
+        : {orderCount:{paidCount:23,commitSuccessNum:0,extra:'private'}}
+      return {ok:true, json:async()=>({code:0,data})}
+    },
+    window:{__TAURI__:{event:{emitTo:(_t,_e,p)=>{result=p}}}},
+  })
+  assert.equal(result.shops.length,1)
+  assert.equal(result.shops[0].id,'11')
+  assert.equal(result.counts.paidCount,23)
+  assert.equal(result.counts.commitSuccessNum,0)
+  assert(!JSON.stringify(result).includes('private'))
 })

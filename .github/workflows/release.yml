@@ -190,7 +190,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修复打印面单时因 Windows 渲染像素与目标尺寸不同而报错的问题。按实际图像读取像素，根据打印机纸张和分辨率居中输出。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "店小秘订单页支持账号开关、分组统计、跨账号店铺筛选、国家筛选和四种排序。合并展示已启用账号的订单，全部订单与发货成功默认查询最近 90 天。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

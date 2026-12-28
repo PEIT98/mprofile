@@ -209,26 +209,54 @@ pub async fn finish_dianxiaomi_auto_check(window: WebviewWindow, app: AppHandle,
         .await.map_err(|e| e.to_string())?
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OrderFilters {
+    mode: String,
+    state: String,
+    shop_id: String,
+    country: String,
+    order_field: String,
+    ascending: bool,
+    start_time: String,
+    end_time: String,
+}
+
+impl OrderFilters {
+    fn valid(&self) -> bool {
+        let date = |s: &str| s.is_empty() || (s.len() == 10 && s.bytes().enumerate().all(|(i,b)|
+            if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
+        matches!(self.mode.as_str(), "catalog" | "list" | "search")
+            && matches!(self.state.as_str(), "-1" | "paid" | "approved" | "processed" | "allocated_has" | "allocated_out" | "shipped_time")
+            && matches!(self.order_field.as_str(), "sku" | "order_create_time" | "order_timeout_time" | "order_pay_time")
+            && (self.shop_id == "-1" || ((1..=32).contains(&self.shop_id.len()) && self.shop_id.bytes().all(|b| b.is_ascii_digit())))
+            && (self.country.is_empty() || (self.country.len() == 2 && self.country.bytes().all(|b| b.is_ascii_uppercase())))
+            && date(&self.start_time) && date(&self.end_time)
+    }
+}
+
 // Only the local UI may send a read-only search to a specific profile.
 #[tauri::command]
 pub async fn search_dianxiaomi_orders(
     window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
-    request_id: String, search_type: String, order_search_type: String, content: String, page_no: u32,
+    request_id: String, search_type: String, order_search_type: String, content: String, page_no: u32, filters: OrderFilters,
 ) -> Result<(), String> {
     if window.label() != "main" { return Err("仅允许从主窗口查询".into()); }
     let (key, label) = identity(&browser, &profile_id)?;
     if !matches!(search_type.as_str(), "orderId" | "sellerComment" | "packageNumber" | "fCode" | "sku" | "contactName" | "email")
         || !matches!(order_search_type.as_str(), "0" | "1" | "2")
-        || page_no == 0 || content.trim().is_empty() || content.len() > 256_000
+        || page_no == 0 || !filters.valid() || (filters.mode == "search" && content.trim().is_empty()) || content.len() > 256_000
         || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
     {
         return Err("请检查搜索条件或缩短搜索内容".into());
     }
     let data = serde_json::json!({
         "accountKey": key, "requestId": request_id, "searchType": search_type,
-        "orderSearchType": order_search_type, "content": content, "pageNo": page_no,
+        "orderSearchType": order_search_type, "content": content, "pageNo": page_no, "filters": &filters,
     });
-    run_order_action(&app, &label, include_str!("dianxiaomi_orders.js"), data)
+    let source = if filters.mode == "catalog" { include_str!("dianxiaomi_catalog.js") }
+        else { include_str!("dianxiaomi_orders.js") };
+    run_order_action(&app, &label, source, data)
 }
 
 #[tauri::command]

@@ -2,7 +2,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { profileKey } from './profileOrder'
 import type { BrowserProfile } from '../types/profile'
-import { showOrderActions, type Search, type Page, type Row } from './orderSearch'
+import { defaults, initialSearch, type Catalog, type OrderRequest } from './orderDesk'
+import { showOrderActions, type Page, type Row } from './orderSearch'
 
 type Reply = { accountKey: string; error?: string }
 async function request<T extends Reply>(profile: BrowserProfile, command: string, args: Record<string, unknown>): Promise<T> {
@@ -32,7 +33,13 @@ async function request<T extends Reply>(profile: BrowserProfile, command: string
   }
 }
 
-export async function queryOrders(profile: BrowserProfile, search: Search, pageNo: number): Promise<Page> {
+export async function queryCatalog(profile: BrowserProfile): Promise<Catalog> {
+  return request<Reply & Catalog>(profile, 'search_dianxiaomi_orders', {
+    ...initialSearch, pageNo: 1, filters: { ...defaults, mode: 'catalog' },
+  })
+}
+
+export async function queryOrders(profile: BrowserProfile, search: OrderRequest, pageNo: number): Promise<Page> {
   const result = await request<Reply & Page>(profile, 'search_dianxiaomi_orders', { ...search, pageNo })
   if (!Array.isArray(result.rows)) throw Error('订单数据格式异常')
   return result
