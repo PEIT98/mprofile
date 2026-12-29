@@ -8,7 +8,7 @@ import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
-import { packageActionFor, packagePlan, type PackagePlan } from '../lib/batchAudit'
+import { actionLabels, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan } from '../lib/batchAudit'
 import { BatchContacts } from './BatchContacts'
 import { BatchMenu, type BatchAction } from './BatchMenu'
 import { BatchPicking } from './BatchPicking'
@@ -317,17 +317,21 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     }
   }
   const action = packageActionFor(filters)
-  const actionLabel = action === 'moveAllocated' ? '移入待打单' : '批量审核'
-  function openTransition() {
-    if (!action || busy || submittingTransition.current || !canLeave()) return
-    const plan = packagePlan(action, filters, hits, selected)
-    if (!plan.count) { setError('请勾选当前分组的有效包裹'); return }
+  const dialogLabels = transition && actionLabels[transition.action]
+  function openTransition(requested: PackageAction) {
+    if (busy || submittingTransition.current || !canLeave()) return
+    const plan = packagePlan(requested, filters, hits, selected)
+    if (!plan.count) {
+      setBatchNotice('')
+      setError(requested === 'setVoided' ? '选中的包裹已搁置或不可操作，请重新勾选' : '请勾选当前分组的有效包裹')
+      return
+    }
     setTransition(plan)
     setError('')
     transitionDialog.current?.showModal()
   }
   async function confirmTransition() {
-    if (!transition || transition.action !== action || submittingTransition.current || busy || !canLeave()) return
+    if (!transition || !canRunPackageAction(transition.action, filters) || submittingTransition.current || busy || !canLeave()) return
     submittingTransition.current = true
     setTransitionBusy(true)
     pending.current.add('batch-transition')
@@ -356,8 +360,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     // Refresh both groups from the server. Empty success IDs cannot be matched to selected rows.
     void run(view)
     void refreshMeta()
-    const summary = transition.action === 'moveAllocated' ? '已移入待打单 ' + success + ' 单'
-      : '审核通过 ' + success + ' 单' + (success ? '，已转入待处理' : '')
+    const summary = actionLabels[transition.action].result + ' ' + success + ' 单' +
+      (transition.action === 'audit' && success ? '，已转入待处理' : '')
     setBatchNotice(summary +
       (failed ? ' · 失败 ' + failed : '') + (unknown ? ' · 未确认 ' + unknown : '') +
       (transition.skipped ? ' · 跳过 ' + transition.skipped : ''))
@@ -576,11 +580,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           <div className="batch-actions" role="group" aria-label="批量操作">
             {action &&
               <button type="button" className="audit-button" disabled={busy || transitionBusy || !selected.size}
-                onClick={openTransition}>{actionLabel}</button>}
-            <BatchMenu disabled={busy || !selected.size} choose={action => {
-              if (!canLeave()) return
-              setError(''); setBatchNotice(''); setBatchAction(action)
-            }}/>
+                onClick={() => openTransition(action)}>{actionLabels[action].title}</button>}
+            <BatchMenu disabled={busy || transitionBusy || !selected.size}
+              onHold={canRunPackageAction('setVoided', filters) ? () => openTransition('setVoided') : undefined}
+              choose={action => {
+                if (!canLeave()) return
+                setError(''); setBatchNotice(''); setBatchAction(action)
+              }}/>
             <span role="status">{batchNotice}</span>
           </div>
           <div className="result-summary">
@@ -612,12 +618,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
         </section>}
-      <dialog ref={transitionDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label={'确认' + actionLabel}
+      <dialog ref={transitionDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label={dialogLabels?.title}
         onCancel={e => { if (submittingTransition.current) e.preventDefault() }}>
-        <h3>{actionLabel}</h3>
-        {transition?.action === 'moveAllocated'
-          ? <p>确认将自营仓库的 {transition.count} 个包裹移入「待打单」？</p>
-          : <p>确认审核 {transition?.count} 个包裹？通过后将转入「待处理」。</p>}
+        <h3>{dialogLabels?.title}</h3>
+        {transition?.action === 'audit' && <p>确认审核 {transition.count} 个包裹？通过后将转入「待处理」。</p>}
+        {transition?.action === 'moveAllocated' && <p>确认将自营仓库的 {transition.count} 个包裹移入「待打单」？</p>}
+        {transition?.action === 'setVoided' && <p>确认将 {transition.count} 个包裹移入「已搁置」？</p>}
+        {transition?.action === 'recovery' && <p>确认解除这 {transition.count} 个包裹的搁置状态？</p>}
         <ul>{transition && Array.from(transition.groups, ([key, ids]) =>
           <li key={key}>{title(key)} · {ids.length} 个包裹</li>)}</ul>
         {!!transition?.skipped && <p>已排除 {transition.skipped} 个重复或不可操作的包裹。</p>}
@@ -625,7 +632,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           <button type="button" className="toolbar-button" disabled={transitionBusy}
             onClick={() => transitionDialog.current?.close()}>取消</button>
           <button type="button" className="primary-button" disabled={transitionBusy} onClick={() => void confirmTransition()}>
-            {transition?.action === 'moveAllocated' ? (transitionBusy ? '移入中…' : '确认移入') : (transitionBusy ? '审核中…' : '确认审核')}
+            {transitionBusy ? '提交中…' : '确认' + (dialogLabels?.verb || '')}
           </button>
         </div>
       </dialog>

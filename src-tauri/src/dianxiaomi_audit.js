@@ -6,9 +6,16 @@
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
-    if (action !== 'audit' && action !== 'moveAllocated') throw Error('Unsupported action');
+    const endpoints = {
+      audit: '/api/package/batchAudit.json',
+      moveAllocated: '/api/package/batchMoveAllocated.json',
+      setVoided: '/api/package/batchSetVoided.json?extralGroupItem=',
+      recovery: '/api/package/batchRecovery.json',
+    };
+    if (!Object.hasOwn(endpoints, action)) throw Error('Unsupported action');
     const moving = action === 'moveAllocated';
-    const endpoint = moving ? '/api/package/batchMoveAllocated.json' : '/api/package/batchAudit.json';
+    const byPackageId = action === 'setVoided' || action === 'recovery';
+    const endpoint = endpoints[action];
     const body = new URLSearchParams({ packageIds: packageIds.join(',') });
     if (moving) body.append('fieldType', '1');
     const response = await fetch(endpoint, {
@@ -24,10 +31,25 @@
       result.error = '操作结果未确认，HTTP ' + response.status;
     } else {
       const json = await response.json();
-      const data = moving ? json?.data?.bor : json?.data;
+      const data = moving || action === 'recovery' ? json?.data?.bor : json?.data;
       if (String(json?.code) !== '0' || !Array.isArray(data?.successList) || !Array.isArray(data?.failList)
-          || data.successList.length + data.failList.length > packageIds.length) {
+          || (!byPackageId && data.successList.length + data.failList.length > packageIds.length)) {
         result.error = String(json?.code) !== '0' && json?.msg ? String(json.msg).slice(0, 200) : '操作结果异常，请核对订单';
+      } else if (byPackageId) {
+        // These endpoints return internal IDs, not package numbers. Never use the response order.
+        const idOf = item => String(item?.id ?? '').trim();
+        const ok = new Set(data.successList.map(idOf));
+        const failed = new Map(data.failList.map(item => [idOf(item), item?.msg]));
+        const failures = packageIds.filter(id => failed.has(id));
+        result.success = packageIds.filter(id => ok.has(id) && !failed.has(id)).length;
+        result.failed = failures.length;
+        result.unknown = packageIds.length - result.success - result.failed;
+        const reasons = failures.map(id => id + ' ' + (failed.get(id) || '操作失败'));
+        if (result.unknown) {
+          const missing = packageIds.filter(id => !ok.has(id) && !failed.has(id));
+          reasons.push('结果未确认：' + missing.join('、'));
+        }
+        result.reason = reasons.join('，').slice(0, 1600);
       } else {
         // Move results identify packages by number. Do not count empty or repeated IDs as successes.
         const failedIds = new Set(data.failList.map(f => String(f?.id || '')));

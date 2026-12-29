@@ -373,7 +373,7 @@ pub async fn transition_dianxiaomi_packages(
     if window.label() != "main" { return Err("仅允许从主窗口批量操作订单".into()); }
     let (key, label) = identity(&browser, &profile_id)?;
     let mut seen = std::collections::HashSet::new();
-    if !matches!(action.as_str(), "audit" | "moveAllocated")
+    if !matches!(action.as_str(), "audit" | "moveAllocated" | "setVoided" | "recovery")
         || package_ids.is_empty() || package_ids.len() > 300
         || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
         || package_ids.iter().any(|id| id.is_empty() || id.len() > 32 || id.starts_with('0')

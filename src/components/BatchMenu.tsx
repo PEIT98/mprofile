@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
 export type BatchAction = 'picking' | 'contacts'
-export function BatchMenu({ disabled, choose }: { disabled: boolean; choose: (action: BatchAction) => void }) {
+export function BatchMenu({ disabled, choose, onHold }: {
+  disabled: boolean; choose: (action: BatchAction) => void; onHold?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -16,8 +18,10 @@ export function BatchMenu({ disabled, choose }: { disabled: boolean; choose: (ac
       document.removeEventListener('keydown', escape)
     }
   }, [open])
-  function select(action: BatchAction) {
-    setOpen(false); trigger.current?.focus(); choose(action)
+  function select(action: BatchAction | 'hold') {
+    setOpen(false); trigger.current?.focus()
+    if (action === 'hold') onHold?.()
+    else choose(action)
   }
   return <div className="batch-menu" ref={root} data-dock-menu
     onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
@@ -29,6 +33,7 @@ export function BatchMenu({ disabled, choose }: { disabled: boolean; choose: (ac
     {open && <div className="batch-options">
       <button type="button" disabled={disabled} onClick={() => select('picking')}>批量拣货说明</button>
       <button type="button" disabled={disabled} onClick={() => select('contacts')}>批量修改收件人信息</button>
+      {onHold && <button type="button" disabled={disabled} onClick={() => select('hold')}>批量搁置</button>}
       {disabled && <small>请先勾选订单</small>}
     </div>}
   </div>

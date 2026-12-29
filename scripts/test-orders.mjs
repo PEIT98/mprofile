@@ -682,3 +682,58 @@ test('move allocated uses one fieldType=1 request, reads data.bor and reports in
     if (counts?.[1]) assert.match(reply.reason,/XM2 failed/)
   }
 })
+
+test('hold and recovery use separate controls, filter mixed results and deduplicate per account',()=>{
+  const hit=(key,packageId,state,extra={})=>({key,row:{packageId,state,hasParent:true,...extra}})
+  const hits=[hit('A','111','paid'),hit('B','111','approved'),hit('A','111','paid'),
+    hit('B','222','approved',{voided:true}),hit('A','333','voided'),hit('A','444','processed',{removed:true}),
+    hit('B','555','voided',{hasParent:false}),hit('B','666','shipped')]
+  const selected=new Set([6,5,4,3,2,1,0])
+  const held={mode:'list',state:'voided'}
+  assert.equal(packageActionFor(held),'recovery')
+  assert.equal(packagePlan('setVoided',held,hits,selected).count,0)
+  const recovery=packagePlan('recovery',held,hits,selected)
+  assert.deepEqual([...recovery.groups],[['B',['222']],['A',['333']]])
+  assert.equal(recovery.skipped,5)
+  for(const view of [{mode:'search',state:'voided'},...['-1','paid','approved','processed','allocated_has',
+    'allocated_out','ship_failed','shipped','risk_control','refound'].map(state=>({state,mode:'list'}))]){
+    const hold=packagePlan('setVoided',view,hits,selected)
+    assert.deepEqual([...hold.groups],[['A',['111']],['B',['111']]])
+    assert.equal(packagePlan('recovery',view,hits,selected).count,0)
+  }
+})
+
+test('hold and recovery submit only packageIds once and match unordered results at the correct depth',async()=>{
+  const script=readFileSync('src-tauri/src/dianxiaomi_audit.js','utf8')
+  const packageIds=['184800000000000001','184800000000000002']
+  const [a,b]=packageIds
+  for(const [action,path] of [['setVoided','batchSetVoided.json?extralGroupItem='],['recovery','batchRecovery.json']]){
+    for(const [successList,failList,counts] of [
+      [[{id:b},{id:a}],[],[2,0,0]],
+      [[{id:b}],[{id:a,msg:'拒绝'}],[1,1,0]],
+      [[{id:b},{id:b},{id:'other'}],[],[1,0,1]],
+      [[{id:a}],[{id:a,msg:'拒绝'}],[0,1,1]],
+      [null,[],null],
+    ]){
+      const payload={successList,failList}
+      const data=action==='recovery'?{bor:payload}:payload
+      let calls=0,reply
+      await vm.runInNewContext(script,{
+        __MPROFILE_QUERY__:{packageIds,action,accountKey:'A',requestId:'test'},
+        location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+        window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+        fetch:async(url,opts)=>{
+          calls++
+          assert.equal(url,'/api/package/'+path)
+          assert.equal(opts.method,'POST')
+          assert.deepEqual([...opts.body],[['packageIds',a+','+b]])
+          return {ok:true,json:async()=>({code:0,msg:'Successful',data})}
+        }
+      })
+      assert.equal(calls,1)
+      if(!counts) assert.ok(reply.error)
+      else assert.deepEqual([reply.success,reply.failed,reply.unknown],counts)
+      if(counts?.[1]) assert.ok(reply.reason.includes(a+' 拒绝'))
+    }
+  }
+})
