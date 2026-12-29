@@ -737,3 +737,72 @@ test('hold and recovery submit only packageIds once and match unordered results 
     }
   }
 })
+
+import { providerChanges } from '../src/lib/batchAudit.ts'
+
+async function logisticsRequest(file, query, data) {
+  const script = readFileSync('src-tauri/src/dianxiaomi_' + file + '.js', 'utf8')
+  const calls = []
+  let reply
+  await vm.runInNewContext(script, {
+    __MPROFILE_QUERY__: { requestId: 'test', ...query },
+    location: { origin: 'https://www.dianxiaomi.com' }, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    window: { __TAURI__: { event: { emitTo(target, event, payload) { reply = payload } } } },
+    fetch: async (url, opts) => {
+      calls.push([url, opts.method, [...opts.body]])
+      return { ok: true, json: async () => ({ code: 0, data }) }
+    },
+  })
+  assert.equal(reply.accountKey, query.accountKey)
+  assert.equal(calls.length, 1)
+  return { call: calls[0], reply }
+}
+
+test('logistics isolates identical provider names across three approved accounts, for both save modes', async () => {
+  const hit = (key, packageId, extra) => ({ key, row: { state: 'approved', packageId, hasParent: true, ...extra } })
+  const hits = [hit('A','101'),hit('B','202'),hit('A','102'),hit('C','303'),hit('A','101'),
+    hit('C','304',{voided:true}),hit('B','203',{state:'paid'}),hit('A','103',{hasParent:false}),hit('C','305')]
+  const view = { mode: 'list', state: 'approved' }
+  assert.equal(packageActionFor(view),'applyTracking')
+  assert.equal(packageActionFor({...view,mode:'search'}),undefined)
+  const plan = packagePlan('applyTracking',view,hits,new Set([0,1,2,3,4,5,6,7]))
+  assert.deepEqual([...plan.groups],[['A',['101','102']],['B',['202']],['C',['303']]])
+  const ids = { A:'123456789012345671', B:'123456789012345672', C:'123456789012345673' }
+  const selections = new Map()
+  for (const [accountKey, id] of Object.entries(ids)) {
+    const auth = { idStr:id, providerName:'同名物流', isEnable:1, isDelete:0, extra:'private' }
+    const { call, reply } = await logisticsRequest('providers',{accountKey},{ code:0, authList:[
+      auth, {...auth,idStr:'91',isEnable:0}, {...auth,idStr:'92',isDelete:1}, auth,
+    ]})
+    assert.deepEqual(call,['/api/providerAuth/getList.json','POST',[['code','0']]])
+    assert.deepEqual(JSON.parse(JSON.stringify(reply.providers)),[{id,name:'同名物流'}])
+    selections.set(accountKey,{options:reply.providers,selected:id,skip:false})
+  }
+  for (const saveType of ['0','1']) {
+    const changes = providerChanges(plan,selections,saveType)
+    for (const [accountKey, packageIds] of plan.groups) {
+      const provider = changes.get(accountKey)
+      const { call, reply } = await logisticsRequest('audit',{ accountKey, action:'saveProvider', provider, packageIds },
+        { bor:{successList:packageIds.map(id=>({id})),failList:[]} })
+      assert.deepEqual(call,['/api/order/batchUpdateProvider.json','POST',[
+        ['packageIds',packageIds.join(',')],['authId',ids[accountKey]],['orderState','approved'],['saveType',saveType],['isAll','0'],
+      ]])
+      assert.equal(reply.success,packageIds.length)
+    }
+  }
+  selections.get('B').selected = ids.A
+  assert.equal(providerChanges(plan,selections,'0'),undefined)
+  selections.get('B').skip = true
+  assert.deepEqual([...providerChanges(plan,selections,'1').keys()],['A','C'])
+})
+
+test('tracking application submits one CSV and verifies nested status and partial results', async () => {
+  const packageIds = ['123456789012345671','123456789012345672']
+  const query = { accountKey:'B', action:'applyTracking', packageIds }
+  const bor = { successList:[{id:packageIds[1]}], failList:[{id:packageIds[0],msg:'渠道不可用'}] }
+  const { call, reply } = await logisticsRequest('audit',query,{code:0,bor})
+  assert.deepEqual(call,['/api/package/batchMoveProcessed.json','POST',[['packageIds',packageIds.join(',')]]])
+  assert.deepEqual([reply.success,reply.failed,reply.unknown],[1,1,0])
+  assert.match(reply.reason,/渠道不可用/)
+  assert.ok((await logisticsRequest('audit',query,{code:1,bor})).reply.error)
+})

@@ -366,14 +366,45 @@ pub async fn batch_dianxiaomi_contacts(
 }
 
 #[tauri::command]
+pub async fn list_dianxiaomi_providers(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String, request_id: String,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口获取物流方式".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("物流查询编号无效".into());
+    }
+    let data = serde_json::json!({ "accountKey": key, "requestId": request_id });
+    run_order_action(&app, &label, include_str!("dianxiaomi_providers.js"), data)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderChange {
+    auth_id: String,
+    save_type: String,
+}
+
+#[tauri::command]
 pub async fn transition_dianxiaomi_packages(
     window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
-    request_id: String, action: String, package_ids: Vec<String>,
+    request_id: String, action: String, package_ids: Vec<String>, provider: Option<ProviderChange>,
 ) -> Result<(), String> {
     if window.label() != "main" { return Err("仅允许从主窗口批量操作订单".into()); }
     let (key, label) = identity(&browser, &profile_id)?;
     let mut seen = std::collections::HashSet::new();
-    if !matches!(action.as_str(), "audit" | "moveAllocated" | "setVoided" | "recovery")
+    if (action == "saveProvider") != provider.is_some() {
+        return Err("物流操作参数无效".into());
+    }
+    if let Some(change) = &provider {
+        if change.auth_id.is_empty() || change.auth_id.len() > 32 || change.auth_id.starts_with('0')
+            || !change.auth_id.bytes().all(|b| b.is_ascii_digit())
+            || !matches!(change.save_type.as_str(), "0" | "1")
+        {
+            return Err("请重新选择物流方式".into());
+        }
+    }
+    if !matches!(action.as_str(), "audit" | "moveAllocated" | "setVoided" | "recovery" | "applyTracking" | "saveProvider")
         || package_ids.is_empty() || package_ids.len() > 300
         || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
         || package_ids.iter().any(|id| id.is_empty() || id.len() > 32 || id.starts_with('0')
@@ -382,7 +413,7 @@ pub async fn transition_dianxiaomi_packages(
         return Err("请重新勾选有效的包裹".into());
     }
     let data = serde_json::json!({
-        "accountKey": key, "requestId": request_id, "action": action, "packageIds": package_ids,
+        "accountKey": key, "requestId": request_id, "action": action, "packageIds": package_ids, "provider": provider,
     });
     run_order_action(&app, &label, include_str!("dianxiaomi_audit.js"), data)
 }

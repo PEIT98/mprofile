@@ -1,23 +1,33 @@
 // Submit only once. Success rows can have empty IDs, so refresh the list after the operation.
 (async () => {
   if (location.origin !== 'https://www.dianxiaomi.com') return;
-  const { accountKey, requestId, action, packageIds } = __MPROFILE_QUERY__;
+  const { accountKey, requestId, action, packageIds, provider } = __MPROFILE_QUERY__;
   const result = { accountKey };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
     const endpoints = {
       audit: '/api/package/batchAudit.json',
+      applyTracking: '/api/package/batchMoveProcessed.json',
+      saveProvider: '/api/order/batchUpdateProvider.json',
       moveAllocated: '/api/package/batchMoveAllocated.json',
       setVoided: '/api/package/batchSetVoided.json?extralGroupItem=',
       recovery: '/api/package/batchRecovery.json',
     };
     if (!Object.hasOwn(endpoints, action)) throw Error('Unsupported action');
     const moving = action === 'moveAllocated';
-    const byPackageId = action === 'setVoided' || action === 'recovery';
+    const logistics = action === 'applyTracking' || action === 'saveProvider';
+    const byPackageId = logistics || action === 'setVoided' || action === 'recovery';
     const endpoint = endpoints[action];
     const body = new URLSearchParams({ packageIds: packageIds.join(',') });
     if (moving) body.append('fieldType', '1');
+    if (action === 'saveProvider') {
+      if (!/^[1-9]\d{0,31}$/.test(provider?.authId) || !['0', '1'].includes(provider?.saveType)) throw Error('Invalid provider');
+      body.append('authId', provider.authId);
+      body.append('orderState', 'approved');
+      body.append('saveType', provider.saveType);
+      body.append('isAll', '0');
+    }
     const response = await fetch(endpoint, {
       method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'manual',
       signal: controller.signal,
@@ -31,8 +41,10 @@
       result.error = '操作结果未确认，HTTP ' + response.status;
     } else {
       const json = await response.json();
-      const data = moving || action === 'recovery' ? json?.data?.bor : json?.data;
-      if (String(json?.code) !== '0' || !Array.isArray(data?.successList) || !Array.isArray(data?.failList)
+      const data = logistics || moving || action === 'recovery' ? json?.data?.bor : json?.data;
+      if (logistics && String(json?.code) === '0' && json?.data?.code != null && String(json.data.code) !== '0') {
+        result.error = String(json.data.msg || '物流操作未成功，请核对订单').slice(0, 200);
+      } else if (String(json?.code) !== '0' || !Array.isArray(data?.successList) || !Array.isArray(data?.failList)
           || (!byPackageId && data.successList.length + data.failList.length > packageIds.length)) {
         result.error = String(json?.code) !== '0' && json?.msg ? String(json.msg).slice(0, 200) : '操作结果异常，请核对订单';
       } else if (byPackageId) {

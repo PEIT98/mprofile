@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-export type BatchAction = 'picking' | 'contacts'
-export function BatchMenu({ disabled, choose, onHold }: {
-  disabled: boolean; choose: (action: BatchAction) => void; onHold?: () => void
+export type BatchAction = 'picking' | 'contacts' | 'provider'
+export function BatchMenu({ disabled, choose, onHold, providers }: {
+  disabled: boolean; providers?: boolean; choose: (action: BatchAction) => void; onHold?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -31,6 +31,7 @@ export function BatchMenu({ disabled, choose, onHold }: {
       批量操作 <span aria-hidden="true">▾</span>
     </button>
     {open && <div className="batch-options">
+      {providers && <button type="button" disabled={disabled} onClick={() => select('provider')}>批量选择物流方式</button>}
       <button type="button" disabled={disabled} onClick={() => select('picking')}>批量拣货说明</button>
       <button type="button" disabled={disabled} onClick={() => select('contacts')}>批量修改收件人信息</button>
       {onHold && <button type="button" disabled={disabled} onClick={() => select('hold')}>批量搁置</button>}

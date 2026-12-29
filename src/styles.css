@@ -463,3 +463,34 @@
 .order-results .batch-actions .audit-button:enabled:hover { filter: brightness(.92); text-decoration: none; }
 .audit-dialog ul { max-height: 32vh; overflow: auto; background: var(--soft); border-radius: 6px; margin-top: 10px; padding: 8px 12px; }
 .audit-dialog li { line-height: 1.8; overflow-wrap: anywhere; }
+
+.provider-dialog { width: min(780px, 96vw); }
+.provider-dialog .batch-foot { flex-wrap: wrap; gap: 8px; }
+.provider-groups { padding: 14px 18px 18px; overflow: auto; min-height: 0; }
+.provider-groups p, .provider-groups small { color: var(--muted); }
+.provider-group { margin-top: 12px; border: 1px solid var(--stroke); border-radius: 8px; padding: 12px 14px; }
+.provider-group[data-skipped] { background: var(--soft); color: var(--muted); }
+.provider-row { display: grid; grid-template-columns: minmax(146px, 28%) minmax(0, 1fr); gap: 12px; align-items: center; }
+.provider-row label { display: flex; gap: 10px; align-items: center; cursor: pointer; overflow-wrap: anywhere; }
+.provider-row label strong { font-size: 14px; }
+.provider-row label input { flex: none; accent-color: var(--blue); width: 15px; height: 15px; }
+.provider-toggle, .provider-list button {
+  width: 100%; text-align: left; display: flex; gap: 8px; align-items: center;
+  justify-content: space-between; padding: 8px 10px; overflow-wrap: anywhere;
+}
+.provider-toggle { border-radius: 6px; border: 1px solid var(--stroke); }
+.provider-toggle:enabled:hover, .provider-toggle[aria-expanded=true] { border-color: var(--blue); }
+.provider-group button small { flex: none; font-variant-numeric: tabular-nums; }
+.provider-group details { margin-top: 7px; margin-left: 25px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.provider-group summary { color: var(--blue); cursor: pointer; width: fit-content; }
+.provider-error { color: var(--danger); overflow-wrap: anywhere; }
+.provider-error button { margin-left: 12px; color: var(--blue); font-weight: 600; }
+.provider-picker { margin-top: 10px; border: 1px solid var(--stroke); border-radius: 6px; overflow: hidden; }
+.provider-picker input { width: 100%; padding: 9px 10px; background: var(--soft); border-bottom: 1px solid var(--stroke); outline-offset: -2px; }
+.provider-list { max-height: min(220px, 32vh); overflow: auto; }
+.provider-list p { padding: 14px; text-align: center; }
+.provider-list button:is(:hover,:focus-visible,[aria-pressed=true]) { background: var(--tint); color: var(--blue); }
+@media (max-width: 630px) {
+  .provider-row { grid-template-columns: 1fr; }
+  .provider-group button small { display: none; }
+}

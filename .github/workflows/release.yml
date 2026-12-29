@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "已搁置分组新增独立的「批量移除搁置」按钮，其他分组的批量操作菜单新增「批量搁置」。按账号提交，核对包裹 ID 后刷新列表和分组数量。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "待处理分组新增「申请运单号」和「批量选择物流方式」。各账号独立获取和选择物流渠道，同名渠道使用各自的授权 ID，支持保存或保存并申请运单号。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

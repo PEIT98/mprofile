@@ -1,4 +1,4 @@
-import type { PackageAction, PackageReport } from './batchAudit'
+import type { PackageAction, PackageReport, Provider, ProviderChange } from './batchAudit'
 import type { ContactWrite, ContactResult, ContactRoute } from './batchContacts'
 import type { PickingWrite, PickingResult } from './batchPicking'
 import { invoke } from '@tauri-apps/api/core'
@@ -85,8 +85,18 @@ export async function saveContactBatch(profile: BrowserProfile, orderState: Cont
   return reply.results
 }
 
-export async function transitionPackages(profile: BrowserProfile, action: PackageAction, packageIds: string[]): Promise<PackageReport> {
-  const reply = await request<Reply & PackageReport>(profile, 'transition_dianxiaomi_packages', { action, packageIds })
+export async function queryProviders(profile: BrowserProfile) {
+  const reply = await request<Reply & { providers: Provider[] }>(profile, 'list_dianxiaomi_providers', {})
+  if (!Array.isArray(reply.providers)) throw Error('未收到物流方式列表')
+  return reply.providers
+}
+
+export async function transitionPackages(profile: BrowserProfile, action: PackageAction | ProviderChange, packageIds: string[]): Promise<PackageReport> {
+  const reply = await request<Reply & PackageReport>(profile, 'transition_dianxiaomi_packages', {
+    action: typeof action === 'string' ? action : 'saveProvider',
+    provider: typeof action === 'string' ? null : action,
+    packageIds,
+  })
   const counts = [reply.success, reply.failed, reply.unknown]
   if (!counts.every(n => Number.isSafeInteger(n) && n >= 0) || reply.success + reply.failed + reply.unknown !== packageIds.length) {
     throw Error('操作结果未确认，请重新查询核对')

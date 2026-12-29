@@ -8,12 +8,13 @@ import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
-import { actionLabels, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan } from '../lib/batchAudit'
+import { actionLabels, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
+import { BatchProvider } from './BatchProvider'
 import { BatchContacts } from './BatchContacts'
 import { BatchMenu, type BatchAction } from './BatchMenu'
 import { BatchPicking } from './BatchPicking'
 import { withPicking, type PickingWrite } from '../lib/batchPicking'
-import { transitionPackages, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
+import { transitionPackages, queryProviders, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
 
 type Props = {
   active: boolean
@@ -235,6 +236,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const [jump, setJump] = useState<string>()
   const bookmarks = useRef(new Map<number, Cursor[]>())
   const [batchAction, setBatchAction] = useState<BatchAction>()
+  const [providerPlan, setProviderPlan] = useState<PackagePlan>()
   const [transition, setTransition] = useState<PackagePlan>()
   const transitionDialog = useRef<HTMLDialogElement>(null)
   const submittingTransition = useRef(false)
@@ -318,7 +320,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   }
   const action = packageActionFor(filters)
   const dialogLabels = transition && actionLabels[transition.action]
-  function openTransition(requested: PackageAction) {
+  function openTransition(requested: PackageAction, selectProvider = false) {
     if (busy || submittingTransition.current || !canLeave()) return
     const plan = packagePlan(requested, filters, hits, selected)
     if (!plan.count) {
@@ -326,21 +328,30 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       setError(requested === 'setVoided' ? '选中的包裹已搁置或不可操作，请重新勾选' : '请勾选当前分组的有效包裹')
       return
     }
-    setTransition(plan)
     setError('')
-    transitionDialog.current?.showModal()
+    setBatchNotice('')
+    if (selectProvider) {
+      setProviderPlan(plan)
+    } else {
+      setTransition(plan)
+      transitionDialog.current?.showModal()
+    }
   }
-  async function confirmTransition() {
-    if (!transition || !canRunPackageAction(transition.action, filters) || submittingTransition.current || busy || !canLeave()) return
+  async function confirmTransition(changes?: Map<string, ProviderChange>) {
+    const plan = changes ? providerPlan : transition
+    if (changes && (!changes.size || plan?.action !== 'applyTracking')) return
+    if (!plan || !canRunPackageAction(plan.action, filters) || submittingTransition.current || busy || !canLeave()) return
     submittingTransition.current = true
     setTransitionBusy(true)
     pending.current.add('batch-transition')
-    let success = 0, failed = 0, unknown = 0
+    let success = 0, failed = 0, unknown = 0, skipped = plan.skipped
     const details: string[] = []
     try {
-      for (const [key, ids] of transition.groups) {
+      for (const [key, ids] of plan.groups) {
+        const operation = changes ? changes.get(key) : plan.action
+        if (!operation) { skipped += ids.length; continue }
         try {
-          const result = await usingAccount(key, p => transitionPackages(p, transition.action, ids))
+          const result = await usingAccount(key, p => transitionPackages(p, operation, ids))
           success += result.success
           failed += result.failed
           unknown += result.unknown
@@ -356,15 +367,19 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       setTransitionBusy(false)
       transitionDialog.current?.close()
       setTransition(undefined)
+      setProviderPlan(undefined)
     }
     // Refresh both groups from the server. Empty success IDs cannot be matched to selected rows.
     void run(view)
     void refreshMeta()
-    const summary = actionLabels[transition.action].result + ' ' + success + ' 单' +
-      (transition.action === 'audit' && success ? '，已转入待处理' : '')
+    const resultLabel = changes
+      ? (changes.values().next().value?.saveType === '1' ? '已保存物流并提交运单号申请' : '已保存物流方式')
+      : actionLabels[plan.action].result
+    const summary = resultLabel + ' ' + success + ' 单' +
+      (plan.action === 'audit' && success ? '，已转入待处理' : '')
     setBatchNotice(summary +
       (failed ? ' · 失败 ' + failed : '') + (unknown ? ' · 未确认 ' + unknown : '') +
-      (transition.skipped ? ' · 跳过 ' + transition.skipped : ''))
+      (skipped ? ' · 跳过 ' + skipped : ''))
     if (details.length) setError(details.join('；'))
   }
   const signature = JSON.stringify([...byKey.keys()].sort())
@@ -581,9 +596,10 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
             {action &&
               <button type="button" className="audit-button" disabled={busy || transitionBusy || !selected.size}
                 onClick={() => openTransition(action)}>{actionLabels[action].title}</button>}
-            <BatchMenu disabled={busy || transitionBusy || !selected.size}
+            <BatchMenu providers={action === 'applyTracking'} disabled={busy || transitionBusy || !selected.size}
               onHold={canRunPackageAction('setVoided', filters) ? () => openTransition('setVoided') : undefined}
               choose={action => {
+                if (action === 'provider') return openTransition('applyTracking', true)
                 if (!canLeave()) return
                 setError(''); setBatchNotice(''); setBatchAction(action)
               }}/>
@@ -622,6 +638,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
         onCancel={e => { if (submittingTransition.current) e.preventDefault() }}>
         <h3>{dialogLabels?.title}</h3>
         {transition?.action === 'audit' && <p>确认审核 {transition.count} 个包裹？通过后将转入「待处理」。</p>}
+        {transition?.action === 'applyTracking' && <p>确认给 {transition.count} 个包裹申请运单号？将使用每个包裹当前的物流方式。</p>}
         {transition?.action === 'moveAllocated' && <p>确认将自营仓库的 {transition.count} 个包裹移入「待打单」？</p>}
         {transition?.action === 'setVoided' && <p>确认将 {transition.count} 个包裹移入「已搁置」？</p>}
         {transition?.action === 'recovery' && <p>确认解除这 {transition.count} 个包裹的搁置状态？</p>}
@@ -636,6 +653,10 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           </button>
         </div>
       </dialog>
+      {providerPlan && <BatchProvider plan={providerPlan} hits={hits} title={title} busy={transitionBusy}
+        profileName={key => byKey.has(key) ? name(byKey.get(key)!) : key}
+        load={key => usingAccount(key, queryProviders)} submit={changes => void confirmTransition(changes)}
+        close={() => setProviderPlan(undefined)}/>}
       {batchAction === 'contacts' && <BatchContacts hits={hits.filter((_, i) => selected.has(i))}
         countries={countryOptions} title={title}
         submit={(key, state, items) => usingAccount(key, p => saveContactBatch(p, state, items))}
