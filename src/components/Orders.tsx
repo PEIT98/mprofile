@@ -8,12 +8,12 @@ import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
-import { auditPlan, type AuditPlan } from '../lib/batchAudit'
+import { packageActionFor, packagePlan, type PackagePlan } from '../lib/batchAudit'
 import { BatchContacts } from './BatchContacts'
 import { BatchMenu, type BatchAction } from './BatchMenu'
 import { BatchPicking } from './BatchPicking'
 import { withPicking, type PickingWrite } from '../lib/batchPicking'
-import { auditPackages, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
+import { transitionPackages, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
 
 type Props = {
   active: boolean
@@ -235,10 +235,10 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const [jump, setJump] = useState<string>()
   const bookmarks = useRef(new Map<number, Cursor[]>())
   const [batchAction, setBatchAction] = useState<BatchAction>()
-  const [audit, setAudit] = useState<AuditPlan>()
-  const auditDialog = useRef<HTMLDialogElement>(null)
-  const auditing = useRef(false)
-  const [auditBusy, setAuditBusy] = useState(false)
+  const [transition, setTransition] = useState<PackagePlan>()
+  const transitionDialog = useRef<HTMLDialogElement>(null)
+  const submittingTransition = useRef(false)
+  const [transitionBusy, setTransitionBusy] = useState(false)
   const [batchNotice, setBatchNotice] = useState('')
   const [selected, setSelected] = useState(new Set<number>())
   const [error, setError] = useState('')
@@ -316,25 +316,27 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       if (version.current === id) setBusy(false)
     }
   }
-  function openAudit() {
-    if (busy || auditing.current || !canLeave()) return
-    const plan = auditPlan(filters, hits, selected)
-    if (!plan.count) { setError('请勾选有效的待审核包裹'); return }
-    setAudit(plan)
+  const action = packageActionFor(filters)
+  const actionLabel = action === 'moveAllocated' ? '移入待打单' : '批量审核'
+  function openTransition() {
+    if (!action || busy || submittingTransition.current || !canLeave()) return
+    const plan = packagePlan(action, filters, hits, selected)
+    if (!plan.count) { setError('请勾选当前分组的有效包裹'); return }
+    setTransition(plan)
     setError('')
-    auditDialog.current?.showModal()
+    transitionDialog.current?.showModal()
   }
-  async function confirmAudit() {
-    if (!audit || auditing.current || busy || filters.mode !== 'list' || filters.state !== 'paid' || !canLeave()) return
-    auditing.current = true
-    setAuditBusy(true)
-    pending.current.add('batch-audit')
+  async function confirmTransition() {
+    if (!transition || transition.action !== action || submittingTransition.current || busy || !canLeave()) return
+    submittingTransition.current = true
+    setTransitionBusy(true)
+    pending.current.add('batch-transition')
     let success = 0, failed = 0, unknown = 0
     const details: string[] = []
     try {
-      for (const [key, ids] of audit.groups) {
+      for (const [key, ids] of transition.groups) {
         try {
-          const result = await usingAccount(key, p => auditPackages(p, ids))
+          const result = await usingAccount(key, p => transitionPackages(p, transition.action, ids))
           success += result.success
           failed += result.failed
           unknown += result.unknown
@@ -345,18 +347,20 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
         }
       }
     } finally {
-      pending.current.delete('batch-audit')
-      auditing.current = false
-      setAuditBusy(false)
-      auditDialog.current?.close()
-      setAudit(undefined)
+      pending.current.delete('batch-transition')
+      submittingTransition.current = false
+      setTransitionBusy(false)
+      transitionDialog.current?.close()
+      setTransition(undefined)
     }
     // Refresh both groups from the server. Empty success IDs cannot be matched to selected rows.
     void run(view)
     void refreshMeta()
-    setBatchNotice('审核通过 ' + success + ' 单' + (success ? '，已转入待处理' : '') +
+    const summary = transition.action === 'moveAllocated' ? '已移入待打单 ' + success + ' 单'
+      : '审核通过 ' + success + ' 单' + (success ? '，已转入待处理' : '')
+    setBatchNotice(summary +
       (failed ? ' · 失败 ' + failed : '') + (unknown ? ' · 未确认 ' + unknown : '') +
-      (audit.skipped ? ' · 跳过 ' + audit.skipped : ''))
+      (transition.skipped ? ' · 跳过 ' + transition.skipped : ''))
     if (details.length) setError(details.join('；'))
   }
   const signature = JSON.stringify([...byKey.keys()].sort())
@@ -570,9 +574,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       {!enabled.length ? <p className="empty-page">请打开上方账号开关，选择参与查询的账号。</p> :
         <section className="order-results" aria-busy={busy}>
           <div className="batch-actions" role="group" aria-label="批量操作">
-            {filters.mode === 'list' && filters.state === 'paid' &&
-              <button type="button" className="audit-button" disabled={busy || auditBusy || !selected.size}
-                onClick={openAudit}>批量审核</button>}
+            {action &&
+              <button type="button" className="audit-button" disabled={busy || transitionBusy || !selected.size}
+                onClick={openTransition}>{actionLabel}</button>}
             <BatchMenu disabled={busy || !selected.size} choose={action => {
               if (!canLeave()) return
               setError(''); setBatchNotice(''); setBatchAction(action)
@@ -608,18 +612,20 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
         </section>}
-      <dialog ref={auditDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label="确认批量审核"
-        onCancel={e => { if (auditing.current) e.preventDefault() }}>
-        <h3>批量审核</h3>
-        <p>确认审核 {audit?.count} 个包裹？通过后将转入「待处理」。</p>
-        <ul>{audit && Array.from(audit.groups, ([key, ids]) =>
+      <dialog ref={transitionDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label={'确认' + actionLabel}
+        onCancel={e => { if (submittingTransition.current) e.preventDefault() }}>
+        <h3>{actionLabel}</h3>
+        {transition?.action === 'moveAllocated'
+          ? <p>确认将自营仓库的 {transition.count} 个包裹移入「待打单」？</p>
+          : <p>确认审核 {transition?.count} 个包裹？通过后将转入「待处理」。</p>}
+        <ul>{transition && Array.from(transition.groups, ([key, ids]) =>
           <li key={key}>{title(key)} · {ids.length} 个包裹</li>)}</ul>
-        {!!audit?.skipped && <p>已排除 {audit.skipped} 个重复或不可审核的包裹。</p>}
+        {!!transition?.skipped && <p>已排除 {transition.skipped} 个重复或不可操作的包裹。</p>}
         <div>
-          <button type="button" className="toolbar-button" disabled={auditBusy}
-            onClick={() => auditDialog.current?.close()}>取消</button>
-          <button type="button" className="primary-button" disabled={auditBusy} onClick={() => void confirmAudit()}>
-            {auditBusy ? '审核中…' : '确认审核'}
+          <button type="button" className="toolbar-button" disabled={transitionBusy}
+            onClick={() => transitionDialog.current?.close()}>取消</button>
+          <button type="button" className="primary-button" disabled={transitionBusy} onClick={() => void confirmTransition()}>
+            {transition?.action === 'moveAllocated' ? (transitionBusy ? '移入中…' : '确认移入') : (transitionBusy ? '审核中…' : '确认审核')}
           </button>
         </div>
       </dialog>

@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "待审核分组新增独立的批量审核按钮。勾选后按账号确认包裹数，审核通过的订单转入待处理，自动刷新列表和分组数量。包含逐单修改收件地址和邮箱功能。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "自营仓库分组新增「移入待打单」按钮。勾选包裹后按账号确认并提交，显示成功、失败及未确认数量，自动刷新列表与分组数量。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

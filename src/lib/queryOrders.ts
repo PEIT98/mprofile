@@ -1,4 +1,4 @@
-import type { AuditReport } from './batchAudit'
+import type { PackageAction, PackageReport } from './batchAudit'
 import type { ContactWrite, ContactResult, ContactRoute } from './batchContacts'
 import type { PickingWrite, PickingResult } from './batchPicking'
 import { invoke } from '@tauri-apps/api/core'
@@ -19,8 +19,8 @@ async function request<T extends Reply>(profile: BrowserProfile, command: string
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(Error(command === 'audit_dianxiaomi_packages'
-        ? '审核结果未确认，请重新查询核对' : command === 'ship_dianxiaomi_package'
+      timer = setTimeout(() => reject(Error(command === 'transition_dianxiaomi_packages'
+        ? '操作结果未确认，请重新查询核对' : command === 'ship_dianxiaomi_package'
         ? '发货结果未确认，请重新查询订单' : '子环境未响应，请检查登录状态后重试')), 35000)
     })
     const result = await Promise.race([
@@ -85,11 +85,11 @@ export async function saveContactBatch(profile: BrowserProfile, orderState: Cont
   return reply.results
 }
 
-export async function auditPackages(profile: BrowserProfile, packageIds: string[]): Promise<AuditReport> {
-  const reply = await request<Reply & AuditReport>(profile, 'audit_dianxiaomi_packages', { packageIds })
+export async function transitionPackages(profile: BrowserProfile, action: PackageAction, packageIds: string[]): Promise<PackageReport> {
+  const reply = await request<Reply & PackageReport>(profile, 'transition_dianxiaomi_packages', { action, packageIds })
   const counts = [reply.success, reply.failed, reply.unknown]
   if (!counts.every(n => Number.isSafeInteger(n) && n >= 0) || reply.success + reply.failed + reply.unknown !== packageIds.length) {
-    throw Error('审核结果未确认，请重新查询核对')
+    throw Error('操作结果未确认，请重新查询核对')
   }
   return reply
 }

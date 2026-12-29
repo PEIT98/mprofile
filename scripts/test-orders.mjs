@@ -588,20 +588,20 @@ test('contact address and email have independent confirmations and retries', asy
   }
 })
 
-import { auditPlan } from '../src/lib/batchAudit.ts'
+import { packagePlan, packageActionFor } from '../src/lib/batchAudit.ts'
 test('audit scopes selected paid parent packages by account and excludes other views',()=>{
   const hit=(key,id,extra={})=>({key,row:{state:'paid',packageId:id,hasParent:true,...extra}})
   const hits=[hit('A','123'),hit('A','123'),hit('A','124'),hit('B','123'),hit('A','125',{state:'approved'}),
     hit('A','126',{voided:true}),hit('A','127',{hasParent:false}),hit('A','128',{removed:true}),hit('B','222')]
   const selected=new Set([7,6,5,4,3,2,1,0])
   const view={mode:'list',state:'paid'}
-  const plan=auditPlan(view,hits,selected)
+  const plan=packagePlan('audit',view,hits,selected)
   assert.equal(plan.count,3)
   assert.equal(plan.skipped,5)
   assert.deepEqual([...plan.groups],[['A',['123','124']],['B',['123']]])
-  assert.equal(auditPlan({...view,mode:'search'},hits,selected).count,0)
-  assert.equal(auditPlan({...view,state:'approved'},hits,selected).count,0)
-  assert.equal(auditPlan(view,hits,new Set()).count,0)
+  assert.equal(packagePlan('audit',{...view,mode:'search'},hits,selected).count,0)
+  assert.equal(packagePlan('audit',{...view,state:'approved'},hits,selected).count,0)
+  assert.equal(packagePlan('audit',view,hits,new Set()).count,0)
 })
 
 test('audit sends comma-separated packageIds once and counts blank success ids without guessing',async()=>{
@@ -615,7 +615,7 @@ test('audit sends comma-separated packageIds once and counts blank success ids w
   ]) {
     let calls=0,reply
     await vm.runInNewContext(script,{
-      __MPROFILE_QUERY__:{packageIds,accountKey:'A',requestId:'test'},
+      __MPROFILE_QUERY__:{packageIds,action:'audit',accountKey:'A',requestId:'test'},
       location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
       window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
       fetch:async(url,opts)=>{
@@ -627,6 +627,56 @@ test('audit sends comma-separated packageIds once and counts blank success ids w
       }
     })
     assert.equal(calls,1)
+    if (!counts) assert.ok(reply.error)
+    else assert.deepEqual([reply.success,reply.failed,reply.unknown],counts)
+    if (counts?.[1]) assert.match(reply.reason,/XM2 failed/)
+  }
+})
+
+test('move allocated is only available in the self-operated warehouse and groups selected parents by profile',()=>{
+  const view={mode:'list',state:'processed'}
+  const hit=(key,id,extra={})=>({key,row:{state:'processed',packageId:id,hasParent:true,...extra}})
+  const hits=[hit('A','100'),hit('B','100'),hit('A','300'),hit('A','100'),hit('A','400',{state:'paid'}),
+    hit('A','500',{removed:true}),hit('A','600',{voided:true}),hit('A','700',{hasParent:false}),hit('A','800')]
+  const selected=new Set([7,6,5,4,3,2,1,0])
+  assert.equal(packageActionFor(view),'moveAllocated')
+  assert.equal(packageActionFor({...view,mode:'search'}),undefined)
+  assert.equal(packageActionFor({...view,state:'paid'}),'audit')
+  assert.equal(packageActionFor({...view,state:'allocated_has'}),undefined)
+  const plan=packagePlan('moveAllocated',view,hits,selected)
+  assert.deepEqual([...plan.groups],[['A',['100','300']],['B',['100']]])
+  assert.equal(plan.count,3)
+  assert.equal(plan.skipped,5)
+  assert.equal(packagePlan('audit',view,hits,selected).count,0)
+  assert.equal(packagePlan('moveAllocated',{...view,state:'paid'},hits,selected).count,0)
+  assert.equal(packagePlan('moveAllocated',view,hits,new Set()).count,0)
+})
+
+test('move allocated uses one fieldType=1 request, reads data.bor and reports incomplete responses',async()=>{
+  const script=readFileSync('src-tauri/src/dianxiaomi_audit.js','utf8')
+  const packageIds=['184800000000000001','184800000000000002']
+  for (const [code,data,counts] of [
+    [0,{bor:{successList:[{id:'XM2'},{id:'XM1'}],failList:[]}},[2,0,0]],
+    [0,{bor:{successList:[{id:'XM1'}],failList:[{id:'XM2',msg:'failed'}]}},[1,1,0]],
+    [0,{bor:{successList:[{id:'XM1'},{id:'XM1'}],failList:[]}},[1,0,1]],
+    [0,{successList:[{id:'XM1'}],failList:[]},null],
+    [1,{bor:{successList:[],failList:[]}},null],
+  ]) {
+    let calls=0,reply
+    await vm.runInNewContext(script,{
+      __MPROFILE_QUERY__:{packageIds,action:'moveAllocated',accountKey:'A',requestId:'test'},
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+      fetch:async(url,opts)=>{
+        calls++
+        assert.equal(url,'/api/package/batchMoveAllocated.json')
+        assert.equal(opts.method,'POST')
+        assert.deepEqual([...opts.body],[['packageIds',packageIds.join(',')],['fieldType','1']])
+        return {ok:true,json:async()=>({code,msg:code?'failed':'Successful',data})}
+      }
+    })
+    assert.equal(calls,1)
+    assert.equal(reply.accountKey,'A')
     if (!counts) assert.ok(reply.error)
     else assert.deepEqual([reply.success,reply.failed,reply.unknown],counts)
     if (counts?.[1]) assert.match(reply.reason,/XM2 failed/)
