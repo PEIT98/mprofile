@@ -587,3 +587,48 @@ test('contact address and email have independent confirmations and retries', asy
     assert.equal(contactBatches(next).count,0)
   }
 })
+
+import { auditPlan } from '../src/lib/batchAudit.ts'
+test('audit scopes selected paid parent packages by account and excludes other views',()=>{
+  const hit=(key,id,extra={})=>({key,row:{state:'paid',packageId:id,hasParent:true,...extra}})
+  const hits=[hit('A','123'),hit('A','123'),hit('A','124'),hit('B','123'),hit('A','125',{state:'approved'}),
+    hit('A','126',{voided:true}),hit('A','127',{hasParent:false}),hit('A','128',{removed:true}),hit('B','222')]
+  const selected=new Set([7,6,5,4,3,2,1,0])
+  const view={mode:'list',state:'paid'}
+  const plan=auditPlan(view,hits,selected)
+  assert.equal(plan.count,3)
+  assert.equal(plan.skipped,5)
+  assert.deepEqual([...plan.groups],[['A',['123','124']],['B',['123']]])
+  assert.equal(auditPlan({...view,mode:'search'},hits,selected).count,0)
+  assert.equal(auditPlan({...view,state:'approved'},hits,selected).count,0)
+  assert.equal(auditPlan(view,hits,new Set()).count,0)
+})
+
+test('audit sends comma-separated packageIds once and counts blank success ids without guessing',async()=>{
+  const script=readFileSync('src-tauri/src/dianxiaomi_audit.js','utf8')
+  const packageIds=['220000000000000001','220000000000000002']
+  for (const [data,counts] of [
+    [{successList:[{id:''},{id:''}],failList:[]},[2,0,0]],
+    [{successList:[{id:''}],failList:[{id:'XM2',msg:'failed'}]},[1,1,0]],
+    [{successList:[{id:''}],failList:[]},[1,0,1]],
+    [null,null],
+  ]) {
+    let calls=0,reply
+    await vm.runInNewContext(script,{
+      __MPROFILE_QUERY__:{packageIds,accountKey:'A',requestId:'test'},
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+      fetch:async(url,opts)=>{
+        calls++
+        assert.equal(url,'/api/package/batchAudit.json')
+        assert.equal(opts.method,'POST')
+        assert.deepEqual([...opts.body],[['packageIds',packageIds.join(',')]])
+        return {ok:true,json:async()=>({code:0,msg:'Successful',data})}
+      }
+    })
+    assert.equal(calls,1)
+    if (!counts) assert.ok(reply.error)
+    else assert.deepEqual([reply.success,reply.failed,reply.unknown],counts)
+    if (counts?.[1]) assert.match(reply.reason,/XM2 failed/)
+  }
+})

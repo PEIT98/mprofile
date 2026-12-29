@@ -366,6 +366,27 @@ pub async fn batch_dianxiaomi_contacts(
 }
 
 #[tauri::command]
+pub async fn audit_dianxiaomi_packages(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, package_ids: Vec<String>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口审核订单".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    let mut seen = std::collections::HashSet::new();
+    if package_ids.is_empty() || package_ids.len() > 300
+        || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        || package_ids.iter().any(|id| id.is_empty() || id.len() > 32 || id.starts_with('0')
+            || !id.bytes().all(|b| b.is_ascii_digit()) || !seen.insert(id))
+    {
+        return Err("请重新勾选待审核的包裹".into());
+    }
+    let data = serde_json::json!({
+        "accountKey": key, "requestId": request_id, "packageIds": package_ids,
+    });
+    run_order_action(&app, &label, include_str!("dianxiaomi_audit.js"), data)
+}
+
+#[tauri::command]
 pub async fn ship_dianxiaomi_package(
     window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
     request_id: String, package_id: String,

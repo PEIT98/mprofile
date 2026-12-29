@@ -1,6 +1,6 @@
 [package]
 name = "mprofile"
-version = "0.1.55"
+version = "0.1.56"
 description = "Browser Profile Manager"
 authors = ["Minh"]
 license = "MIT"

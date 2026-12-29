@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "未提交的待审核、待处理订单批量修改收件信息，其他订单逐单排队。逐单模式支持单独修改邮箱，地址和邮箱分别确认，重试只提交未保存的部分。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "待审核分组新增独立的批量审核按钮。勾选后按账号确认包裹数，审核通过的订单转入待处理，自动刷新列表和分组数量。包含逐单修改收件地址和邮箱功能。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
