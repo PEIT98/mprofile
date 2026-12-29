@@ -424,3 +424,35 @@
 .batch-foot { border-top: 1px solid var(--stroke); }
 .batch-foot [role=status] { margin-right: auto; }
 .batch-foot button { flex: none; }
+
+.batch-menu { position: relative; }
+.order-results .batch-menu > button { background: var(--blue); color: var(--surface); border: 0; }
+.order-results .batch-menu > button:hover { background: var(--blue); text-decoration: none; }
+.batch-options {
+  position: absolute; left: 0; top: 100%; z-index: 12; min-width: 174px; padding: 4px;
+  border: 1px solid var(--stroke); border-radius: 7px; background: var(--surface); box-shadow: 0 6px 22px #12254624;
+}
+.order-results .batch-options button {
+  display: block; width: 100%; padding: 8px 10px; text-align: left; border: 0; font-weight: 500; color: var(--text);
+}
+.order-results .batch-options button:enabled:hover { color: var(--blue); text-decoration: none; }
+.batch-options small { padding: 4px 10px; }
+.batch-contacts { width: min(1320px, 97vw); }
+.batch-contacts table { min-width: 1080px; }
+.batch-contacts td, .batch-contacts th { padding: 9px 6px; font-size: 12px; }
+.batch-contacts tbody tr:is(:hover,:focus-within) { background: var(--soft); }
+.batch-contacts td:first-child div { margin: 4px 0; color: var(--blue); }
+.contact-field { display: grid; align-items: center; grid-template-columns: 40px minmax(0,1fr) 22px; gap: 3px; }
+.contact-field + .contact-field { margin-top: 6px; }
+.contact-field span { color: var(--muted); text-align: right; padding-right: 3px; }
+.batch-contacts .contact-field :is(input,select,textarea) {
+  padding: 5px 6px; min-width: 0; width: 100%; min-height: 30px; border: 1px solid var(--stroke);
+  border-radius: 4px; font-size: 13px; line-height: 18px; background: var(--surface);
+}
+.batch-contacts .contact-field[data-changed] :is(input,select,textarea) { border-color: var(--blue); }
+.batch-contacts .contact-copy { display: grid; place-items: center; width: 22px; height: 26px; border-radius: 4px; }
+.batch-contacts .contact-copy:hover { background: var(--tint); }
+.batch-contacts .contact-copy:disabled { visibility: hidden; }
+@media (hover:hover) {
+  .batch-contacts tr:not(:hover):not(:focus-within) .contact-copy { opacity: 0; }
+}

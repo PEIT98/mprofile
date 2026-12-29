@@ -1,0 +1,35 @@
+import { useEffect, useRef, useState } from 'react'
+
+export type BatchAction = 'picking' | 'contacts'
+export function BatchMenu({ disabled, choose }: { disabled: boolean; choose: (action: BatchAction) => void }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false) }
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [open])
+  function select(action: BatchAction) {
+    setOpen(false); trigger.current?.focus(); choose(action)
+  }
+  return <div className="batch-menu" ref={root} data-dock-menu
+    onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}>
+    <button type="button" ref={trigger} aria-expanded={open} onClick={() => setOpen(true)}
+      onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true) } }}>
+      批量操作 <span aria-hidden="true">▾</span>
+    </button>
+    {open && <div className="batch-options">
+      <button type="button" disabled={disabled} onClick={() => select('picking')}>批量拣货说明</button>
+      <button type="button" disabled={disabled} onClick={() => select('contacts')}>批量修改收件人信息</button>
+      {disabled && <small>请先勾选订单</small>}
+    </div>}
+  </div>
+}

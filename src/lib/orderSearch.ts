@@ -1,3 +1,4 @@
+import type { Contact } from './batchContacts'
 export const fields = {
   orderId: '订单号', packageNumber: '包裹号', fCode: '物流号', sku: '平台SKU',
   sellerComment: '备注', contactName: '收件人', email: '邮箱',
@@ -40,6 +41,7 @@ export type Remark = {
   content: string; color: string; operator: string; time: number; picking: boolean; orderId: string
 }
 export type Row = {
+  contact?: Contact; contactState?: string
   id: string; shipped_time: number; refunded_time: number
   order_create_time: number; order_pay_time: number; order_timeout_time: number
   countryCode: string; shopId: string

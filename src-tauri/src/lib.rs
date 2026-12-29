@@ -62,6 +62,7 @@ pub fn run() {
             dianxiaomi::search_dianxiaomi_orders,
             dianxiaomi::save_dianxiaomi_picking,
             dianxiaomi::batch_dianxiaomi_picking,
+            dianxiaomi::batch_dianxiaomi_contacts,
             dianxiaomi::ship_dianxiaomi_package,
             dianxiaomi::open_dianxiaomi,
             dianxiaomi::close_dianxiaomi,

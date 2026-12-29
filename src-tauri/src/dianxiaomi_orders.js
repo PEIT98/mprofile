@@ -68,6 +68,15 @@
     }
     return times;
   }
+  // Keep the form fields only. An incomplete address must never become a blank overwrite.
+  function contactOf(row, id) {
+    const a = row.dxmPackageAddr;
+    if (!a || (a.id != null && idOf(a) !== id)) return;
+    const keys = ['contactPerson','phoneNumber','mobile','email','companyName','taxNumber',
+      'country','province','city','district','zip','detailAddress','address2','apartmentNumber','shortAddress'];
+    if (!keys.every(k => Object.hasOwn(a, k) && (a[k] == null || typeof a[k] === 'string' || typeof a[k] === 'number'))) return;
+    return Object.fromEntries(keys.map(k => [k, str(a[k])]));
+  }
   function order(row) {
     const packageId = idOf(row);
     const parent = str(row.parentId);
@@ -109,6 +118,7 @@
     else if (group === 'voided' || group === 'risk_control' || group === 'refound') state = group;
     const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
     return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
+      contact: contactOf(row, packageId), contactState: str(row.orderState),
       authId, packageId: target, hasParent: target === packageId,
       state, voided: Number(row.isVoided) === 1, removed: Number(row.isRemoved) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),

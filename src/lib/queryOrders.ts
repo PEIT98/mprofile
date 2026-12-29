@@ -1,3 +1,4 @@
+import type { ContactWrite, ContactResult } from './batchContacts'
 import type { PickingWrite, PickingResult } from './batchPicking'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
@@ -71,5 +72,13 @@ export async function savePickingBatch(profile: BrowserProfile, items: PickingWr
     profile, 'batch_dianxiaomi_picking', { items },
   )
   if (!Array.isArray(reply.results)) throw Error('未收到批量保存结果，请重新查询核对')
+  return reply.results
+}
+
+export async function saveContactBatch(profile: BrowserProfile, orderState: string, items: ContactWrite[]) {
+  const reply = await request<Reply & { results: ContactResult[] }>(
+    profile, 'batch_dianxiaomi_contacts', { orderState, items },
+  )
+  if (!Array.isArray(reply.results)) throw Error('未收到收件信息保存结果，请重新查询核对')
   return reply.results
 }

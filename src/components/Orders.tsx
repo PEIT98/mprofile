@@ -8,9 +8,11 @@ import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
+import { BatchContacts } from './BatchContacts'
+import { BatchMenu, type BatchAction } from './BatchMenu'
 import { BatchPicking } from './BatchPicking'
 import { withPicking, type PickingWrite } from '../lib/batchPicking'
-import { queryCatalog, queryOrders, savePicking, savePickingBatch } from '../lib/queryOrders'
+import { queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
 
 type Props = {
   active: boolean
@@ -231,8 +233,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const [pageNo, setPageNo] = useState(1)
   const [jump, setJump] = useState<string>()
   const bookmarks = useRef(new Map<number, Cursor[]>())
-  const [pickingOpen, setPickingOpen] = useState(false)
-  const [pickingNotice, setPickingNotice] = useState('')
+  const [batchAction, setBatchAction] = useState<BatchAction>()
+  const [batchNotice, setBatchNotice] = useState('')
   const [selected, setSelected] = useState(new Set<number>())
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -282,7 +284,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     if (!canLeave()) return
     const id = ++version.current
     const previous = paging ? batch : undefined
-    setPickingNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
+    setBatchNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
     if (!paging) { bookmarks.current.clear(); setPageNo(1) }
     const sources = [...byKey.keys()].filter(key => !next.owner || next.owner === key)
       .map(key => ({ key, page: 1, offset: 0 }))
@@ -363,7 +365,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const shipped = useCallback((key: string, packageId: string) => {
     setBatch(old => old && ({ ...old, hits: old.hits.map(hit =>
       hit.key === key && hit.row.packageId === packageId && showOrderActions(hit.row)
-        ? { key, row: { ...hit.row, state: 'shipped' } } : hit) }))
+        ? { key, row: { ...hit.row, state: 'shipped', contactState: 'shipped' } } : hit) }))
     setCatalogs(old => {
       const catalog = old[key]
       if (!catalog) return old
@@ -520,11 +522,11 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       {!enabled.length ? <p className="empty-page">请打开上方账号开关，选择参与查询的账号。</p> :
         <section className="order-results" aria-busy={busy}>
           <div className="batch-actions" role="group" aria-label="批量操作">
-            <button type="button" disabled={busy || !selected.size} onClick={() => {
+            <BatchMenu disabled={busy || !selected.size} choose={action => {
               if (!canLeave()) return
-              setError(''); setPickingNotice(''); setPickingOpen(true)
-            }}>批量拣货说明</button>
-            <span role="status">{pickingNotice}</span>
+              setError(''); setBatchNotice(''); setBatchAction(action)
+            }}/>
+            <span role="status">{batchNotice}</span>
           </div>
           <div className="result-summary">
             <label className="select-orders" title="选择当前页的全部订单">
@@ -555,11 +557,28 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
         </section>}
-      {pickingOpen && <BatchPicking hits={hits.filter((_, i) => selected.has(i))} title={title}
+      {batchAction === 'contacts' && <BatchContacts hits={hits.filter((_, i) => selected.has(i))}
+        countries={countryOptions} title={title}
+        submit={(key, state, items) => usingAccount(key, p => saveContactBatch(p, state, items))}
+        applied={(key, items) => {
+          const updates = new Map(items.map(item => [item.id, item]))
+          setBatch(old => old && ({ ...old, hits: old.hits.map(hit => {
+            const item = hit.key === key && updates.get(hit.row.id)
+            if (!item || item.number !== hit.row.number) return hit
+            const { contact } = item
+            const countryCode = contact.country
+            const country = countryOptions.find(c => c.code === countryCode)?.label || countryCode
+            return { key, row: { ...hit.row, contact, countryCode, country } }
+          }) }))
+        }} close={count => {
+          setBatchAction(undefined)
+          if (count) setBatchNotice('已保存 ' + count + ' 个包裹的收件人信息')
+        }}/>}
+      {batchAction === 'picking' && <BatchPicking hits={hits.filter((_, i) => selected.has(i))} title={title}
         submit={(key, items) => usingAccount(key, p => savePickingBatch(p, items))}
         applied={pickingSaved} close={count => {
-          setPickingOpen(false)
-          if (count) setPickingNotice('已保存 ' + count + ' 个包裹的拣货说明')
+          setBatchAction(undefined)
+          if (count) setBatchNotice('已保存 ' + count + ' 个包裹的拣货说明')
         }}/>}
     </div>
   </main>

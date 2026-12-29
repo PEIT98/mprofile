@@ -320,6 +320,50 @@ pub async fn batch_dianxiaomi_picking(
     run_order_action(&app, &label, include_str!("dianxiaomi_batch_picking.js"), data)
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct ContactWrite {
+    id: String,
+    number: String,
+    contact: HashMap<String, String>,
+}
+
+#[tauri::command]
+pub async fn batch_dianxiaomi_contacts(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, order_state: String, items: Vec<ContactWrite>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口修改收件信息".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if items.is_empty() || items.len() > 300 || request_id.len() != 36
+        || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        || order_state.is_empty() || order_state.len() > 64
+        || !order_state.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err("订单状态或请求无效，请重新选择".into());
+    }
+    let fields = ["contactPerson", "phoneNumber", "mobile", "email", "companyName", "taxNumber",
+        "country", "province", "city", "district", "zip", "detailAddress", "address2",
+        "apartmentNumber", "shortAddress"];
+    let mut ids = std::collections::HashSet::new();
+    let mut numbers = std::collections::HashSet::new();
+    for item in &items {
+        if item.id.is_empty() || item.id.len() > 32 || item.id.starts_with('0')
+            || !item.id.bytes().all(|b| b.is_ascii_digit()) || !ids.insert(&item.id)
+            || item.number.is_empty() || item.number.len() > 128 || !numbers.insert(&item.number)
+            || item.contact.len() != fields.len()
+            || !fields.iter().all(|k| item.contact.get(*k).is_some_and(|v| v.len() <= 8192))
+            || item.contact["country"].len() != 2 || item.contact["contactPerson"].trim().is_empty()
+            || item.contact["detailAddress"].trim().is_empty()
+        {
+            return Err("包裹信息不完整、重复或过长，请核对".into());
+        }
+    }
+    let data = serde_json::json!({
+        "accountKey": key, "requestId": request_id, "orderState": order_state, "items": items,
+    });
+    run_order_action(&app, &label, include_str!("dianxiaomi_batch_contacts.js"), data)
+}
+
 #[tauri::command]
 pub async fn ship_dianxiaomi_package(
     window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,

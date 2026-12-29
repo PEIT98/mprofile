@@ -403,3 +403,66 @@ test('batch picking posts ordered repeated fields once, trusts only acknowledged
   assert.ok(reply.error)
   assert.equal(reply.results,undefined)
 })
+
+import { contactEntries, editContact, contactBatches, contactLabels } from '../src/lib/batchContacts.ts'
+
+test('contact plane fills only its column, preserving phone vs mobile and skipping unchanged rows', async () => {
+  const list = ['900719925474090012','900719925474090013','900719925474090014','900719925474090015'].map((id,i) => ({
+    id, orderId:'external-'+i, packageNumber:'XM'+i, orderState:i===3?'approved':'paid',
+    dxmPackageAddr: { id, ...Object.fromEntries(Object.keys(contactLabels).map(k => [k,k+i])),
+      phoneNumber:'010'+i, mobile:'020'+i, country:'CA', address2:i===1 ? null : 'unit '+i, other:'not-projected' },
+  }))
+  const {rows} = await runSearch({code:0,data:{page:{list}}})
+  assert(!JSON.stringify(rows).includes('not-projected'))
+  const entries = contactEntries(Array.from(rows,(row,i)=>({key:i===2?'B':'A',row})))
+  assert.equal(entries[1].contact.address2,'')
+  assert.equal(contactBatches(entries).count,0)
+  for (const k of Object.keys(contactLabels)) {
+    const value = k==='country'?'US':'sample'
+    const filled = editContact(entries,k,value)
+    filled.forEach((e,i)=> assert.deepEqual(e.contact,{...entries[i].original,[k]:value}))
+  }
+  const filled = editContact(entries,'phoneNumber',entries[0].contact.phoneNumber)
+  const plan = contactBatches(filled)
+  assert.equal(plan.count,3)
+  assert.equal(plan.accounts.get('A').get('paid')[0].id,list[1].id)
+  assert.equal(plan.accounts.get('A').get('approved')[0].id,list[3].id)
+  assert.equal(plan.accounts.get('B').get('paid')[0].contact.mobile,'0202')
+  assert.equal(plan.accounts.get('B').get('paid')[0].contact.phoneNumber,'0100')
+  filled[1].saved=true
+  assert.equal(contactBatches(filled).count,2)
+  assert.equal(contactBatches(editContact(filled,'phoneNumber','')).cleared,3)
+})
+
+test('contact form includes empty positions and one orderState, matches results by XM number',async()=>{
+  const script=readFileSync('src-tauri/src/dianxiaomi_batch_contacts.js','utf8')
+  const items=[0,1,2].map(i=>({id:'22000000000000000'+i,number:'XM'+i,contact:{
+    contactPerson:'Name'+i,phoneNumber:'0100',mobile:'080'+i,email:'a+'+i+'@example.org',companyName:'',
+    taxNumber:'',country:'CA',province:'ON',city:'City'+i,district:'',zip:'00'+i,
+    detailAddress:'Unit & '+i,address2:i===1?'suite':'',apartmentNumber:'',shortAddress:'',
+  }}))
+  let sent,reply,calls=0
+  await vm.runInNewContext(script,{
+    __MPROFILE_QUERY__:{items,orderState:'paid',accountKey:'edge:test',requestId:'test'},
+    location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+    window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+    fetch:async(url,opts)=>{
+      calls++
+      assert.equal(url,'/api/order/batchUpdateContactMsg.json')
+      assert.equal(opts.method,'POST')
+      sent=new URLSearchParams(opts.body.toString())
+      return {ok:true,json:async()=>({code:0,data:{successList:[{id:'XM2'}],failList:[{id:'XM0',msg:'failed'}]}})}
+    }
+  })
+  assert.equal(calls,1)
+  assert.deepEqual([...new Set(sent.keys())],['orderIds','detailAddresses','contactPersons','address2s','cities','provinces','countries','zips','phoneNumbers','mobiles','taxNumber','apartmentNumber','companyName','emails','orderState','districts','shortAddresses'])
+  for (const name of new Set(sent.keys())) assert.equal(sent.getAll(name).length,name==='orderState'?1:3)
+  assert.deepEqual(sent.getAll('orderIds'),items.map(i=>i.id))
+  assert.deepEqual(sent.getAll('address2s'),['','suite',''])
+  assert.deepEqual(sent.getAll('phoneNumbers'),['0100','0100','0100'])
+  assert.deepEqual(sent.getAll('mobiles'),items.map(item=>item.contact.mobile))
+  assert.deepEqual(sent.getAll('orderState'),['paid'])
+  assert.equal(reply.results[0].message,'failed')
+  assert.equal(reply.results[1].saved,false)
+  assert.equal(reply.results[2].saved,true)
+})
