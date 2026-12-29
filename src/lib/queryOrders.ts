@@ -1,4 +1,4 @@
-import type { ContactWrite, ContactResult } from './batchContacts'
+import type { ContactWrite, ContactResult, ContactRoute } from './batchContacts'
 import type { PickingWrite, PickingResult } from './batchPicking'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
@@ -75,7 +75,7 @@ export async function savePickingBatch(profile: BrowserProfile, items: PickingWr
   return reply.results
 }
 
-export async function saveContactBatch(profile: BrowserProfile, orderState: string, items: ContactWrite[]) {
+export async function saveContactBatch(profile: BrowserProfile, orderState: ContactRoute, items: ContactWrite[]) {
   const reply = await request<Reply & { results: ContactResult[] }>(
     profile, 'batch_dianxiaomi_contacts', { orderState, items },
   )

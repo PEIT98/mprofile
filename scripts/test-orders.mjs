@@ -404,7 +404,7 @@ test('batch picking posts ordered repeated fields once, trusts only acknowledged
   assert.equal(reply.results,undefined)
 })
 
-import { contactEntries, editContact, contactBatches, contactLabels } from '../src/lib/batchContacts.ts'
+import { contactEntries, editContact, contactBatches, contactLabels, runContactJobs } from '../src/lib/batchContacts.ts'
 
 test('contact plane fills only its column, preserving phone vs mobile and skipping unchanged rows', async () => {
   const list = ['900719925474090012','900719925474090013','900719925474090014','900719925474090015'].map((id,i) => ({
@@ -465,4 +465,74 @@ test('contact form includes empty positions and one orderState, matches results 
   assert.equal(reply.results[0].message,'failed')
   assert.equal(reply.results[1].saved,false)
   assert.equal(reply.results[2].saved,true)
+})
+
+test('contact routing separates submitted, warehouse, voided and active across profiles', async () => {
+  const list = [
+    {orderState:'paid'}, {orderState:'processed'}, {orderState:'approved'}, {orderState:'paid'},
+    {orderState:'paid',commitPlatformTimeStr:'2026-12-01 10:00'},
+    {orderState:'approved',commitPlatformStatus:'success'}, {orderState:'approved',isVoided:1},
+    {orderState:'allocated_has'}, {orderState:'shipped'}, {orderState:'paid'},
+  ].map((o,i) => ({id:String(123+i), packageNumber:'XM'+i, commitPlatformStatus:'uncommit', ...o,
+    dxmPackageAddr:{...Object.fromEntries(Object.keys(contactLabels).map(k=>[k,'x'])),country:'US'}}))
+  const {rows} = await runSearch({code:0,data:{page:{list}}})
+  const entries = contactEntries(Array.from(rows,(row,i)=>({key:i<5?'A':'B',row})))
+  assert.deepEqual(entries.map(e=>e.route),['paid','single','approved','paid','single','single','single','single','single','paid'])
+  const emailed = editContact(entries,'email','new@example.org')
+  assert.equal(emailed[1].contact.email,'x')
+  assert.equal(contactBatches(emailed).count,4)
+  const {jobs,singles} = contactBatches(editContact(emailed,'phoneNumber','0123'))
+  assert.equal(singles,6)
+  assert.deepEqual(jobs[0].items.map(x=>x.number),['XM0','XM3'])
+  assert.deepEqual(jobs.filter(j=>j.route==='single').map(j=>[j.key,j.items.length,j.items[0].number]),
+    [['A',1,'XM1'],['A',1,'XM4'],['B',1,'XM5'],['B',1,'XM6'],['B',1,'XM7'],['B',1,'XM8']])
+  let pending=0, peak=0, pauses=0
+  const done=[]
+  const send=async (key,route,items)=>{
+    peak=Math.max(peak,++pending)
+    await new Promise(resolve=>setImmediate(resolve))
+    pending--
+    if(items[0].number==='XM4') throw Error('test failure')
+    return items.map(item=>({number:item.number,saved:true,message:''}))
+  }
+  await runContactJobs(jobs,send,(_,r)=>done.push(...r),()=>false,async()=>{pauses++})
+  assert.equal(peak,1)
+  assert.equal(pauses,8)
+  assert.equal(done.length,10)
+  assert.deepEqual(done.filter(x=>!x.saved).map(x=>x.number),['XM4'])
+  let stopped=false, calls=0
+  await runContactJobs(jobs,send,()=>calls++,()=>stopped,async()=>{stopped=true})
+  assert.equal(calls,1)
+})
+
+test('single contact form sends packageId, preserves leading spaces, omits email, accepts code 0 with null data',async()=>{
+  const script=readFileSync('src-tauri/src/dianxiaomi_batch_contacts.js','utf8')
+  const item={id:'220000000000000001',number:'XM1',contact:{
+    contactPerson:'Example',phoneNumber:' 01234',mobile:'',email:'skip@example.org',companyName:'Co & Co',
+    country:'US',zip:'01900',province:'State',city:'City',detailAddress:'1 + 2',address2:'2',
+    taxNumber:'',district:'',shortAddress:'',apartmentNumber:'',
+  }}
+  for (const code of [0,1]) {
+    let reply,calls=0
+    await vm.runInNewContext(script,{
+      __MPROFILE_QUERY__:{items:[item],orderState:'single',accountKey:'edge:test',requestId:'test'},
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+      fetch:async(url,opts)=>{
+        calls++
+        assert.equal(url,'/api/dxmPackageAddr/update.json')
+        assert.equal(opts.method,'POST')
+        assert.deepEqual(Object.fromEntries(opts.body),{
+          packageId:item.id,zip:'01900',phone:' 01234',country:'US',province:'State',city:'City',
+          contact:'Example',mobile:'',detailAddr:'1 + 2',address2:'2',companyName:'Co & Co',
+          apartmentNumber:'',taxNumber:'',district:'',shortAddress:'',
+        })
+        return {ok:true,json:async()=>({code,msg:code?'failed':'succeed',data:null})}
+      }
+    })
+    assert.equal(calls,1)
+    assert.equal(reply.results[0].number,'XM1')
+    assert.equal(reply.results[0].saved,code===0)
+    if (code) assert.equal(reply.results[0].message,'failed')
+  }
 })

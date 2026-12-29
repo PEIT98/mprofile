@@ -119,6 +119,7 @@
     const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
     return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
       contact: contactOf(row, packageId), contactState: str(row.orderState),
+      commitStatus: str(row.commitPlatformStatus).trim().toLowerCase(),
       authId, packageId: target, hasParent: target === packageId,
       state, voided: Number(row.isVoided) === 1, removed: Number(row.isRemoved) === 1, country: str(row.countryCN || row.buyerCountry),
       shipping: str(row.agentProviderName), tracking: str(row.trackingNumber || row.newTrackingNumber || row.agentTrackNum),

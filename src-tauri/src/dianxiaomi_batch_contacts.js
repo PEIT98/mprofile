@@ -7,19 +7,35 @@
   const timer = setTimeout(() => controller.abort(), 25000);
   try {
     const body = new URLSearchParams();
-    for (const item of items) body.append('orderIds', item.id);
-    const columns = {
-      detailAddresses: 'detailAddress', contactPersons: 'contactPerson', address2s: 'address2',
-      cities: 'city', provinces: 'province', countries: 'country', zips: 'zip',
-      phoneNumbers: 'phoneNumber', mobiles: 'mobile', taxNumber: 'taxNumber',
-      apartmentNumber: 'apartmentNumber', companyName: 'companyName', emails: 'email',
-      orderState: null, districts: 'district', shortAddresses: 'shortAddress',
-    };
-    for (const [name, field] of Object.entries(columns)) {
-      if (!field) body.append(name, orderState);
-      else for (const item of items) body.append(name, item.contact[field]);
+    const single = orderState === 'single';
+    if (single) {
+      if (items.length !== 1) throw Error('Expected one package');
+      const { id, contact: c } = items[0];
+      const fields = {
+        packageId: id, zip: c.zip, phone: c.phoneNumber, country: c.country,
+        province: c.province, city: c.city, contact: c.contactPerson, mobile: c.mobile,
+        detailAddr: c.detailAddress, address2: c.address2, companyName: c.companyName,
+        apartmentNumber: c.apartmentNumber, taxNumber: c.taxNumber,
+        district: c.district, shortAddress: c.shortAddress,
+      };
+      for (const [name, value] of Object.entries(fields)) body.append(name, value);
+    } else {
+      if (!['paid', 'approved'].includes(orderState)) throw Error('Invalid batch state');
+      for (const item of items) body.append('orderIds', item.id);
+      const columns = {
+        detailAddresses: 'detailAddress', contactPersons: 'contactPerson', address2s: 'address2',
+        cities: 'city', provinces: 'province', countries: 'country', zips: 'zip',
+        phoneNumbers: 'phoneNumber', mobiles: 'mobile', taxNumber: 'taxNumber',
+        apartmentNumber: 'apartmentNumber', companyName: 'companyName', emails: 'email',
+        orderState: null, districts: 'district', shortAddresses: 'shortAddress',
+      };
+      for (const [name, field] of Object.entries(columns)) {
+        if (!field) body.append(name, orderState);
+        else for (const item of items) body.append(name, item.contact[field]);
+      }
     }
-    const response = await fetch('/api/order/batchUpdateContactMsg.json', {
+    const endpoint = single ? '/api/dxmPackageAddr/update.json' : '/api/order/batchUpdateContactMsg.json';
+    const response = await fetch(endpoint, {
       method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'manual',
       signal: controller.signal, body,
       headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest',
@@ -32,7 +48,11 @@
     } else {
       const json = await response.json();
       const data = json?.data;
-      if (String(json?.code) !== '0' || !Array.isArray(data?.successList) || !Array.isArray(data?.failList)) {
+      if (single) {
+        const saved = String(json?.code) === '0';
+        result.results = [{ number: items[0].number, saved,
+          message: saved ? '' : String(json?.msg || '未确认保存，请重新查询核对').slice(0, 180) }];
+      } else if (String(json?.code) !== '0' || !Array.isArray(data?.successList) || !Array.isArray(data?.failList)) {
         result.error = String(json?.msg || '店小秘未确认保存，请重新查询核对').slice(0, 180);
       } else {
         const ok = new Set(data.successList.map(x => String(x.id)));

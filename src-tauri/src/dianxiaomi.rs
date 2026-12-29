@@ -336,8 +336,8 @@ pub async fn batch_dianxiaomi_contacts(
     let (key, label) = identity(&browser, &profile_id)?;
     if items.is_empty() || items.len() > 300 || request_id.len() != 36
         || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        || order_state.is_empty() || order_state.len() > 64
-        || !order_state.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || !matches!(order_state.as_str(), "paid" | "approved" | "single")
+        || (order_state == "single" && items.len() != 1)
     {
         return Err("订单状态或请求无效，请重新选择".into());
     }

@@ -10,8 +10,11 @@ export type Field = keyof typeof contactLabels
 export type Contact = Record<Field, string>
 export type ContactWrite = { id: string; number: string; contact: Contact }
 export type ContactResult = { number: string; saved: boolean; message: string }
+export type ContactRoute = 'paid' | 'approved' | 'single'
+export type ContactJob = { key: string; route: ContactRoute; items: ContactWrite[] }
+export type ContactSubmit = (key: string, route: ContactRoute, items: ContactWrite[]) => Promise<ContactResult[]>
 export type Entry = {
-  key: string; id: string; number: string; orderId: string; state: string
+  key: string; id: string; number: string; orderId: string; route: ContactRoute
   original: Contact; contact: Contact; issue: string; saved: boolean; error: string
 }
 const fields = Object.keys(contactLabels) as Field[]
@@ -31,36 +34,78 @@ export function contactEntries(hits: Hit[]): Entry[] {
     if (id && ids.has(token)) return []
     ids.add(token)
     let issue = ''
-    if (!row.hasParent || !/^[1-9]\d{0,31}$/.test(id) || !number || !contactState || duplicate.has(key + '/' + number)) {
+    if (!row.hasParent || row.packageId !== id || !/^[1-9]\d{0,31}$/.test(id) || !number || !contactState || duplicate.has(key + '/' + number)) {
       issue = '包裹标识或状态不完整，请重新查询'
     } else if (!contact) issue = '缺少完整收件信息，请在店小秘核对'
     else if (fields.some(k => /\*{3,}/.test(contact[k]))) issue = '收件信息已脱敏，请在店小秘核对'
     const original = contact ?? blank
-    return [{ key, id, number, orderId, state: contactState || '', original, contact:original, issue, saved:false, error:'' }]
+    // The batch endpoint is reserved for unsubmitted, active paid/approved orders.
+    // For a complete parent, id is also the packageId required by the single endpoint.
+    const route: ContactRoute = !row.submitted && (!row.commitStatus || row.commitStatus === 'uncommit')
+      && !row.voided && !row.removed && row.state === contactState
+      && (contactState === 'paid' || contactState === 'approved') ? contactState : 'single'
+    return [{ key, id, number, orderId, route, original, contact:original, issue, saved:false, error:'' }]
   })
 }
 
 export function editContact(entries: Entry[], field: Field, value: string, target?: number) {
   return entries.map((entry, index) =>
-    entry.saved || entry.issue || (target !== undefined && target !== index) || entry.contact[field] === value
+    entry.saved || entry.issue || (field === 'email' && entry.route === 'single') ||
+    (target !== undefined && target !== index) || entry.contact[field] === value
       ? entry : { ...entry, error: '', contact: { ...entry.contact, [field]: value } })
 }
 
 export function contactBatches(entries: Entry[]) {
-  const accounts = new Map<string, Map<string, ContactWrite[]>>()
+  const accounts = new Map<string, Map<ContactRoute, ContactWrite[]>>()
+  const jobs: ContactJob[] = []
+  let singles = 0
   let count = 0, cleared = 0, invalid = ''
-  for (const { key, state, id, number, original, contact, issue, saved } of entries) {
+  for (const { key, route, id, number, original, contact, issue, saved } of entries) {
     if (issue || saved || !fields.some(k => contact[k] !== original[k])) continue
     if (!contact.contactPerson.trim() || !contact.detailAddress.trim() || !/^[A-Z]{2}$/.test(contact.country)) {
       invalid ||= number + ' 请填写姓名、国家及地址1'
     }
     if (fields.some(k => original[k].trim() && !contact[k].trim())) cleared++
-    const states = accounts.get(key) ?? new Map<string, ContactWrite[]>()
-    const items = states.get(state) ?? []
-    items.push({id, number, contact})
-    states.set(state, items)
-    accounts.set(key, states)
+    const item = { id, number, contact }
+    if (route === 'single') {
+      if (contact.email !== original.email) invalid ||= number + ' 逐单修改不支持更改邮箱'
+      jobs.push({ key, route, items: [item] })
+      singles++
+    } else {
+      const states = accounts.get(key) ?? new Map<ContactRoute, ContactWrite[]>()
+      let items = states.get(route)
+      if (!items) {
+        items = []
+        states.set(route, items)
+        accounts.set(key, states)
+        jobs.push({ key, route, items })
+      }
+      items.push(item)
+    }
     count++
   }
-  return { accounts, count, invalid, cleared }
+  return { accounts, jobs, count, singles, invalid, cleared }
+}
+
+// All profiles share this queue. Finish the previous write before starting the next one.
+export async function runContactJobs(
+  jobs: ContactJob[], submit: ContactSubmit,
+  onResult: (job: ContactJob, results: ContactResult[]) => void,
+  stopped: () => boolean,
+  pause = () => new Promise<void>(resolve => setTimeout(resolve, 600)),
+) {
+  for (const [index, job] of jobs.entries()) {
+    if (stopped()) break
+    if (index && (job.route === 'single' || jobs[index - 1].route === 'single')) await pause()
+    if (stopped()) break
+    let results: ContactResult[]
+    try {
+      results = await submit(job.key, job.route, job.items)
+    } catch (error) {
+      results = job.items.map(({number}) => ({
+        number, saved: false, message: error instanceof Error ? error.message : String(error),
+      }))
+    }
+    onResult(job, results)
+  }
 }
