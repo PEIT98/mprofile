@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "修改收件人信息时，未提交的待审核、待处理订单使用批量接口，其余订单按顺序逐单保存。支持查看进度、停止后续请求，逐单接口不支持修改邮箱。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "未提交的待审核、待处理订单批量修改收件信息，其他订单逐单排队。逐单模式支持单独修改邮箱，地址和邮箱分别确认，重试只提交未保存的部分。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

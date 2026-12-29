@@ -8,8 +8,12 @@
   try {
     const body = new URLSearchParams();
     const single = orderState === 'single';
-    if (single) {
-      if (items.length !== 1) throw Error('Expected one package');
+    const email = orderState === 'email';
+    if ((email || single) && items.length !== 1) throw Error('Expected one package');
+    if (email) {
+      body.append('packageId', items[0].id);
+      body.append('buyerEmail', items[0].contact.email);
+    } else if (single) {
       const { id, contact: c } = items[0];
       const fields = {
         packageId: id, zip: c.zip, phone: c.phoneNumber, country: c.country,
@@ -34,7 +38,8 @@
         else for (const item of items) body.append(name, item.contact[field]);
       }
     }
-    const endpoint = single ? '/api/dxmPackageAddr/update.json' : '/api/order/batchUpdateContactMsg.json';
+    const endpoint = email ? '/api/package/updateBuyerEmail.json'
+      : single ? '/api/dxmPackageAddr/update.json' : '/api/order/batchUpdateContactMsg.json';
     const response = await fetch(endpoint, {
       method: 'POST', credentials: 'include', cache: 'no-store', redirect: 'manual',
       signal: controller.signal, body,
@@ -48,7 +53,7 @@
     } else {
       const json = await response.json();
       const data = json?.data;
-      if (single) {
+      if (single || email) {
         const saved = String(json?.code) === '0';
         result.results = [{ number: items[0].number, saved,
           message: saved ? '' : String(json?.msg || '未确认保存，请重新查询核对').slice(0, 180) }];

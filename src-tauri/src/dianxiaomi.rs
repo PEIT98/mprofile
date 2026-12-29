@@ -336,8 +336,8 @@ pub async fn batch_dianxiaomi_contacts(
     let (key, label) = identity(&browser, &profile_id)?;
     if items.is_empty() || items.len() > 300 || request_id.len() != 36
         || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-        || !matches!(order_state.as_str(), "paid" | "approved" | "single")
-        || (order_state == "single" && items.len() != 1)
+        || !matches!(order_state.as_str(), "paid" | "approved" | "single" | "email")
+        || (matches!(order_state.as_str(), "single" | "email") && items.len() != 1)
     {
         return Err("订单状态或请求无效，请重新选择".into());
     }
@@ -352,8 +352,9 @@ pub async fn batch_dianxiaomi_contacts(
             || item.number.is_empty() || item.number.len() > 128 || !numbers.insert(&item.number)
             || item.contact.len() != fields.len()
             || !fields.iter().all(|k| item.contact.get(*k).is_some_and(|v| v.len() <= 8192))
-            || item.contact["country"].len() != 2 || item.contact["contactPerson"].trim().is_empty()
-            || item.contact["detailAddress"].trim().is_empty()
+            || (order_state != "email" && (item.contact["country"].len() != 2
+                || item.contact["contactPerson"].trim().is_empty()
+                || item.contact["detailAddress"].trim().is_empty()))
         {
             return Err("包裹信息不完整、重复或过长，请核对".into());
         }

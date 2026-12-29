@@ -404,7 +404,7 @@ test('batch picking posts ordered repeated fields once, trusts only acknowledged
   assert.equal(reply.results,undefined)
 })
 
-import { contactEntries, editContact, contactBatches, contactLabels, runContactJobs } from '../src/lib/batchContacts.ts'
+import { contactEntries, editContact, contactBatches, contactLabels, runContactJobs, applyContactResult } from '../src/lib/batchContacts.ts'
 
 test('contact plane fills only its column, preserving phone vs mobile and skipping unchanged rows', async () => {
   const list = ['900719925474090012','900719925474090013','900719925474090014','900719925474090015'].map((id,i) => ({
@@ -479,9 +479,10 @@ test('contact routing separates submitted, warehouse, voided and active across p
   const entries = contactEntries(Array.from(rows,(row,i)=>({key:i<5?'A':'B',row})))
   assert.deepEqual(entries.map(e=>e.route),['paid','single','approved','paid','single','single','single','single','single','paid'])
   const emailed = editContact(entries,'email','new@example.org')
-  assert.equal(emailed[1].contact.email,'x')
-  assert.equal(contactBatches(emailed).count,4)
-  const {jobs,singles} = contactBatches(editContact(emailed,'phoneNumber','0123'))
+  assert.equal(emailed[1].contact.email,'new@example.org')
+  assert.equal(contactBatches(emailed).count,10)
+  assert.equal(contactBatches(emailed).jobs.filter(j=>j.route==='email').length,6)
+  const {jobs,singles} = contactBatches(editContact(entries,'phoneNumber','0123'))
   assert.equal(singles,6)
   assert.deepEqual(jobs[0].items.map(x=>x.number),['XM0','XM3'])
   assert.deepEqual(jobs.filter(j=>j.route==='single').map(j=>[j.key,j.items.length,j.items[0].number]),
@@ -534,5 +535,55 @@ test('single contact form sends packageId, preserves leading spaces, omits email
     assert.equal(reply.results[0].number,'XM1')
     assert.equal(reply.results[0].saved,code===0)
     if (code) assert.equal(reply.results[0].message,'failed')
+  }
+})
+
+test('contact email posts only packageId and buyerEmail and checks code even with null data', async () => {
+  const script=readFileSync('src-tauri/src/dianxiaomi_batch_contacts.js','utf8')
+  const item={id:'220000000000000001',number:'XM1',contact:{email:'a+b@example.org',city:'not sent'}}
+  for (const code of [0,1]) {
+    let reply,calls=0
+    await vm.runInNewContext(script,{
+      __MPROFILE_QUERY__:{items:[item],orderState:'email',accountKey:'edge:test',requestId:'test'},
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      window:{__TAURI__:{event:{emitTo(target,event,payload){reply=payload}}}},
+      fetch:async(url,opts)=>{
+        calls++
+        assert.equal(url,'/api/package/updateBuyerEmail.json')
+        assert.equal(opts.method,'POST')
+        assert.deepEqual([...opts.body],[['packageId',item.id],['buyerEmail',item.contact.email]])
+        return {ok:true,json:async()=>({code,msg:code?'failed':'succeed',msgCode:null,data:null})}
+      }
+    })
+    assert.equal(calls,1)
+    assert.equal(reply.results[0].number,'XM1')
+    assert.equal(reply.results[0].saved,code===0)
+    if (code) assert.equal(reply.results[0].message,'failed')
+  }
+})
+
+test('contact address and email have independent confirmations and retries', async()=>{
+  const original={...Object.fromEntries(Object.keys(contactLabels).map(k=>[k,'x'])),country:'US',email:'old@example.org'}
+  const entries=contactEntries([{key:'A',row:{id:'123',packageId:'123',number:'XM1',hasParent:true,contactState:'processed',state:'processed',contact:original}}])
+  const emailOnly=editContact(entries,'email','new@example.org')
+  assert.deepEqual(contactBatches(emailOnly).jobs.map(j=>j.route),['email'])
+  const both=editContact(emailOnly,'city','London')
+  const {jobs,count}=contactBatches(both)
+  assert.equal(count,1)
+  assert.deepEqual(jobs.map(j=>j.route),['single','email'])
+  for (const failed of ['single','email']) {
+    let snapshot=both, pauses=0
+    await runContactJobs(jobs,async(_,route)=>[{number:'XM1',saved:route!==failed,message:'error'}],
+      (job,results)=>{snapshot=applyContactResult(snapshot,job,results).next},
+      ()=>false,async()=>{pauses++})
+    assert.equal(pauses,1)
+    assert.equal(snapshot[0].saved,false)
+    assert.equal(snapshot[0].original.city,failed==='single'?'x':'London')
+    assert.equal(snapshot[0].original.email,failed==='email'?'old@example.org':'new@example.org')
+    const retry=contactBatches(snapshot).jobs
+    assert.deepEqual(retry.map(j=>j.route),[failed])
+    const {next}=applyContactResult(snapshot,retry[0],[{number:'XM1',saved:true}])
+    assert.equal(next[0].saved,true)
+    assert.equal(contactBatches(next).count,0)
   }
 })

@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { Hit } from '../lib/orderDesk'
-import { contactBatches, contactEntries, contactLabels, editContact, runContactJobs, type Entry, type Field, type ContactSubmit, type ContactWrite } from '../lib/batchContacts'
+import { contactBatches, contactEntries, contactLabels, editContact, runContactJobs, applyContactResult, type Entry, type Field, type ContactSubmit, type ContactWrite } from '../lib/batchContacts'
 
 type Countries = { code: string; label: string }[]
 type Props = {
@@ -32,10 +32,8 @@ const ContactRow = memo(function ContactRow({ entry, index, account, countries, 
     {columns.map(column => <td key={column[0]}>{column.map(field => {
       const label = contactLabels[field]
       const value = contact[field]
-      const noEmail = field === 'email' && entry.route === 'single'
       const input = {
-        title: noEmail ? '逐单接口不支持修改邮箱' : undefined,
-        'aria-label': (number || orderId) + ' ' + label, value, disabled: locked || noEmail,
+        'aria-label': (number || orderId) + ' ' + label, value, disabled: locked,
         onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
           change(field, e.currentTarget.value, index),
       }
@@ -48,7 +46,7 @@ const ContactRow = memo(function ContactRow({ entry, index, account, countries, 
         </select> : field === 'detailAddress' || field === 'address2'
           ? <textarea {...input} rows={2} autoComplete="off"/>
           : <input {...input} type="text" autoComplete="off"/>}
-        <button type="button" className="contact-copy" disabled={locked || noEmail}
+        <button type="button" className="contact-copy" disabled={locked}
           title={'只将本行的' + label + '填入全部可编辑行'} aria-label={'批量填充' + label}
           onClick={() => change(field, value)}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
@@ -101,26 +99,22 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
     sending.current = true
     setBusy(true); setClear(false); setNotice(''); setUndo(undefined)
     stop.current = false
-    setProgress({ done: 0, total: count, stopping: false })
-    let completed = 0, confirmed = 0
+    const total = jobs.reduce((sum, job) => sum + job.items.length, 0)
+    setProgress({ done: 0, total, stopping: false })
+    let completed = 0
+    let snapshot = entries.map(e => e.error ? { ...e, error: '' } : e)
     try {
-      await runContactJobs(jobs, submit, ({ key, items }, results) => {
-        const byNumber = new Map(results.map(r => [r.number, r]))
-        const success = items.filter(item => byNumber.get(item.number)?.saved === true)
-        const ids = new Set(items.map(item => item.id))
-        if (success.length) applied(key, success)
-        completed += items.length
-        confirmed += success.length
-        setEntries(old => old.map(e => {
-          if (e.key !== key || !ids.has(e.id)) return e
-          const result = byNumber.get(e.number)
-          return result?.saved === true ? { ...e, saved: true, error: '' } :
-            { ...e, error: result?.message || '未确认，请重新查询核对' }
-        }))
-        setProgress({ done: completed, total: count, stopping: stop.current })
+      await runContactJobs(jobs, submit, (job, results) => {
+        const { next, updates } = applyContactResult(snapshot, job, results)
+        snapshot = next
+        if (updates.length) applied(job.key, updates)
+        completed += job.items.length
+        setEntries(next)
+        setProgress({ done: completed, total, stopping: stop.current })
       }, () => stop.current)
-      if (confirmed === count && !entries.some(e => e.issue)) close(saved + confirmed)
-      else if (completed < count) setNotice('已停止，剩余 ' + (count - completed) + ' 个包裹未提交')
+      const confirmed = snapshot.filter(e => e.saved).length
+      if (confirmed === saved + count && !snapshot.some(e => e.issue)) close(confirmed)
+      else if (completed < total) setNotice('已停止，剩余 ' + (total - completed) + ' 项未提交')
       else setNotice('请核对标记的包裹')
     } finally {
       sending.current = false
@@ -131,7 +125,7 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
     onCancel={e => { e.preventDefault(); cancel() }}>
     <div className="batch-head">
       <h2 id="contacts-title">批量修改收件人信息</h2>
-      <span>{entries.length} 个包裹 · 小飞机只填充同一列{entries.some(e => e.route === 'single') && ' · 逐单修改不支持邮箱'}</span>
+      <span>{entries.length} 个包裹 · 小飞机只填充同一列{entries.some(e => e.route === 'single') && ' · 逐单模式下地址和邮箱分别保存'}</span>
       <button type="button" aria-label="关闭" disabled={busy} onClick={cancel}>×</button>
     </div>
     <div className="batch-scroll">
@@ -147,7 +141,7 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
       </table>
     </div>
     <div className="batch-foot">
-      <div role="status">{busy ? (progress.stopping ? '正在停止' : '正在保存') + ' · 已处理 ' + progress.done + ' / ' + progress.total : clear ? '将清空 ' + cleared + ' 个包裹中原有的字段，请核对。' :
+      <div role="status">{busy ? (progress.stopping ? '正在停止' : '正在保存') + ' · 已处理 ' + progress.done + ' / ' + progress.total + ' 项' : clear ? '将清空 ' + cleared + ' 个包裹中原有的字段，请核对。' :
         <>{saved > 0 && '已保存 ' + saved + ' · '}{failed > 0 && '未成功 ' + failed + ' · '}批量 {count - singles} 单 · 逐单 {singles} 单{notice && ' · ' + notice}</>}
         {invalid && <p role="alert">{invalid}</p>}
       </div>
