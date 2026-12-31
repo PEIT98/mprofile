@@ -1052,3 +1052,51 @@ test('runtime: an overlapping shipment is rejected while other profiles may use 
   await runtime.write('A',['pages'],submit,['2'])
   assert.equal(calls,3)
 })
+
+test('picking textarea fits long URLs and newlines, reflows on resize and shrinks on deletion',
+  {skip:process.platform !== 'win32'}, async () => {
+    const { existsSync, mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { pathToFileURL } = await import('node:url')
+    const { execFileSync } = await import('node:child_process')
+    const browser = [process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean)
+      .flatMap(root => ['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe'].map(bin => join(root,bin)))
+      .find(file => existsSync(file))
+    assert.ok(browser, 'A Chromium browser is needed for this Windows layout test')
+    const folder = mkdtempSync(join(tmpdir(),'mprofile-note-'))
+    try {
+      const file = join(folder,'note.html')
+      const css = readFileSync('src/styles.css','utf8').replace('@import "tailwindcss";','')
+      writeFileSync(file,`<!doctype html><meta charset="utf-8">
+        <style>*{box-sizing:border-box;margin:0}button,input,textarea{font:inherit}${css}</style>
+        <article class="order-card compact-order" style="width:1400px">
+          <div class="package-grid"><fieldset class="package-editor"><div></div>
+            <div class="picker-editor"><textarea rows="3" wrap="soft"></textarea>
+            <div class="save-row"><span>自动保存</span></div></div>
+          </fieldset><div></div></div>
+        </article><script>
+          const card = document.querySelector('article'), note = document.querySelector('textarea')
+          const failures = []
+          const fit = () => note.scrollHeight <= note.clientHeight + 1 && note.scrollWidth <= note.clientWidth + 1
+          const initial = note.offsetHeight
+          if (getComputedStyle(note).fontSize !== '12px') failures.push('font')
+          note.value = 'https://example.org/products/' + 'abcdefghijklmn'.repeat(32)
+          const long = note.offsetHeight
+          if (!fit() || long <= initial) failures.push('url')
+          card.style.width = '940px'
+          if (!fit() || note.offsetHeight <= long) failures.push('resize')
+          note.value = Array(14).fill('配货员备注').join(String.fromCharCode(10))
+          if (!fit() || note.offsetHeight <= initial) failures.push('multiline')
+          note.value = ''
+          if (!fit() || note.offsetHeight !== initial) failures.push('shrink')
+          document.body.setAttribute('data-layout', failures.join(',') || 'pass')
+        </script>`)
+      const html = execFileSync(browser, ['--headless','--no-first-run','--no-default-browser-check',
+        '--disable-background-networking','--user-data-dir='+join(folder,'profile'),'--window-size=1500,900',
+        '--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:25000,stdio:['ignore','pipe','pipe']})
+      assert.equal(html.match(/<body[^>]*data-layout="([^"]+)"/)?.[1],'pass')
+    } finally {
+      rmSync(folder,{recursive:true,force:true,maxRetries:3})
+    }
+  })

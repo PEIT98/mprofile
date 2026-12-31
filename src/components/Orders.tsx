@@ -1,5 +1,5 @@
 import { forAccounts, ProfileQueue } from '../lib/dxm/queue'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
@@ -36,6 +36,28 @@ export function ParcelIcon() {
   </svg>
 }
 
+// Older WebView2 builds need a fallback when the note or column width changes.
+function usePickingHeight(value: string) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || CSS.supports('field-sizing', 'content')) return
+    let width = -1
+    const fit = () => {
+      if (!el.clientWidth || width === el.clientWidth) return
+      width = el.clientWidth
+      el.style.height = 'auto'
+      const border = el.offsetHeight - el.clientHeight
+      el.style.height = el.scrollHeight + border + 'px'
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [value])
+  return ref
+}
+
 type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
   profileName: string; accountName: string; index: number; selected: boolean
@@ -45,6 +67,7 @@ type CardProps = {
 }
 const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, onSelect, onSaved, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
+  const pickingRef = usePickingHeight(draft.other)
   const saved = useRef(draft)
   const live = useRef(draft)
   const sent = useRef(draft)
@@ -118,12 +141,12 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
       <div className="order-summary">
         <input type="checkbox" aria-label={'选择订单 ' + (row.orderId || row.number || index + 1)}
           checked={selected} onChange={e => onSelect(profileKey(profile), index, e.currentTarget.checked)}/>
-        <strong>{row.orderId || '无订单号'}</strong>
-        <div className="country-picking">
-          <b className="order-country">{row.country || '国家未知'}</b>
+        <div className="order-id-picking">
+          <strong>{row.orderId || '无订单号'}</strong>
           <ColorPicker value={draft.color} mark={pickingMark(draft, row.products)} disabled={!!draft.issue}
             choose={color => edit({ ...live.current, color }, true)}/>
         </div>
+        <b className="order-country">{row.country || '国家未知'}</b>
         <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
         <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
         {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
@@ -176,7 +199,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         {!row.products.length && <p className="no-products">暂无商品明细</p>}
       </div>
       <div className="picker-editor">
-        <textarea rows={3} onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
+        <textarea ref={pickingRef} rows={3} wrap="soft" onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
           title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
           value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
         <div className="save-row">
