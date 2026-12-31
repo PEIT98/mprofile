@@ -1,3 +1,4 @@
+import { runSeries } from './dxm/queue.ts'
 import type { Hit } from './orderDesk.ts'
 
 export const contactLabels = {
@@ -113,17 +114,20 @@ export function applyContactResult(entries: Entry[], job: ContactJob, results: C
 
 const individual = (route: ContactRoute) => route === 'single' || route === 'email'
 
-// All profiles share this queue. Finish the previous write before starting the next one.
+// Keep address and email updates ordered within one account.
 export async function runContactJobs(
   jobs: ContactJob[], submit: ContactSubmit,
   onResult: (job: ContactJob, results: ContactResult[]) => void,
   stopped: () => boolean,
-  pause = () => new Promise<void>(resolve => setTimeout(resolve, 600)),
+  pause?: () => Promise<void>,
 ) {
-  for (const [index, job] of jobs.entries()) {
-    if (stopped()) break
-    if (index && (individual(job.route) || individual(jobs[index - 1].route))) await pause()
-    if (stopped()) break
+  const groups = new Map<string, ContactJob[]>()
+  for (const job of jobs) {
+    const list = groups.get(job.key) ?? []
+    list.push(job)
+    groups.set(job.key, list)
+  }
+  await runSeries(groups, async (_, job) => {
     let results: ContactResult[]
     try {
       results = await submit(job.key, job.route, job.items)
@@ -133,5 +137,5 @@ export async function runContactJobs(
       }))
     }
     onResult(job, results)
-  }
+  }, stopped, pause, (a,b) => individual(a.route) || individual(b.route))
 }

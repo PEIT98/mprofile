@@ -1,7 +1,8 @@
 // Keep full account responses inside the originating webview.
 (async () => {
   if (location.origin !== 'https://www.dianxiaomi.com') return;
-  const { accountKey, requestId } = __MPROFILE_QUERY__;
+  const { accountKey, requestId, filters } = __MPROFILE_QUERY__;
+  const parts = new Set(filters?.catalogParts || ['shops', 'groups', 'counts']);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
   const out = { accountKey, shops: [], counts: {}, account: '', warnings: [] };
@@ -18,7 +19,7 @@
   const text = v => typeof v === 'string' ? v.trim().slice(0, 180) : '';
   try {
     await Promise.all([
-      read('/api/userIn.json').then(data => {
+      parts.has('shops') && read('/api/userIn.json').then(data => {
         if (!data.shopMap || typeof data.shopMap !== 'object') throw Error();
         out.account = text(data.account) || text(data.accountAlias);
         for (const [key, shop] of Object.entries(data.shopMap)) {
@@ -27,8 +28,8 @@
           if (!/^[1-9]\d{0,31}$/.test(id)) continue;
           out.shops.push({ id, name: text(shop.name) || text(shop.account) || id, platform: text(shop.platform) });
         }
-      }).catch(() => out.warnings.push('店铺加载失败')),
-      read('/api/package/getCountNum.json', new URLSearchParams({
+      }).catch(() => { out.shopsFailed = true; out.warnings.push('店铺加载失败'); }),
+      parts.has('counts') && read('/api/package/getCountNum.json', new URLSearchParams({
         state: 'processed', storageId: '0', isOversea: '0', commitPlatform: '', axios_cancelToken: 'true',
       })).then(data => {
         for (const key of ['applySuccessNum','applyFailNum']) {
@@ -36,8 +37,8 @@
           if (n == null || n === '' || !Number.isSafeInteger(+n) || +n < 0) throw Error();
           out.counts[key] = +n;
         }
-      }).catch(() => out.warnings.push('运单号申请数量加载失败')),
-      read('/api/shopGroup/getList.json?type=1&platform=').then(data => {
+      }).catch(() => { out.countsFailed = true; out.warnings.push('运单号申请数量加载失败'); }),
+      parts.has('groups') && read('/api/shopGroup/getList.json?type=1&platform=').then(data => {
         if (!Array.isArray(data.shopGroupList) || (data.code != null && String(data.code) !== '0')) throw Error();
         out.shopGroups = data.shopGroupList.map(group => {
           const id = String(group.idStr || group.id || '');
@@ -47,7 +48,7 @@
           return { id, name: text(group.name), shopIds };
         });
       }).catch(() => out.warnings.push('店铺组合加载失败')),
-      read('/api/package/getStateCount.json', new URLSearchParams({ getType: '' })).then(data => {
+      parts.has('counts') && read('/api/package/getStateCount.json', new URLSearchParams({ getType: '' })).then(data => {
         const counts = data.orderCount;
         if (!counts || typeof counts !== 'object') throw Error();
         for (const key of ['paidCount','approvedCount','processedCount','allocatedHasCount','allocatedOutCount',
@@ -55,7 +56,7 @@
           const n = counts[key];
           if (n != null && n !== '' && Number.isSafeInteger(+n) && +n >= 0) out.counts[key] = +n;
         }
-      }).catch(() => out.warnings.push('分组数量加载失败')),
+      }).catch(() => { out.countsFailed = true; out.warnings.push('分组数量加载失败'); }),
     ]);
   } finally {
     clearTimeout(timer);

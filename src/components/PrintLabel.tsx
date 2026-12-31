@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { invoke } from '@tauri-apps/api/core'
 import type { ProfileWithStatus } from '../types/profile'
 import { showOrderActions, type Row } from '../lib/orderSearch'
-import { shipPackage } from '../lib/queryOrders'
+import { printLabel, shipPackage } from '../lib/queryOrders'
 import { profileKey } from '../lib/profileOrder'
 
 type Props = {
@@ -38,9 +37,7 @@ export function PackageActions({ row, profile, acquire, pending, onShipped }: Pr
       try {
         if (!mounted.current) return
         if (action === 'print') {
-          const name = await invoke<string>('print_dianxiaomi_label', {
-            browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId,
-          })
+          const name = await printLabel(profile, row)
           setPrinter(name)
         } else {
           try {

@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { startDianxiaomiAutoCheck, finishDianxiaomiAutoCheck } from '../lib/tauri'
 import { classify, verifySession, scheduleAfter, getBadge, setBadge, CHECK_EVENT, IDLE_MS, CHECK_MS, type DxmLoginEvent, type Outcome } from '../lib/dianxiaomiAuto'
 import { saveDxmCheck } from '../lib/dianxiaomiStatus'
+import { runtime } from '../lib/dxm/runtime'
 import { profileKey } from '../lib/profileOrder'
 import type { ProfileWithStatus } from '../types/profile'
 import type { Organization } from '../lib/organization'
@@ -76,7 +77,7 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
           saveDxmCheck(key, { status: result === 'ready' ? 'logged_in' : 'logged_out', checkedAt: Date.now() })
         }
         setBadge(key, result)
-        if (result !== 'ready') await release(entry)
+        if (result !== 'ready') { runtime.reset(key); await release(entry) }
       } finally {
         entry.busy = false
         entry.cancel = undefined
@@ -90,6 +91,7 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
       for (const [key, entry] of entries) {
         if (!keys.has(key)) {
           entry.cancel?.()
+          runtime.reset(key)
           entries.delete(key)
           setBadge(key)
           void release(entry)
@@ -160,6 +162,7 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
           const entry = entries.get(key)
           if (!entry || disposed) return
           if (payload.ticket != null) { entry.receive?.(payload); return }
+          runtime.reset(key)
           entry.cancel?.()
           entry.manual = true
           entry.release = Infinity
@@ -173,6 +176,7 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
           const entry = entries.get(key)
           if (!entry || disposed) return
           entry.cancel?.()
+          if (entry.manual) runtime.reset(key)
           entry.manual = false
           entry.release = Infinity
           const badge = getBadge(key)
@@ -186,6 +190,7 @@ export function useDianxiaomiAuto(profiles: ProfileWithStatus[], organization: O
           const entry = entries.get(key)
           if (!entry || disposed) return
           entry.cancel?.()
+          runtime.reset(key)
           entry.manual = true
           entry.release = Infinity
           setBadge(key, 'manual')

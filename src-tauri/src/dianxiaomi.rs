@@ -217,6 +217,7 @@ pub struct OrderFilters {
     state: String,
     shop_id: String,
     apply_status: Option<String>,
+    catalog_parts: Option<Vec<String>>,
     country: String,
     order_field: String,
     ascending: bool,
@@ -229,6 +230,9 @@ impl OrderFilters {
         let date = |s: &str| s.is_empty() || (s.len() == 10 && s.bytes().enumerate().all(|(i,b)|
             if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
         matches!(self.page_size, 20 | 50 | 100 | 200 | 300)
+            && self.catalog_parts.as_ref().map_or(true, |parts| self.mode == "catalog"
+                && (1..=3).contains(&parts.len())
+                && parts.iter().all(|s| matches!(s.as_str(), "shops" | "groups" | "counts")))
             && matches!(self.apply_status.as_deref(), None | Some("success") | Some("fail"))
             && matches!(self.mode.as_str(), "catalog" | "list" | "search")
             && matches!(self.state.as_str(), "-1" | "paid" | "approved" | "processed" | "allocated_has" | "allocated_out"

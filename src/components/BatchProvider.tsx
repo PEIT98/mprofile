@@ -1,3 +1,4 @@
+import { runSeries } from '../lib/dxm/queue'
 import { useEffect, useRef, useState } from 'react'
 import { providerChanges, type PackagePlan, type Provider, type ProviderChange, type ProviderSelection } from '../lib/batchAudit'
 import type { Hit } from '../lib/orderDesk'
@@ -70,24 +71,28 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
     setExpanded('')
     let completed = 0, successes = 0
     try {
-      for (const [key, { authId }] of changes) {
-        for (const id of plan.groups.get(key)!) {
-          if (completed && !stop.current) await new Promise(resolve => setTimeout(resolve, 500))
-          if (stop.current) return
-          const row = hits.find(hit => hit.key === key && hit.row.packageId === id)?.row
-          const label = title(key) + ' · ' + (row?.number || id)
-          setProgress('正在变更 ' + (completed + 1) + '/' + count + ' · ' + label)
-          try {
-            if (!row) throw Error('包裹已变化，请刷新')
-            const track = await changeTracking(key, id, authId, row.commitStatus === 'success')
-            successes++
-            setLogs(old => [{ label, error: false, message: '新单号 ' + track }, ...old])
-          } catch (e) {
-            setLogs(old => [{ label, error: true, message: e instanceof Error ? e.message : String(e) }, ...old])
-          }
-          completed++
+      const groups = new Map([...changes.keys()].map(key => [key, plan.groups.get(key)!]))
+      const active = new Map<string, string>()
+      const status = () => setProgress('已处理 ' + completed + '/' + count +
+        (active.size ? ' · 正在变更 ' + [...active.values()].join('、') : ''))
+      await runSeries(groups, async (key, id) => {
+        const { authId } = changes.get(key)!
+        const row = hits.find(hit => hit.key === key && hit.row.packageId === id)?.row
+        const label = title(key) + ' · ' + (row?.number || id)
+        active.set(key, label)
+        status()
+        try {
+          if (!row) throw Error('包裹已变化，请刷新')
+          const track = await changeTracking(key, id, authId, row.commitStatus === 'success')
+          successes++
+          setLogs(old => [{ label, error: false, message: '新单号 ' + track }, ...old])
+        } catch (e) {
+          setLogs(old => [{ label, error: true, message: e instanceof Error ? e.message : String(e) }, ...old])
         }
-      }
+        active.delete(key)
+        completed++
+        status()
+      }, () => stop.current)
     } finally {
       pending.delete('replace-tracking')
       setProgress('成功 ' + successes + ' · 失败或未确认 ' + (completed - successes) + ' · 未执行 ' + (count - completed))
@@ -115,7 +120,7 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
       <strong role="status">{progress}</strong>
       {logs.map((item, i) => <div key={logs.length-i} data-error={item.error}><b>{item.label}</b> {item.message}</div>)}
     </div> : <div className="provider-groups">
-      {reapply && <p className="tracking-note">将逐单申请新单号，覆盖原单号并提交。失败后不会自动重试。</p>}
+      {reapply && <p className="tracking-note">各账号并行，账号内逐单申请新单号，覆盖原单号并提交。失败后不会自动重试。</p>}
       <p>请为每个账号单独选择物流方式。取消勾选可跳过该账号。</p>
       {accounts.map(([key, ids]) => {
         const { options, selected, skip, error } = selections.get(key) ?? emptySelection()
@@ -192,7 +197,7 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
     </div>}
     {progress ? <div className="batch-foot"><span role="status">{finished ? '请核对变更结果' : '逐单处理中'}</span>
       {finished ? <button className="primary-button" onClick={dismiss}>完成并刷新</button> :
-        <button className="toolbar-button" onClick={e => { stop.current = true; e.currentTarget.disabled = true }}>当前包裹完成后停止</button>}
+        <button className="toolbar-button" onClick={e => { stop.current = true; e.currentTarget.disabled = true }}>已开始的包裹完成后停止</button>}
     </div> : <div className="batch-foot">
       <span role="status">{busy ? '正在按账号提交…' : included.length + ' 个账号 · ' + count + ' 个包裹' + (skipped ? ' · 跳过 ' + skipped : '')}</span>
       <button type="button" className="toolbar-button" disabled={busy} onClick={dismiss}>取消</button>

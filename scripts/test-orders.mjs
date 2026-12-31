@@ -509,13 +509,13 @@ test('contact routing separates submitted, warehouse, voided and active across p
     return items.map(item=>({number:item.number,saved:true,message:''}))
   }
   await runContactJobs(jobs,send,(_,r)=>done.push(...r),()=>false,async()=>{pauses++})
-  assert.equal(peak,1)
-  assert.equal(pauses,8)
+  assert.equal(peak,2)
+  assert.equal(pauses,7)
   assert.equal(done.length,10)
   assert.deepEqual(done.filter(x=>!x.saved).map(x=>x.number),['XM4'])
   let stopped=false, calls=0
   await runContactJobs(jobs,send,()=>calls++,()=>stopped,async()=>{stopped=true})
-  assert.equal(calls,1)
+  assert.equal(calls,2)
 })
 
 test('single contact form sends packageId, preserves leading spaces, omits email, accepts code 0 with null data',async()=>{
@@ -901,4 +901,140 @@ test('shop combinations: isolate equal IDs and group names, update only the inte
   assert.deepEqual(del.calls,[['/api/shopGroup/deleteById.json','POST',{id:'789',type:'1'}]])
   assert.equal(shopOperations(accounts,combo,'US',selected,true).size,2)
   assert.throws(()=>shopOperations(accounts,combinations(accounts.slice(0,1),links)[0],'US',selected,true))
+})
+
+import { OrderRuntime, ttl } from '../src/lib/dxm/runtime.ts'
+import { runSeries } from '../src/lib/dxm/queue.ts'
+import { readCatalog } from '../src/lib/dxm/catalog.ts'
+
+test('runtime: independent catalog TTLs, partial failures and selective API requests', async t => {
+  let time = 0
+  const runtime = new OrderRuntime(() => time)
+  t.after(() => runtime.reset('A'))
+  const calls = []
+  let fail = false
+  const read = () => readCatalog(runtime,'A', async parts => {
+    let result
+    await vm.runInNewContext(readFileSync('src-tauri/src/dianxiaomi_catalog.js','utf8'),{
+      __MPROFILE_QUERY__:{accountKey:'A',requestId:'test',filters:{catalogParts:parts}},
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      window:{__TAURI__:{event:{emitTo:(_,__,payload)=>{result=payload}}}},
+      fetch:async path=>{
+        const name = path.split('/').pop().split('.')[0]
+        calls.push(name)
+        const data = {
+          userIn:{account:'A',shopMap:{1:{name:'test'}}},
+          getList:{shopGroupList:[]},
+          getCountNum:{applySuccessNum:11,applyFailNum:0},
+          getStateCount:{orderCount:{paidCount:7}},
+        }[name]
+        return {ok:!(fail && name==='getList'),json:async()=>({code:0,data})}
+      }
+    })
+    return result
+  })
+  const both = await Promise.all([read(),read()])
+  assert.equal(both[1].counts.applySuccessNum,11)
+  assert.equal(calls.length,4)
+  await read()
+  assert.equal(calls.length,4)
+  time += 60000
+  const fresh = await read()
+  assert.equal(fresh.shops[0].name,'test')
+  assert.deepEqual(calls.splice(4).sort(),['getCountNum','getStateCount'])
+  await runtime.write('A',['groups'],async()=>{})
+  fail=true
+  assert.equal((await read()).warnings.length,1)
+  fail=false
+  assert.equal((await read()).warnings.length,0)
+  assert.deepEqual(calls.splice(4),['getList','getList'])
+  time += 1800000
+  await read()
+  assert.deepEqual(calls.splice(4).sort(),['getCountNum','getList','getStateCount'])
+  time += 43200000
+  await read()
+  assert.equal(calls.length,8)
+})
+
+test('runtime: deduplicate reads by profile and page, limit pages, reject stale responses and retry failed reads',async t=>{
+  let time=0, calls=0
+  const runtime=new OrderRuntime(()=>time)
+  t.after(()=>{runtime.reset('A');runtime.reset('B')})
+  const read=(key,id)=>runtime.read(key,'pages',id,async()=>++calls)
+  assert.deepEqual(await Promise.all([read('A','1'),read('A','1'),read('B','1')]),[1,1,2])
+  assert.equal(await read('A','2'),3)
+  time+=ttl.pages
+  assert.equal(await read('A','1'),4)
+  for(let i=2;i<=13;i++) await read('A',String(i))
+  assert.equal(runtime.fresh('A','pages','1'),false)
+  let resolve
+  const stale=runtime.read('A','pages','stale',()=>new Promise(r=>{resolve=r}))
+  await Promise.resolve()
+  runtime.invalidate('A')
+  resolve('old')
+  await assert.rejects(stale,/数据已变更/)
+  await assert.rejects(runtime.read('A','providers','',async()=>{throw Error('offline')}),/offline/)
+  await runtime.read('A','providers','',async()=>['id'])
+  time+=43200000
+  assert.equal(runtime.fresh('A','providers'),false)
+})
+
+test('runtime: ordered writes per account, no write retries and no read of pre-write data',async t=>{
+  const runtime=new OrderRuntime()
+  t.after(()=>{runtime.reset('A');runtime.reset('B')})
+  const trace=[]
+  await runtime.read('A','pages','1',async()=>'old')
+  await runtime.read('B','pages','1',async()=>'other')
+  const fail=runtime.write('A',['pages'],async()=>{
+    trace.push('A1')
+    await new Promise(resolve=>setImmediate(resolve))
+    trace.push('timeout')
+    throw Error('timeout')
+  })
+  const next=runtime.write('A',['pages'],async()=>{trace.push('A2')})
+  const parallel=runtime.write('B',['groups'],async()=>{trace.push('B')})
+  const read=runtime.read('A','pages','1',async()=>{trace.push('read');return 'fresh'})
+  await Promise.all([next,parallel,assert.rejects(fail,/timeout/)])
+  assert.equal(await read,'fresh')
+  assert.deepEqual(trace,['A1','B','timeout','A2','read'])
+  assert.equal(await runtime.read('B','pages','1',async()=>'wrong'),'other')
+  const queued=runtime.write('A',[],async()=>trace.push('stale'))
+  runtime.reset('A')
+  await assert.rejects(queued,/账号状态已改变/)
+  assert.ok(!trace.includes('stale'))
+})
+
+test('runtime: three profile workers process independent sequences and stop before the next package',async()=>{
+  const groups=new Map(['A','B','C'].map(key=>[key,[1,2,3]]))
+  const active=new Set(), calls=[], gaps=[]
+  let peak=0,stop=false
+  const work=async(key,id)=>{
+    assert.ok(!active.has(key))
+    active.add(key)
+    calls.push(key+id)
+    peak=Math.max(peak,active.size)
+    await new Promise(r=>setImmediate(r))
+    active.delete(key)
+  }
+  await runSeries(groups,work,()=>stop,async()=>gaps.push(true))
+  assert.equal(peak,3)
+  assert.equal(gaps.length,6)
+  for(const key of groups.keys()) assert.deepEqual(calls.filter(v=>v.startsWith(key)),[key+'1',key+'2',key+'3'])
+  calls.length=0
+  await runSeries(groups,work,()=>stop,async()=>{stop=true})
+  assert.deepEqual(calls,['A1','B1','C1'])
+})
+
+test('runtime: an overlapping shipment is rejected while other profiles may use the same ID', async t=>{
+  const runtime=new OrderRuntime()
+  t.after(()=>{runtime.reset('A');runtime.reset('B')})
+  let calls=0
+  const submit=async()=>{calls++}
+  const first=runtime.write('A',['pages'],submit,['1','2'])
+  const other=runtime.write('B',['pages'],submit,['2'])
+  await assert.rejects(runtime.write('A',['pages'],submit,['2','3']),/重复提交/)
+  await Promise.all([first,other])
+  assert.equal(calls,2)
+  await runtime.write('A',['pages'],submit,['2'])
+  assert.equal(calls,3)
 })

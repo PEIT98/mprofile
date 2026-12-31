@@ -1,3 +1,4 @@
+import { forAccounts } from '../lib/dxm/queue'
 import { useEffect, useRef, useState } from 'react'
 import type { Hit } from '../lib/orderDesk'
 import { pickingChanges, pickingEdits, type PickingEdit, type PickingWrite, type PickingResult } from '../lib/batchPicking'
@@ -45,7 +46,7 @@ export function BatchPicking({ hits, title, submit, applied, close }: Props) {
     sending.current = true
     setBusy(true); setError(''); setConfirmClear(false)
     const results = new Map<string, PickingResult>()
-    await Promise.all(Array.from(changes.groups, async ([key, items]) => {
+    await forAccounts(changes.groups, async (key, items) => {
       try {
         const reply = await submit(key, items)
         const byId = new Map(reply.map(r => [r.id, r]))
@@ -63,7 +64,7 @@ export function BatchPicking({ hits, title, submit, applied, close }: Props) {
           id, saved: false, message: e instanceof Error ? e.message : String(e),
         })
       }
-    }))
+    })
     const next = edits.map(e => {
       const r = results.get(e.key + '/' + e.row.packageId)
       if (!r) return e

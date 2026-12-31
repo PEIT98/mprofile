@@ -1,3 +1,4 @@
+import { forAccounts, ProfileQueue } from '../lib/dxm/queue'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
@@ -16,7 +17,8 @@ import { BatchContacts } from './BatchContacts'
 import { BatchMenu, type BatchAction } from './BatchMenu'
 import { BatchPicking } from './BatchPicking'
 import { withPicking, type PickingWrite } from '../lib/batchPicking'
-import { editOrderData, transitionPackages, queryProviders, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
+import { runtime } from '../lib/dxm/runtime'
+import { editShopGroup, replaceTracking, transitionPackages, queryProviders, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
 
 type Props = {
   active: boolean
@@ -280,21 +282,47 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   async function refreshMeta() {
     const id = ++metaVersion.current
     setLoadingMeta(true)
+    const loaded = new Map<string, Catalog>()
     await Promise.all(enabled.map(async p => {
       const key = profileKey(p)
       let data: Catalog
       try { data = await usingAccount(key, queryCatalog) }
       catch (e) { data = { ...emptyCatalog, warnings: [errorText(e)] } }
+      loaded.set(key, data)
       if (metaVersion.current === id) setCatalogs(old => ({ ...old, [key]: data }))
     }))
     if (metaVersion.current === id) setLoadingMeta(false)
+    return loaded
   }
   async function run(next: View, page = 1, paging = false) {
     if (!canLeave()) return
     const id = ++version.current
+    const reloadGroups = !paging && next.combo && enabled.some(p => !runtime.fresh(profileKey(p), 'groups'))
+    const metadata = enabled.some(p => {
+      const key = profileKey(p)
+      return !catalogs[key] || !runtime.fresh(key, 'counts') || !runtime.fresh(key, 'shops') || !runtime.fresh(key, 'groups')
+    }) ? refreshMeta() : undefined
     const previous = paging ? batch : undefined
     setBatchNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
     if (!paging) { bookmarks.current.clear(); setPageNo(1) }
+    if (reloadGroups && metadata && next.combo) {
+      setBusy(true)
+      const loaded = await metadata
+      if (version.current !== id) return
+      const parts = []
+      for (const part of next.combo.parts) {
+        if (!byKey.has(part.key)) { parts.push(part); continue }
+        const group = loaded.get(part.key)?.shopGroups?.find(g => g.id === part.id)
+        if (!group) {
+          setError('组合成员未加载或已变更，请重新选择组合')
+          setBusy(false)
+          return
+        }
+        parts.push({ ...group, key: part.key })
+      }
+      next = { ...next, combo: { ...next.combo, name: parts[0]?.name || next.combo.name, parts } }
+      setView(next)
+    }
     const streams = shopStreams([...byKey.keys()].filter(key => !next.owner || next.owner === key), next.combo)
     const sources = [...streams.keys()].map(key => ({ key, page: 1, offset: 0 }))
     if (!sources.length) {
@@ -303,18 +331,16 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     }
     setBusy(true)
     // A combination uses one sorted stream per shop. Serialize reads within each account.
-    const queues = new Map<string, Promise<void>>()
+    const queues = new ProfileQueue()
     const read = (stream: string, number: number) => {
       const { key, shopId } = streams.get(stream)!
-      const task = (queues.get(key) || Promise.resolve()).then(async () => {
+      return queues.run(key, async () => {
         if (version.current !== id) throw Error('查询已切换')
         const request = shopId ? { ...next.request, filters: { ...next.request.filters, shopId } } : next.request
         const data = await usingAccount(key, p => queryOrders(p, request, number))
         if (shopId && data.rows.some(row => row.shopId !== shopId)) throw Error('店铺筛选结果不符，请重新查询')
         return data
       })
-      queues.set(key, task.then(() => {}, () => {}))
-      return task
     }
     try {
       let cursors: Cursor[] = sources
@@ -333,6 +359,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       }
       if (previous && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
       bookmarks.current.set(page, cursors.map(({data: _data, ...cursor}) => cursor))
+      // Keep only cursor positions. The runtime owns page data and its expiry.
+      result.next = result.next.map(({data: _data, ...cursor}) => cursor)
       setPageNo(page); setBatch(result)
     } catch (e) {
       if (version.current === id) { setError(errorText(e)); setBatch(previous) }
@@ -370,9 +398,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     let success = 0, failed = 0, unknown = 0, skipped = plan.skipped
     const details: string[] = []
     try {
-      for (const [key, ids] of plan.groups) {
+      await forAccounts(plan.groups, async (key, ids) => {
         const operation = changes ? changes.get(key) : plan.action
-        if (!operation) { skipped += ids.length; continue }
+        if (!operation) { skipped += ids.length; return }
         try {
           const result = await usingAccount(key, p => transitionPackages(p, operation, ids))
           success += result.success
@@ -383,7 +411,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           unknown += ids.length
           details.push(title(key) + ' · ' + errorText(e))
         }
-      }
+      })
     } finally {
       pending.current.delete('batch-transition')
       submittingTransition.current = false
@@ -394,7 +422,6 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     }
     // Refresh both groups from the server. Empty success IDs cannot be matched to selected rows.
     void run(view)
-    void refreshMeta()
     const resultLabel = changes
       ? (changes.values().next().value?.saveType === '1' ? '已保存物流并提交运单号申请' : '已保存物流方式')
       : actionLabels[plan.action].result
@@ -410,7 +437,6 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     if (!active || signature === started.current || !canLeave()) return
     started.current = signature
     const keep = !view.owner || byKey.has(view.owner)
-    void refreshMeta()
     void run(keep ? view : { owner: '', request: { ...view.request, filters: { ...filters, shopId: '-1' } } })
   }, [active, signature])
   function toggle(key: string) {
@@ -536,7 +562,12 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
             })}
           </div>
           <button className="desk-refresh" disabled={busy || loadingMeta || !enabled.length}
-            onClick={() => { if (canLeave()) { void refreshMeta(); void run(view) } }}>
+            title="清除已启用账号的订单、数量、店铺、组合和物流缓存并重新查询"
+            onClick={() => {
+              if (!canLeave()) return
+              for (const key of byKey.keys()) runtime.invalidate(key)
+              void run(view)
+            }}>
             {loadingMeta ? '同步中…' : '刷新'}
           </button>
         </div>
@@ -571,7 +602,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
             })}
             write={async (key, edit) => {
               const catalog = await usingAccount(key, async p => {
-                await editOrderData(p, edit)
+                await editShopGroup(p, edit)
                 return queryCatalog(p)
               })
               setCatalogs(old => ({ ...old, [key]: catalog }))
@@ -709,9 +740,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       </dialog>
       {providerPlan && <BatchProvider plan={providerPlan} hits={hits} title={title} busy={transitionBusy}
         profileName={key => byKey.has(key) ? name(byKey.get(key)!) : key}
-        pending={pending.current} refresh={() => { void run(view); void refreshMeta() }}
+        pending={pending.current} refresh={() => void run(view)}
         changeTracking={(key, packageId, authId, committed) => usingAccount(key, p =>
-          editOrderData(p, { kind: 'reapply', packageId, authId, committed }))}
+          replaceTracking(p, packageId, authId, committed))}
         load={key => usingAccount(key, queryProviders)} submit={changes => void confirmTransition(changes)}
         close={() => setProviderPlan(undefined)}/>}
       {batchAction === 'contacts' && <BatchContacts hits={hits.filter((_, i) => selected.has(i))}

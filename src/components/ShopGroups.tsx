@@ -1,3 +1,4 @@
+import { forAccounts } from '../lib/dxm/queue'
 import { useEffect, useRef, useState } from 'react'
 import type { Catalog } from '../lib/orderDesk'
 import type { ShopEdit } from '../lib/queryOrders'
@@ -54,7 +55,7 @@ export function ShopGroups({ accounts, busy, active, choose, write, done }: Prop
       const edits = shopOperations(accounts, old, name.trim(), selection, !!editor.deleting)
       if (!edits.size) { setEditor(undefined); return }
       let next = links
-      for (const [key, edit] of edits) {
+      await forAccounts(edits, async (key, edit) => {
         const account = accounts.find(a => a.key === key)!
         try {
           const catalog = await write(key, edit)
@@ -63,13 +64,13 @@ export function ShopGroups({ accounts, busy, active, choose, write, done }: Prop
           if (saved) refs.set(key, saved.id)
           else refs.delete(key)
           next = next.filter(link => link.uid !== uid)
-          if (refs.size) next.push({ uid, refs: [...refs].map(([key,id]) => ({key,id})) })
+          if (refs.size) next.push({ uid, refs: accounts.filter(a => refs.has(a.key)).map(({key}) => ({key,id:refs.get(key)!})) })
           setLinks(next)
           try { storeLinks(next) } catch { warnings.push('本机关联保存失败，重启后请核对组合') }
         } catch (e) {
           warnings.push(account.label + ' · ' + (e instanceof Error ? e.message : String(e)))
         }
-      }
+      })
       const current = combinations(accounts.map(a => ({ ...a, catalog: updated.get(a.key) || a.catalog })), next)
       setEditor(undefined)
       done(warnings.join('；'), uid, current.find(c => c.uid === uid))
