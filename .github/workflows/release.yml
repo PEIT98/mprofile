@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单接口按功能拆分。店铺、物流、组合、数量和订单按账号独立缓存，支持强制刷新。批量任务支持三个账号并行，同账号按顺序提交，物流单号和收件人逐单操作保留间隔。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "订单备注色块移到国家右侧、总价左侧。有拣货备注显示「拣」，无备注显示「无」，保留点击换色和自动保存。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

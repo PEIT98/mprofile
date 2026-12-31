@@ -54,6 +54,13 @@ export function tagsFor(draft: Draft, product: Product): Tag[] {
   return draft.groups[packageId]?.[index] ?? draft.groups[orderId]?.[index] ?? []
 }
 
+export function pickingMark(draft: Draft, products: Product[]) {
+  if (draft.other.trim()) return '拣'
+  const hasTags = products.some(product => tagsFor(draft, product).some(tag =>
+    tag.remark?.trim() || (tag.name.trim() && tag.name.trim() !== '产品备注')))
+  return hasTags ? '拣' : '无'
+}
+
 export function changeTags(draft: Draft, product: Product, tags: Tag[]): Draft {
   const { packageId, index } = product
   const groups = Object.assign(Object.create(null), draft.groups)

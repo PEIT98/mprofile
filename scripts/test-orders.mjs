@@ -69,7 +69,7 @@ test('map products and sibling remarks, keep zero prices and exclude customer de
   assert((await runSearch({ code: 401, msg: '登录失效' })).error)
 })
 
-import { readPicking, pickingQueue, changeTags, tagsFor, encodePicking, parseInput } from '../src/lib/picking.ts'
+import { readPicking, pickingMark, pickingQueue, changeTags, tagsFor, encodePicking, parseInput } from '../src/lib/picking.ts'
 import { stateNames, orderStateLabel, markShipped, showOrderActions } from '../src/lib/orderSearch.ts'
 
 test('editable GZ tags use original product indexes, one parent and no empty template', async () => {
@@ -98,6 +98,20 @@ test('editable GZ tags use original product indexes, one parent and no empty tem
   const blank = readPicking({...row,comments:[]})
   assert.equal(encodePicking(changeTags(blank,first,[]),row.products),'')
   assert.equal(encodePicking({...blank,other:'only'},row.products),'only')
+})
+
+test('picking mark reflects the live note or product tags and clears with the last entry', () => {
+  const product = {packageId:'123', orderId:'OLD', index:0}
+  const mark = draft => pickingMark(draft, [product])
+  const blank = readPicking({packageId:'123',hasParent:true,comments:[]})
+  assert.equal(mark(blank),'无')
+  assert.equal(mark({...blank,other:'  ',color:'8E0075'}),'无')
+  assert.equal(mark({...blank,other:'check size'}),'拣')
+  const item = changeTags(blank,product,[parseInput('1234567890123456789')])
+  assert.equal(mark(item),'拣')
+  assert.equal(mark(changeTags(item,product,[])),'无')
+  assert.equal(mark(changeTags(blank,product,[parseInput('gift')])),'拣')
+  assert.equal(mark(changeTags(blank,product,[{name:'产品备注',remark:' '}])),'无')
 })
 
 test('save only sys_picking with one form POST, report failures without retry', async () => {

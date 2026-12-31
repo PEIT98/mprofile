@@ -47,7 +47,17 @@ export function ProfileButton({ profile, name, accountName }: { profile: Profile
   </>
 }
 
-export function ColorPicker({ value, choose }: { value: string; choose: (value: string) => void }) {
+function markInk(hex: string) {
+  const rgb = hex.length === 3 ? hex.replace(/./g, '$&$&') : hex
+  const [r, g, b] = [0, 2, 4].map(i => parseInt(rgb.slice(i, i + 2), 16))
+  return r * 299 + g * 587 + b * 114 > 145000 ? '#142031' : '#fff'
+}
+
+export function ColorPicker({ value, choose, mark, disabled }: {
+  value: string; choose: (value: string) => void; mark?: '拣' | '无'; disabled?: boolean
+}) {
+  const hint = (mark ? (mark === '拣' ? '有拣货备注' : '无拣货备注') + '，' : '') +
+    (disabled ? '暂不可编辑' : '切换备注颜色')
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -66,9 +76,10 @@ export function ColorPicker({ value, choose }: { value: string; choose: (value: 
   return <div ref={root} className="palette-anchor" onBlur={e => {
     if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
   }}>
-    <button className="palette-toggle" type="button" title="切换备注颜色" aria-label="切换备注颜色"
-      data-dock-menu aria-expanded={open} onClick={() => setOpen(!open)} style={{ backgroundColor: '#' + value }}/>
-    {open && <div className="color-choices" role="group" aria-label="备注颜色">
+    <button className="palette-toggle" type="button" title={hint} aria-label={hint} disabled={disabled}
+      data-dock-menu aria-expanded={open && !disabled} onClick={() => setOpen(!open)}
+      style={{ backgroundColor: '#' + value, color: mark ? markInk(value) : undefined }}>{mark}</button>
+    {open && !disabled && <div className="color-choices" role="group" aria-label="备注颜色">
       {colors.map((color, i) => {
         const label = ['绿色','红色','蓝色','橙色','紫色','浅红','粉色','天蓝'][i]
         return <button type="button" key={color} aria-label={label} title={label} aria-pressed={value === color}

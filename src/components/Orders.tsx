@@ -7,7 +7,7 @@ import { openDianxiaomi } from '../lib/tauri'
 import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, type Search, type Row } from '../lib/orderSearch'
 import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
-import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
+import { changeTags, pickingQueue, pickingMark, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
 import { actionLabels, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
 import { ShopGroups } from './ShopGroups'
@@ -119,7 +119,11 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         <input type="checkbox" aria-label={'选择订单 ' + (row.orderId || row.number || index + 1)}
           checked={selected} onChange={e => onSelect(profileKey(profile), index, e.currentTarget.checked)}/>
         <strong>{row.orderId || '无订单号'}</strong>
-        <b className="order-country">{row.country || '国家未知'}</b>
+        <div className="country-picking">
+          <b className="order-country">{row.country || '国家未知'}</b>
+          <ColorPicker value={draft.color} mark={pickingMark(draft, row.products)} disabled={!!draft.issue}
+            choose={color => edit({ ...live.current, color }, true)}/>
+        </div>
         <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
         <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
         {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
@@ -176,7 +180,6 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
           title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
           value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
         <div className="save-row">
-          <ColorPicker value={draft.color} choose={color => edit({ ...live.current, color }, true)}/>
           <span role="status">{saving ? '保存中…' : error ? '未保存' : dirty ? '失焦自动保存' : done ? '已保存' : '自动保存'}</span>
           {error && !saving && <>
             <button type="button" onClick={reset}>撤销</button>

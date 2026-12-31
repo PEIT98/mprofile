@@ -252,6 +252,14 @@
 .palette-toggle { width: 17px; height: 17px; border-radius: 5px; box-shadow: 0 0 0 1px #80808044; }
 .palette-anchor .color-choices { position: absolute; bottom: 21px; left: -4px; padding: 8px; background: var(--surface); border: 1px solid var(--stroke); border-radius: 9px; z-index: 2; display: grid; grid-template-columns: repeat(4,20px); gap: 7px; box-shadow: 0 3px 16px #13294524; }
 .palette-anchor .color-choices button { width: 20px; height: 20px; }
+.country-picking { display: inline-flex; align-items: center; gap: 6px; }
+.country-picking .palette-toggle {
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  font-size: 13px; line-height: 1; font-weight: 650; border-radius: 4px;
+}
+.order-results .country-picking .palette-toggle:enabled:hover { text-decoration: none; }
+.country-picking .palette-toggle:is(:focus-visible,[aria-expanded=true]) { outline: 2px solid var(--blue); outline-offset: 1px; }
+.country-picking .color-choices { top: calc(100% + 4px); bottom: auto; left: 50%; transform: translateX(-50%); }
 @media (max-width: 688px) {
   .picker-editor { grid-template-columns: minmax(0,1fr); grid-template-rows: auto auto; }
   .picker-editor textarea { grid-row: 1; min-height: 72px; }
