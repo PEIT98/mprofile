@@ -287,6 +287,15 @@ test('desk catalog projects only shop labels and order counts', async () => {
     __MPROFILE_QUERY__: { accountKey:'a', requestId:'x' }, location:{origin:'https://www.dianxiaomi.com'},
     URLSearchParams, AbortController, setTimeout, clearTimeout,
     fetch: async (url, opts) => {
+      if (url === '/api/package/getCountNum.json') {
+        assert.equal(opts.method, 'POST')
+        assert.deepEqual(Object.fromEntries(opts.body), { state:'processed',storageId:'0',isOversea:'0',commitPlatform:'',axios_cancelToken:'true' })
+        return {ok:true,json:async()=>({code:0,data:{applySuccessNum:2259,applyFailNum:69,extra:'private'}})}
+      }
+      if (url === '/api/shopGroup/getList.json?type=1&platform=') {
+        assert.equal(opts.method,'GET')
+        return {ok:true,json:async()=>({code:0,data:{code:0,shopGroupList:[{idStr:'123456789012345678',shopIds:'11,12',name:'UK',extra:'private'}]}})}
+      }
       const user = url === '/api/userIn.json'
       if (!user) {
         assert.equal(url,'/api/package/getStateCount.json')
@@ -301,6 +310,9 @@ test('desk catalog projects only shop labels and order counts', async () => {
   })
   assert.equal(result.shops.length,1)
   assert.equal(result.shops[0].id,'11')
+  assert.equal(result.counts.applySuccessNum,2259)
+  assert.equal(result.counts.applyFailNum,69)
+  assert.deepEqual(JSON.parse(JSON.stringify(result.shopGroups)),[{id:'123456789012345678',shopIds:['11','12'],name:'UK'}])
   assert.equal(result.counts.paidCount,23)
   assert.equal(result.counts.commitSuccessNum,0)
   assert(!JSON.stringify(result).includes('private'))
@@ -805,4 +817,88 @@ test('tracking application submits one CSV and verifies nested status and partia
   assert.deepEqual([reply.success,reply.failed,reply.unknown],[1,1,0])
   assert.match(reply.reason,/渠道不可用/)
   assert.ok((await logisticsRequest('audit',query,{code:1,bor})).reply.error)
+})
+
+import { combinations, shopOperations, shopStreams, savedGroup } from '../src/lib/shopGroups.ts'
+
+test('tracking filters: fail and success are scoped to the processed group', async () => {
+  for (const state of ['processed','paid']) {
+    for (const applyStatus of ['success','fail']) {
+      const filters = {...defaults,...groupFilters(state),applyStatus}
+      const page = await runSearch({code:0,data:{page:{list:[]}}},{filters},{state,applyStatus:state==='processed'?applyStatus:''})
+      assert.ok(page.rows,page.error)
+    }
+  }
+  for (const state of ['processed','allocated_has','allocated_out','ship_failed','shipped','paid','approved','voided']) {
+    const hit = {key:'a',row:{state,packageId:'13',hasParent:true}}
+    const plan = packagePlan('reapply',{mode:'list',state},[hit],new Set([0]))
+    assert.equal(plan.count,['paid','approved','voided'].includes(state)?0:1)
+    assert.equal(packagePlan('reapply',{mode:'search',state},[hit],new Set([0])).count,0)
+  }
+  const { reply } = await logisticsRequest('providers',{accountKey:'A'}, {authList:[
+    {id:'11',isEnable:1,agentName:'京东国际-英国',providerName:'京东国际-英国-专线'},
+  ]})
+  assert.equal(reply.providers[0].agent,'京东国际-英国')
+})
+
+async function mockEdit(edit, responses) {
+  const calls = []
+  let result
+  await vm.runInNewContext(readFileSync('src-tauri/src/dianxiaomi_edit.js','utf8'), {
+    __MPROFILE_QUERY__: { accountKey:'A', requestId:'test', edit },
+    location: {origin:'https://www.dianxiaomi.com'}, URLSearchParams, AbortController, setTimeout, clearTimeout,
+    window:{__TAURI__:{event:{emitTo:(_t,_e,p)=>{result=p}}}},
+    fetch:async(path,opts)=>{
+      calls.push([path,opts.method,Object.fromEntries(opts.body)])
+      return {ok:true,json:async()=>responses.shift()}
+    },
+  })
+  return { calls,result }
+}
+
+test('tracking change: details, reapply, commit once in order and stop on failure', async () => {
+  const packageId = '123456789012345678', authId = '900'
+  const ok = {code:0}, apply = {code:0,data:{trackNum:'NEW',forwardOrderId:'F',agentTrackNum:'A'}}
+  const bad = {code:1,msg:'failed'}
+  for (const committed of [true,false]) {
+    const edit = {kind:'reapply',packageId,authId,committed}
+    const {calls,result} = await mockEdit(edit,[ok,apply,ok])
+    assert.deepEqual(calls,[
+      ['/api/package/showPackaegDetail.json','POST',{packageId}],
+      ['/api/order/reApply.json','POST',{packageId,authId,n:committed?'0':'1',expressId:'-1',isBattery:'0'}],
+      ['/api/package/updateTrackNum.json','POST',{packageId,authId,trackNum:'NEW',fCode:'F',agentTrackNum:'A',isCommit:'1'}],
+    ])
+    assert.equal(result.trackNum,'NEW')
+    for (const responses of [[bad],[ok,bad],[ok,ok],[ok,apply,bad]]) {
+      const length = responses.length
+      const test = await mockEdit(edit,responses)
+      assert.equal(test.calls.length,length)
+      assert.ok(test.result.error)
+      if (length === 3) assert.match(test.result.error,/NEW/)
+    }
+  }
+})
+
+test('shop combinations: isolate equal IDs and group names, update only the intended profiles', async () => {
+  const accounts = ['A','B','C'].map(key=>({key,label:key,catalog:{shops:[{id:'1'},{id:'2'}],shopGroups:[]}}))
+  const selected = new Map([['A',new Set(['1','2'])],['B',new Set(['1'])]])
+  const edits = shopOperations(accounts,undefined,'UK',selected,false)
+  assert.equal(edits.size,2)
+  const add = await mockEdit(edits.get('A'),[{code:0,data:''}])
+  assert.deepEqual(add.calls,[['/api/shopGroup/add.json','POST',{id:'',name:'UK',shopIds:'1,2',platform:'',type:'1'}]])
+  for (const a of accounts) a.catalog.shopGroups.push({id:'789',name:'UK',shopIds:a.key==='A'?['1','2']:['1']})
+  const links = [{uid:'link',refs:[{key:'A',id:'789'},{key:'B',id:'789'}]}]
+  const combos = combinations(accounts,links)
+  assert.equal(combos.length,2)
+  const combo = combos[0]
+  assert.deepEqual([...shopStreams(['A','B','C'],combo).values()],[{key:'A',shopId:'1'},{key:'A',shopId:'2'},{key:'B',shopId:'1'}])
+  assert.equal(savedGroup(accounts[1].catalog.shopGroups,edits.get('B')).id,'789')
+  selected.delete('B')
+  const changes = shopOperations(accounts,combo,'US',selected,false)
+  assert.equal(changes.get('A').id,'789')
+  assert.equal(changes.get('B').kind,'deleteGroup')
+  const del = await mockEdit(changes.get('B'),[{code:0,data:{code:'0'}}])
+  assert.deepEqual(del.calls,[['/api/shopGroup/deleteById.json','POST',{id:'789',type:'1'}]])
+  assert.equal(shopOperations(accounts,combo,'US',selected,true).size,2)
+  assert.throws(()=>shopOperations(accounts,combinations(accounts.slice(0,1),links)[0],'US',selected,true))
 })

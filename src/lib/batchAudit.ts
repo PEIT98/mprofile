@@ -1,8 +1,9 @@
 import type { Hit, Filters } from './orderDesk.ts'
 
 export type PackageReport = { success: number; failed: number; unknown: number; reason: string }
-export type PackageAction = 'audit' | 'moveAllocated' | 'setVoided' | 'recovery' | 'applyTracking'
+export type PackageAction = 'audit' | 'moveAllocated' | 'setVoided' | 'recovery' | 'applyTracking' | 'reapply'
 export const actionLabels = {
+  reapply: { title: '批量变更物流单号', verb: '变更', result: '已变更物流单号' },
   audit: { title: '批量审核', verb: '审核', result: '审核通过' },
   applyTracking: { title: '申请运单号', verb: '申请', result: '已提交运单号申请' },
   moveAllocated: { title: '移入待打单', verb: '移入', result: '已移入待打单' },
@@ -20,6 +21,7 @@ export function packageActionFor(filters: Filters): PackageAction | undefined {
 }
 
 export function canRunPackageAction(action: PackageAction, filters: Filters) {
+  if (action === 'reapply') return filters.mode === 'list' && ['processed','allocated_has','allocated_out','ship_failed','shipped'].includes(filters.state)
   if (action === 'setVoided') return filters.mode === 'search' || (filters.mode === 'list' && filters.state !== 'voided')
   return action === packageActionFor(filters)
 }
@@ -32,7 +34,7 @@ export function packagePlan(action: PackageAction, filters: Filters, hits: Hit[]
       // Search and all-orders can mix active and held packages, regardless of their underlying order state.
       const held = !!row.voided || row.state === 'voided'
       if ((action === 'recovery') !== held) return
-      if ((action === 'audit' || action === 'moveAllocated' || action === 'applyTracking') && row.state !== filters.state) return
+      if ((action === 'audit' || action === 'moveAllocated' || action === 'applyTracking' || action === 'reapply') && row.state !== filters.state) return
       if (!selected.has(index) || row.removed || !row.hasParent ||
           !/^[1-9]\d{0,31}$/.test(row.packageId)) return
       const token = key + '/' + row.packageId
@@ -46,14 +48,14 @@ export function packagePlan(action: PackageAction, filters: Filters, hits: Hit[]
   return { action, groups, count: seen.size, skipped: selected.size - seen.size }
 }
 
-export type Provider = { id: string; name: string }
+export type Provider = { id: string; name: string; agent?: string }
 export type ProviderSelection = { options: Provider[]; selected: string; skip: boolean; error?: string }
 export type ProviderChange = { authId: string; saveType: '0' | '1' }
 
 // Require an explicit selection from each included profile's own response, even for identical names.
 export function providerChanges(plan: PackagePlan, selections: Map<string, ProviderSelection>, saveType: '0' | '1') {
   const changes = new Map<string, ProviderChange>()
-  if (plan.action !== 'applyTracking') return
+  if (plan.action !== 'applyTracking' && plan.action !== 'reapply') return
   for (const key of plan.groups.keys()) {
     const selection = selections.get(key)
     if (selection?.skip) continue

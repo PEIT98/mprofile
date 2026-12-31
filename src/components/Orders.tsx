@@ -9,12 +9,14 @@ import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
 import { actionLabels, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
+import { ShopGroups } from './ShopGroups'
+import { shopStreams, type Combo } from '../lib/shopGroups'
 import { BatchProvider } from './BatchProvider'
 import { BatchContacts } from './BatchContacts'
 import { BatchMenu, type BatchAction } from './BatchMenu'
 import { BatchPicking } from './BatchPicking'
 import { withPicking, type PickingWrite } from '../lib/batchPicking'
-import { transitionPackages, queryProviders, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
+import { editOrderData, transitionPackages, queryProviders, queryCatalog, queryOrders, savePicking, savePickingBatch, saveContactBatch } from '../lib/queryOrders'
 
 type Props = {
   active: boolean
@@ -217,7 +219,7 @@ const codes = ('US CA GB FR DE RU BR AU JP ES IT NL SE IL CH UA PL MX BE NO AT D
 const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' })
 const countryOptions = [...new Set(codes)].map(code => ({ code, label: names.of(code) || code }))
 const emptyCatalog: Catalog = { account: '', shops: [], counts: {}, warnings: [] }
-type View = { request: OrderRequest; owner: string }
+type View = { request: OrderRequest; owner: string; combo?: Combo }
 const start: View = { request: { ...initialSearch, filters: defaults }, owner: '' }
 
 export function Orders({ profiles, org, acquire, goHome, active }: Props) {
@@ -293,13 +295,26 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     const previous = paging ? batch : undefined
     setBatchNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
     if (!paging) { bookmarks.current.clear(); setPageNo(1) }
-    const sources = [...byKey.keys()].filter(key => !next.owner || next.owner === key)
-      .map(key => ({ key, page: 1, offset: 0 }))
-    if (!sources.length) { setBusy(false); return }
+    const streams = shopStreams([...byKey.keys()].filter(key => !next.owner || next.owner === key), next.combo)
+    const sources = [...streams.keys()].map(key => ({ key, page: 1, offset: 0 }))
+    if (!sources.length) {
+      if (next.combo) setError('组合中没有可查询的店铺，请启用对应账号或选择其他组合')
+      setBusy(false); return
+    }
     setBusy(true)
-    const read = (key: string, number: number) => {
-      if (version.current !== id) throw Error('查询已切换')
-      return usingAccount(key, p => queryOrders(p, next.request, number))
+    // A combination uses one sorted stream per shop. Serialize reads within each account.
+    const queues = new Map<string, Promise<void>>()
+    const read = (stream: string, number: number) => {
+      const { key, shopId } = streams.get(stream)!
+      const task = (queues.get(key) || Promise.resolve()).then(async () => {
+        if (version.current !== id) throw Error('查询已切换')
+        const request = shopId ? { ...next.request, filters: { ...next.request.filters, shopId } } : next.request
+        const data = await usingAccount(key, p => queryOrders(p, request, number))
+        if (shopId && data.rows.some(row => row.shopId !== shopId)) throw Error('店铺筛选结果不符，请重新查询')
+        return data
+      })
+      queues.set(key, task.then(() => {}, () => {}))
+      return task
     }
     try {
       let cursors: Cursor[] = sources
@@ -309,6 +324,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       }
       const result = await mergePage(cursors, next.request.filters, read)
       if (version.current !== id) return
+      // Batch actions always receive the profile key, never a shop cursor.
+      for (const hit of result.hits) hit.key = streams.get(hit.key)!.key
+      for (const error of result.errors) {
+        const source = streams.get(error.key)!
+        error.key = source.key
+        if (source.shopId) error.message = '店铺 ' + source.shopId + ' · ' + error.message
+      }
       if (previous && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
       bookmarks.current.set(page, cursors.map(({data: _data, ...cursor}) => cursor))
       setPageNo(page); setBatch(result)
@@ -339,6 +361,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   }
   async function confirmTransition(changes?: Map<string, ProviderChange>) {
     const plan = changes ? providerPlan : transition
+    if (plan?.action === 'reapply') return
     if (changes && (!changes.size || plan?.action !== 'applyTracking')) return
     if (!plan || !canRunPackageAction(plan.action, filters) || submittingTransition.current || busy || !canLeave()) return
     submittingTransition.current = true
@@ -397,7 +420,11 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     setDisabled(next)
   }
   function change(patch: Partial<typeof filters>, owner = view.owner) {
-    void run({ owner, request: { ...view.request, filters: { ...filters, ...patch } } })
+    void run({ owner, combo: patch.shopId == null ? view.combo : undefined, request: { ...view.request, filters: { ...filters, ...patch } } })
+  }
+  function selectCombo(combo?: Combo) {
+    setShopText('')
+    void run({ owner: '', combo, request: { ...view.request, filters: { ...filters, shopId: '-1' } } })
   }
   function group(state: State) {
     change(groupFilters(state))
@@ -410,7 +437,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       const order = search.searchType === 'sellerComment'
         ? { orderField: 'order_create_time' as const, ascending: true }
         : { orderField: 'order_pay_time' as const, ascending: false }
-      void run({ owner: view.owner, request: { ...search, filters: { ...filters, ...order, mode: 'search' } } })
+      void run({ ...view, request: { ...search, filters: { ...filters, ...order, mode: 'search' } } })
     } catch (e) { setError(errorText(e)) }
   }
   function count(field: string) {
@@ -524,7 +551,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           <div className="desk-row">
             <h3>店铺</h3>
             <div className="desk-options shops">
-              <button aria-pressed={!view.owner} disabled={busy} onClick={() => { setShopText(''); change({ shopId: '-1' }, '') }}>全部</button>
+              <button aria-pressed={!view.owner && !view.combo} disabled={busy} onClick={() => { setShopText(''); change({ shopId: '-1' }, '') }}>全部</button>
               {shopList.map(shop => <button key={shop.key + '/' + shop.id} disabled={busy}
                 aria-pressed={chosen === shop} title={[title(shop.key), shop.name, shop.platform, shop.id].join(' · ')}
                 onClick={() => { setShopText(''); change({shopId: shop.id}, shop.key) }}>
@@ -537,6 +564,24 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               {shops.length > 8 && !shopText && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '展开 ' + shops.length + ' 家'}</button>}
             </div>
           </div>
+          <ShopGroups active={view.combo} choose={selectCombo} busy={busy || loadingMeta}
+            accounts={enabled.map(p => {
+              const key = profileKey(p)
+              return { key, label: title(key) === name(p) ? title(key) : title(key) + ' · ' + name(p), catalog: catalogs[key] || emptyCatalog }
+            })}
+            write={async (key, edit) => {
+              const catalog = await usingAccount(key, async p => {
+                await editOrderData(p, edit)
+                return queryCatalog(p)
+              })
+              setCatalogs(old => ({ ...old, [key]: catalog }))
+              return catalog
+            }}
+            done={(message, uid, combo) => {
+              if (view.combo?.uid === uid) selectCombo(combo)
+              if (message) setError(message)
+              else setBatchNotice(combo ? '已保存组合「' + combo.name + '」' : '已删除店铺组合')
+            }}/>
           {!searching && <div className="desk-row">
             <h3>国家</h3>
             <div className="desk-options">
@@ -592,13 +637,22 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       {error && <p role="alert" className="desk-warning">{error}</p>}
       {!enabled.length ? <p className="empty-page">请打开上方账号开关，选择参与查询的账号。</p> :
         <section className="order-results" aria-busy={busy}>
+          {!searching && filters.state === 'processed' && <div className="apply-tabs" role="group" aria-label="运单号申请状态">
+            {(['success', 'fail'] as const).map(status => <button type="button" key={status} disabled={busy}
+              title="按启用账号汇总，不受店铺和国家筛选影响"
+              aria-pressed={(filters.applyStatus || 'success') === status}
+              onClick={() => change({applyStatus: status})}>
+              {status === 'success' ? '申请成功' : '申请失败'} <b>{count(status === 'success' ? 'applySuccessNum' : 'applyFailNum')}</b>
+            </button>)}
+          </div>}
           <div className="batch-actions" role="group" aria-label="批量操作">
             {action &&
               <button type="button" className="audit-button" disabled={busy || transitionBusy || !selected.size}
                 onClick={() => openTransition(action)}>{actionLabels[action].title}</button>}
-            <BatchMenu providers={action === 'applyTracking'} disabled={busy || transitionBusy || !selected.size}
+            <BatchMenu reapply={canRunPackageAction('reapply', filters)} providers={action === 'applyTracking'} disabled={busy || transitionBusy || !selected.size}
               onHold={canRunPackageAction('setVoided', filters) ? () => openTransition('setVoided') : undefined}
               choose={action => {
+                if (action === 'reapply') return openTransition('reapply', true)
                 if (action === 'provider') return openTransition('applyTracking', true)
                 if (!canLeave()) return
                 setError(''); setBatchNotice(''); setBatchAction(action)
@@ -612,20 +666,20 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
                 onChange={e => setSelected(e.currentTarget.checked ? new Set(hits.keys()) : new Set())}/>
               全选 <span>已选 {selected.size} / {hits.length}</span>
             </label>
-            <span>{searching ? fields[view.request.searchType] + ' · ' + view.request.content : selectedGroup}
+            <span>{view.combo && '「' + view.combo.name + '」 · '}{searching ? fields[view.request.searchType] + ' · ' + view.request.content : selectedGroup}
               {chosen && ' · ' + chosen.name}</span>
             {searching && <button disabled={busy} onClick={() => { setQuery(initialSearch); group(filters.state) }}>返回分组</button>}
             {pager}
           </div>
-          {batch?.errors.map(({key, message}) => {
+          {batch?.errors.map(({key, message}, index) => {
             const p = byKey.get(key)
-            return p && <div className="order-error" key={key}>
+            return p && <div className="order-error" key={key + index}>
               <p role="alert">{name(p)} · {message}</p>
               <button onClick={() => void run(view)}>重新查询</button>
               <button onClick={() => void openDianxiaomi(p.browser, p.id, name(p)).catch(e => setError(errorText(e)))}>打开店小秘</button>
             </div>
           })}
-          {busy && <p className="empty-page" role="status">正在查询{view.owner ? title(view.owner) : enabled.length + ' 个账号'}的订单…</p>}
+          {busy && <p className="empty-page" role="status">正在查询{view.combo?.name || (view.owner ? title(view.owner) : enabled.length + ' 个账号')}的订单…</p>}
           {batch && !hits.length && !batch.errors.length && <p className="empty-page">未找到匹配的订单</p>}
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
@@ -655,6 +709,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       </dialog>
       {providerPlan && <BatchProvider plan={providerPlan} hits={hits} title={title} busy={transitionBusy}
         profileName={key => byKey.has(key) ? name(byKey.get(key)!) : key}
+        pending={pending.current} refresh={() => { void run(view); void refreshMeta() }}
+        changeTracking={(key, packageId, authId, committed) => usingAccount(key, p =>
+          editOrderData(p, { kind: 'reapply', packageId, authId, committed }))}
         load={key => usingAccount(key, queryProviders)} submit={changes => void confirmTransition(changes)}
         close={() => setProviderPlan(undefined)}/>}
       {batchAction === 'contacts' && <BatchContacts hits={hits.filter((_, i) => selected.has(i))}

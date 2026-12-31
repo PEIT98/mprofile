@@ -8,6 +8,9 @@ type Props = {
   title: (key: string) => string
   profileName: (key: string) => string
   busy: boolean
+  changeTracking: (key: string, id: string, authId: string, committed: boolean) => Promise<string | undefined>
+  pending: Set<string>
+  refresh: () => void
   load: (key: string) => Promise<Provider[]>
   submit: (changes: Map<string, ProviderChange>) => void
   close: () => void
@@ -17,7 +20,15 @@ function emptySelection(): ProviderSelection {
   return { options: [], selected: '', skip: false }
 }
 
-export function BatchProvider({ plan, hits, title, profileName, busy, load, submit, close }: Props) {
+export function BatchProvider({ plan, hits, title, profileName, busy: saving, load, submit, close, changeTracking, pending, refresh }: Props) {
+  const reapply = plan.action === 'reapply'
+  const [agent, setAgent] = useState('')
+  const [progress, setProgress] = useState('')
+  const [logs, setLogs] = useState<{ label: string; error: boolean; message: string }[]>([])
+  const [finished, setFinished] = useState(false)
+  const running = useRef(false)
+  const stop = useRef(false)
+  const busy = saving || (!!progress && !finished)
   const dialog = useRef<HTMLDialogElement>(null)
   const [selections, setSelections] = useState(() => new Map<string, ProviderSelection>())
   const [expanded, setExpanded] = useState('')
@@ -48,26 +59,72 @@ export function BatchProvider({ plan, hits, title, profileName, busy, load, subm
   const ready = !busy && !!providerChanges(plan, selections, '0')
   function save(mode: '0' | '1') {
     const changes = providerChanges(plan, selections, mode)
-    if (!busy && changes) submit(changes)
+    if (!busy && !running.current && changes) {
+      if (reapply) void replaceTracking(changes)
+      else submit(changes)
+    }
   }
+  async function replaceTracking(changes: Map<string, ProviderChange>) {
+    running.current = true
+    pending.add('replace-tracking')
+    setExpanded('')
+    let completed = 0, successes = 0
+    try {
+      for (const [key, { authId }] of changes) {
+        for (const id of plan.groups.get(key)!) {
+          if (completed && !stop.current) await new Promise(resolve => setTimeout(resolve, 500))
+          if (stop.current) return
+          const row = hits.find(hit => hit.key === key && hit.row.packageId === id)?.row
+          const label = title(key) + ' · ' + (row?.number || id)
+          setProgress('正在变更 ' + (completed + 1) + '/' + count + ' · ' + label)
+          try {
+            if (!row) throw Error('包裹已变化，请刷新')
+            const track = await changeTracking(key, id, authId, row.commitStatus === 'success')
+            successes++
+            setLogs(old => [{ label, error: false, message: '新单号 ' + track }, ...old])
+          } catch (e) {
+            setLogs(old => [{ label, error: true, message: e instanceof Error ? e.message : String(e) }, ...old])
+          }
+          completed++
+        }
+      }
+    } finally {
+      pending.delete('replace-tracking')
+      setProgress('成功 ' + successes + ' · 失败或未确认 ' + (completed - successes) + ' · 未执行 ' + (count - completed))
+      setFinished(true)
+      running.current = false
+    }
+  }
+  function dismiss() {
+    if (busy || running.current) return
+    close()
+    if (finished) refresh()
+  }
+  const heading = reapply ? '批量变更物流单号' : '批量选择物流方式'
   function toggle(key: string) {
-    setSearch('')
+    setSearch(''); setAgent('')
     setExpanded(expanded === key ? '' : key)
   }
-  return <dialog ref={dialog} className="batch-picking provider-dialog" data-dock-hold aria-label="批量选择物流方式"
-    onCancel={e => { e.preventDefault(); if (expanded) toggle(expanded); else if (!busy) close() }}>
+  return <dialog ref={dialog} className="batch-picking provider-dialog" data-dock-hold aria-label={heading}
+    onCancel={e => { e.preventDefault(); if (expanded) toggle(expanded); else dismiss() }}>
     <div className="batch-head">
-      <h2>批量选择物流方式</h2><span>待处理 · {accounts.length} 个账号</span>
-      <button type="button" disabled={busy} onClick={close} aria-label="关闭">×</button>
+      <h2>{heading}</h2><span>{accounts.length} 个账号</span>
+      <button type="button" disabled={busy} onClick={dismiss} aria-label="关闭">×</button>
     </div>
-    <div className="provider-groups">
+    {progress ? <div className="provider-groups tracking-log">
+      <strong role="status">{progress}</strong>
+      {logs.map((item, i) => <div key={logs.length-i} data-error={item.error}><b>{item.label}</b> {item.message}</div>)}
+    </div> : <div className="provider-groups">
+      {reapply && <p className="tracking-note">将逐单申请新单号，覆盖原单号并提交。失败后不会自动重试。</p>}
       <p>请为每个账号单独选择物流方式。取消勾选可跳过该账号。</p>
       {accounts.map(([key, ids]) => {
         const { options, selected, skip, error } = selections.get(key) ?? emptySelection()
         const current = options.find(item => item.id === selected)
         const open = expanded === key
-        const matches = open ? options.filter(item => search.trim().toLowerCase().split(/\s+/)
-          .every(word => item.name.toLowerCase().includes(word) || item.id.includes(word))) : []
+        const agents = [...new Set(options.map(item => item.agent || '其他'))]
+        const currentAgent = agent || current?.agent || agents[0]
+        const matches = open ? options.filter(item => (search.trim() || (item.agent || '其他') === currentAgent) && search.trim().toLowerCase().split(/\s+/)
+          .every(word => ((item.agent || '') + ' ' + item.name).toLowerCase().includes(word) || item.id.includes(word))) : []
         const account = title(key)
         const profile = profileName(key)
         const rows = new Map(hits.filter(hit => hit.key === key).map(hit => [hit.row.packageId, hit.row]))
@@ -100,9 +157,14 @@ export function BatchProvider({ plan, hits, title, profileName, busy, load, subm
                 if (e.key === 'Enter' && matches.length === 1) choose(matches[0].id)
                 if (e.key === 'ArrowDown') {
                   e.preventDefault()
-                  e.currentTarget.nextElementSibling?.querySelector('button')?.focus()
+                  e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('.provider-list button')?.focus()
                 }
               }}/>
+            <div className="provider-columns">
+            {!search.trim() && <div className="agent-list">
+              {agents.map(name => <button type="button" key={name} aria-pressed={currentAgent === name}
+                onMouseEnter={() => setAgent(name)} onClick={() => setAgent(name)} onFocus={() => setAgent(name)}>{name}<span>▸</span></button>)}
+            </div>}
             <div className="provider-list">
               {!matches.length && <p>没有匹配的物流方式</p>}
               {matches.map(item => <button key={item.id} type="button" aria-pressed={selected === item.id}
@@ -117,6 +179,7 @@ export function BatchProvider({ plan, hits, title, profileName, busy, load, subm
                 <span>{selected === item.id && '✓ '}{item.name}</span><small>{item.id}</small>
               </button>)}
             </div>
+            </div>
           </div>}
           <details><summary>查看包裹及当前物流</summary>
             {ids.map(id => {
@@ -126,12 +189,16 @@ export function BatchProvider({ plan, hits, title, profileName, busy, load, subm
           </details>
         </section>
       })}
-    </div>
-    <div className="batch-foot">
+    </div>}
+    {progress ? <div className="batch-foot"><span role="status">{finished ? '请核对变更结果' : '逐单处理中'}</span>
+      {finished ? <button className="primary-button" onClick={dismiss}>完成并刷新</button> :
+        <button className="toolbar-button" onClick={e => { stop.current = true; e.currentTarget.disabled = true }}>当前包裹完成后停止</button>}
+    </div> : <div className="batch-foot">
       <span role="status">{busy ? '正在按账号提交…' : included.length + ' 个账号 · ' + count + ' 个包裹' + (skipped ? ' · 跳过 ' + skipped : '')}</span>
-      <button type="button" className="toolbar-button" disabled={busy} onClick={close}>取消</button>
+      <button type="button" className="toolbar-button" disabled={busy} onClick={dismiss}>取消</button>
+      {reapply ? <button type="button" className="primary-button" disabled={!ready} onClick={() => save('1')}>确认变更并提交 {count} 单</button> : <>
       <button type="button" className="toolbar-button" disabled={!ready} onClick={() => save('0')}>保存</button>
-      <button type="button" className="primary-button" disabled={!ready} onClick={() => save('1')}>保存并申请运单号</button>
-    </div>
+      <button type="button" className="primary-button" disabled={!ready} onClick={() => save('1')}>保存并申请运单号</button></>}
+    </div>}
   </dialog>
 }

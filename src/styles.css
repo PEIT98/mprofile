@@ -331,8 +331,8 @@
 .desk-options button { font-size: 12px; color: var(--text); line-height: 18px; padding: 4px 8px; border-radius: 5px; }
 .desk-options button[aria-pressed=true] { background: var(--tint); color: var(--blue); font-weight: 650; }
 .desk-options button[aria-pressed=true] small { color: inherit; }
-.desk-options.shops { max-height: 165px; overflow-y: auto; }
-.desk-options.shops button { max-width: min(325px, 100%); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.desk-options.shops { align-items: flex-start; }
+.desk-options.shops button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .desk-options.shops small { font-size: 11px; margin-right: 6px; }
 .orders .desk-more input, .orders .desk-options select { font-size: 12px; padding: 4px 6px; border-radius: 5px; }
 .desk-more { flex-direction: column; gap: 1px; }
@@ -494,3 +494,47 @@
   .provider-row { grid-template-columns: 1fr; }
   .provider-group button small { display: none; }
 }
+
+.apply-tabs { display: flex; gap: 6px; padding-top: 10px; border-bottom: 1px solid var(--stroke); }
+.order-results .apply-tabs button {
+  padding: 7px 16px; color: var(--muted); font-weight: 600;
+  border: 1px solid transparent; border-radius: 7px 7px 0 0;
+}
+.order-results .apply-tabs button[aria-pressed=true] { background: var(--tint); color: var(--blue); border-bottom: 2px solid var(--blue); }
+.apply-tabs b { margin-left: 5px; font-variant-numeric: tabular-nums; }
+.apply-tabs button:last-child b, .tracking-log [data-error=true], .provider-groups .tracking-note { color: var(--danger); }
+.provider-columns { display: flex; align-items: stretch; }
+.agent-list { width: 28%; min-width: 110px; border-right: 1px solid var(--stroke); overflow: auto; max-height: min(220px,32vh); background: var(--soft); }
+.agent-list button { width: 100%; display: flex; justify-content: space-between; padding: 8px 10px; text-align: left; overflow-wrap: anywhere; }
+.agent-list button[aria-pressed=true] { background: #2257d8; color: #fff; }
+.provider-list { flex: 1; min-width: 0; }
+.tracking-log strong { display: block; position: sticky; top: 0; background: var(--surface); padding: 8px 0; }
+.tracking-log div { padding: 7px 0; border-top: 1px solid var(--stroke); color: var(--teal); overflow-wrap: anywhere; }
+.tracking-log b { color: var(--text); margin-right: 8px; }
+.provider-groups .tracking-note { margin-bottom: 5px; }
+
+.combo { position: relative; display: flex; align-items: center; min-width: 0; max-width: 100%; border-radius: 6px; background: var(--soft); }
+.combo > button:first-child { overflow-wrap: anywhere; }
+.combo .combo-remove { font-size: 16px; padding: 3px 6px; color: var(--muted); }
+.combo .combo-remove:enabled:hover { color: var(--danger); }
+.desk-options .add-combo, .combo-popup button { color: var(--blue); font-weight: 600; }
+.combo-popup {
+  display: none; position: absolute; z-index: 18; top: 100%; left: 0; width: min(370px, 52vw); padding: 12px;
+  border: 1px solid var(--stroke); border-radius: 7px; background: var(--surface); box-shadow: 0 8px 24px #11244426;
+}
+.combo:is(:hover,:focus-within) .combo-popup { display: block; }
+.combo-popup > div { max-height: 32vh; overflow-y: auto; }
+.combo-popup p, .shop-fields p { margin: 3px 0 7px; line-height: 1.6; overflow-wrap: anywhere; color: var(--muted); }
+.combo-popup button { padding-left: 0; }
+.shop-editor { width: min(870px,96vw); }
+.combo-inputs { display: flex; gap: 12px; padding: 14px 18px 0; }
+.combo-inputs input { flex: 1; }
+.shop-fields { padding: 14px 18px; overflow: auto; min-height: 0; }
+.shop-fields section + section { margin-top: 14px; }
+.shop-fields h3 { padding: 7px 10px; display: flex; align-items: center; gap: 10px; background: var(--soft); border-radius: 6px; font-weight: 650; }
+.shop-fields small { font-weight: 400; color: var(--muted); }
+.shop-fields button { margin-left: auto; color: var(--blue); }
+.shop-checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); margin-top: 4px; gap: 3px; }
+.shop-checks label { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 5px; overflow-wrap: anywhere; cursor: pointer; }
+.shop-checks label:is(:hover,:has(:checked)) { background: var(--tint); color: var(--blue); }
+.combo[data-edge=true] .combo-popup { left: auto; right: 0; }

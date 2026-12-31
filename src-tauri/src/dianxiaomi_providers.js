@@ -29,7 +29,8 @@
           const id = String(item.idStr || item.id || '').trim();
           const name = String(item.providerName || '').trim();
           if (/^[1-9]\d{0,31}$/.test(id) && name && (item.idStr || typeof item.id === 'string' || Number.isSafeInteger(item.id))) {
-            providers.set(id, { id, name });
+            const agent = String(item.agentName || '').trim();
+            providers.set(id, agent ? { id, name, agent } : { id, name });
           }
         }
         result.providers = [...providers.values()];

@@ -14,11 +14,14 @@ export const sorts = {
 }
 export type State = typeof groups[number][0]
 export type Sort = keyof typeof sorts
+export type ShopGroup = { id: string; name: string; shopIds: string[] }
 export type Catalog = {
+  shopGroups?: ShopGroup[]
   account: string; shops: { id: string; name: string; platform: string }[]
   counts: Record<string, number>; warnings: string[]
 }
 export type Filters = {
+  applyStatus?: 'success' | 'fail'
   pageSize: number; state: State; shopId: string; country: string; orderField: Sort; ascending: boolean
   startTime: string; endTime: string; mode: 'list' | 'catalog' | 'search'
 }
@@ -43,7 +46,7 @@ export function groupFilters(state: State, today = new Date()) {
     state === 'voided' ? ['id', true] :
     state === '-1' || state === 'risk_control' ? ['order_create_time', state === '-1'] :
     ['order_pay_time', false]
-  return { mode: 'list' as const, state, orderField, ascending, ...dateRange(state, today) }
+  return { mode: 'list' as const, applyStatus: 'success' as const, state, orderField, ascending, ...dateRange(state, today) }
 }
 
 export function sortFields(filters: Filters): Sort[] {

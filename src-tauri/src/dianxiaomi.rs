@@ -216,6 +216,7 @@ pub struct OrderFilters {
     mode: String,
     state: String,
     shop_id: String,
+    apply_status: Option<String>,
     country: String,
     order_field: String,
     ascending: bool,
@@ -228,6 +229,7 @@ impl OrderFilters {
         let date = |s: &str| s.is_empty() || (s.len() == 10 && s.bytes().enumerate().all(|(i,b)|
             if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }));
         matches!(self.page_size, 20 | 50 | 100 | 200 | 300)
+            && matches!(self.apply_status.as_deref(), None | Some("success") | Some("fail"))
             && matches!(self.mode.as_str(), "catalog" | "list" | "search")
             && matches!(self.state.as_str(), "-1" | "paid" | "approved" | "processed" | "allocated_has" | "allocated_out"
                 | "ship_failed" | "shipped" | "risk_control" | "refound" | "voided")
@@ -363,6 +365,36 @@ pub async fn batch_dianxiaomi_contacts(
         "accountKey": key, "requestId": request_id, "orderState": order_state, "items": items,
     });
     run_order_action(&app, &label, include_str!("dianxiaomi_batch_contacts.js"), data)
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+pub enum OrderEdit {
+    Reapply { package_id: String, auth_id: String, committed: bool },
+    SaveGroup { id: String, name: String, shop_ids: Vec<String> },
+    DeleteGroup { id: String },
+}
+
+#[tauri::command]
+pub async fn edit_dianxiaomi_order_data(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, edit: OrderEdit,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口操作".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    let valid_id = |s: &str| (1..=32).contains(&s.len()) && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
+    let valid = match &edit {
+        OrderEdit::Reapply { package_id, auth_id, .. } => valid_id(package_id) && valid_id(auth_id),
+        OrderEdit::SaveGroup { id, name, shop_ids } => (id.is_empty() || valid_id(id))
+            && !name.trim().is_empty() && name.chars().count() <= 180
+            && !shop_ids.is_empty() && shop_ids.iter().all(|s| valid_id(s)),
+        OrderEdit::DeleteGroup { id } => valid_id(id),
+    };
+    if !valid || request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("请检查店铺组合或物流参数".into());
+    }
+    let data = serde_json::json!({ "accountKey": key, "requestId": request_id, "edit": edit });
+    run_order_action(&app, &label, include_str!("dianxiaomi_edit.js"), data)
 }
 
 #[tauri::command]

@@ -9,7 +9,7 @@
   const group = browsing ? filters.state : '';
   const overrides = {
     '-1': { state: '', isVoided: '-1', isRemoved: '-1', isFree: '-1', isBatch: '-1' },
-    processed: { applyStatus: 'success', isOversea: '0' },
+    processed: { applyStatus: filters?.applyStatus === 'fail' ? 'fail' : 'success', isOversea: '0' },
     ship_failed: { state: 'shipped', commitPlatform: 'fail', isFree: '-1', isBatch: '-1', behindTrack: '0' },
     shipped: { commitPlatform: 'success', isFree: '-1', isBatch: '-1' },
     refound: { isFree: '-1', isBatch: '-1' },

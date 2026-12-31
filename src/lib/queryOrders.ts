@@ -103,3 +103,12 @@ export async function transitionPackages(profile: BrowserProfile, action: Packag
   }
   return reply
 }
+
+export type ShopEdit = { kind: 'saveGroup'; id: string; name: string; shopIds: string[] } | { kind: 'deleteGroup'; id: string }
+type TrackingEdit = { kind: 'reapply'; packageId: string; authId: string; committed: boolean }
+
+export async function editOrderData(profile: BrowserProfile, edit: ShopEdit | TrackingEdit) {
+  const reply = await request<Reply & { saved: boolean; trackNum?: string }>(profile, 'edit_dianxiaomi_order_data', { edit })
+  if (!reply.saved || (edit.kind === 'reapply' && !reply.trackNum)) throw Error('未确认操作结果，请先核对')
+  return reply.trackNum
+}

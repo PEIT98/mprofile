@@ -28,6 +28,25 @@
           out.shops.push({ id, name: text(shop.name) || text(shop.account) || id, platform: text(shop.platform) });
         }
       }).catch(() => out.warnings.push('店铺加载失败')),
+      read('/api/package/getCountNum.json', new URLSearchParams({
+        state: 'processed', storageId: '0', isOversea: '0', commitPlatform: '', axios_cancelToken: 'true',
+      })).then(data => {
+        for (const key of ['applySuccessNum','applyFailNum']) {
+          const n = data[key];
+          if (n == null || n === '' || !Number.isSafeInteger(+n) || +n < 0) throw Error();
+          out.counts[key] = +n;
+        }
+      }).catch(() => out.warnings.push('运单号申请数量加载失败')),
+      read('/api/shopGroup/getList.json?type=1&platform=').then(data => {
+        if (!Array.isArray(data.shopGroupList) || (data.code != null && String(data.code) !== '0')) throw Error();
+        out.shopGroups = data.shopGroupList.map(group => {
+          const id = String(group.idStr || group.id || '');
+          const shopIds = [...new Set(String(group.shopIds || '').split(',').map(s => s.trim()).filter(Boolean))];
+          if (!/^[1-9]\d{0,31}$/.test(id) || (!group.idStr && typeof group.id === 'number' && !Number.isSafeInteger(group.id))
+            || !shopIds.every(s => /^[1-9]\d{0,31}$/.test(s)) || !text(group.name)) throw Error();
+          return { id, name: text(group.name), shopIds };
+        });
+      }).catch(() => out.warnings.push('店铺组合加载失败')),
       read('/api/package/getStateCount.json', new URLSearchParams({ getType: '' })).then(data => {
         const counts = data.orderCount;
         if (!counts || typeof counts !== 'object') throw Error();
