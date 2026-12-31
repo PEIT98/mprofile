@@ -41,6 +41,7 @@ export function dateRange(state: State, today = new Date()) {
 // The UI group is not always the value submitted as state.
 export function groupFilters(state: State, today = new Date()) {
   const [orderField, ascending]: [Sort, boolean] =
+    state === 'allocated_has' || state === 'allocated_out' ? ['order_timeout_time', true] :
     state === 'shipped' ? ['shipped_time', true] :
     state === 'refound' ? ['refunded_time', true] :
     state === 'voided' ? ['id', true] :

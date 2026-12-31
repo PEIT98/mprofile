@@ -336,7 +336,8 @@ test('desk list group presets keep distinct shipping outcomes and platform flags
   for (const [key, expected, label] of [
     ['-1', { state:'', isVoided:'-1', isRemoved:'-1', isFree:'-1', isBatch:'-1', orderField:'order_create_time', isSearch:'1' }],
     ['processed', { state:'processed', applyStatus:'success', isOversea:'0' }],
-    ['allocated_out', { state:'allocated_out', isFree:'0', isBatch:'0', orderField:'order_pay_time', isSearch:'0' }],
+    ['allocated_has', { state:'allocated_has', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'1' }],
+    ['allocated_out', { state:'allocated_out', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'1' }],
     ['ship_failed', { state:'shipped', commitPlatform:'fail', behindTrack:'0', isFree:'-1', isBatch:'-1', orderField:'order_pay_time', isSearch:'0' }, '发货失败'],
     ['shipped', { state:'shipped', commitPlatform:'success', behindTrack:'-1', isFree:'-1', isBatch:'-1', orderField:'shipped_time', isSearch:'1' }, '发货成功'],
     ['risk_control', { state:'risk_control', orderField:'order_create_time', isSearch:'0' }, '风控中'],
@@ -347,7 +348,14 @@ test('desk list group presets keep distinct shipping outcomes and platform flags
     const page = await runSearch({code:0,data:{page:{list:[{ id:'23',orderState:expected.state }]}}}, { filters, content:'' }, expected)
     assert.ok(page.rows, key + ': ' + page.error)
     if (label) assert.equal(orderStateLabel(page.rows[0]), label)
-    assert.equal(showOrderActions(page.rows[0]), false)
+    assert.equal(showOrderActions(page.rows[0]), key === 'allocated_has')
+  }
+  for (const state of ['allocated_has','allocated_out']) {
+    const filters = groupFilters(state)
+    const soon = {order_timeout_time: 1798000000000}, later = {order_timeout_time: 1798003600000}
+    assert.ok(compareRows(soon,later,filters) < 0)
+    assert.ok(compareRows(later,{order_timeout_time:0},filters) < 0)
+    assert.ok(compareRows(soon,later,{...filters,ascending:false}) > 0)
   }
   const order = groupFilters('voided')
   assert(compareRows({id:'220111329261322034'}, {id:'220111329261322035'}, order) < 0)
