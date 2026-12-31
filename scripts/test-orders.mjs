@@ -1072,8 +1072,7 @@ test('picking textarea fits long URLs and newlines, reflows on resize and shrink
         <style>*{box-sizing:border-box;margin:0}button,input,textarea{font:inherit}${css}</style>
         <article class="order-card compact-order" style="width:1400px">
           <div class="package-grid"><fieldset class="package-editor"><div></div>
-            <div class="picker-editor"><textarea rows="3" wrap="soft"></textarea>
-            <div class="save-row"><span>自动保存</span></div></div>
+            <div class="picker-editor"><textarea rows="3" wrap="soft"></textarea></div>
           </fieldset><div></div></div>
         </article><script>
           const card = document.querySelector('article'), note = document.querySelector('textarea')

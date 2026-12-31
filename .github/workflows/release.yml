@@ -192,7 +192,7 @@ jobs:
             }
             gh release upload $tag $installer.FullName --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "「拣 / 无」色块移至订单号右侧。配货员备注改为 12px，长链接和多行内容自动换行并完整展开，缩短内容后自动收回。"
+            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "移除配货员备注下方的自动保存提示和占位。保留失焦自动保存，失败时仍可撤销或重试。"
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()

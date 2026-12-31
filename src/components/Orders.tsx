@@ -202,13 +202,10 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         <textarea ref={pickingRef} rows={3} wrap="soft" onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
           title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
           value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
-        <div className="save-row">
-          <span role="status">{saving ? '保存中…' : error ? '未保存' : dirty ? '失焦自动保存' : done ? '已保存' : '自动保存'}</span>
-          {error && !saving && <>
-            <button type="button" onClick={reset}>撤销</button>
-            <button type="button" className="save-picking" onClick={() => flush()}>重试保存</button>
-          </>}
-        </div>
+        {error && !saving && <div className="save-row">
+          <button type="button" onClick={reset}>撤销</button>
+          <button type="button" className="save-picking" onClick={() => flush()}>重试保存</button>
+        </div>}
       </div>
       </fieldset>
       <div className="operation-columns">
