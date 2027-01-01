@@ -16,8 +16,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify-manifest:
+    if: github.repository == 'PEIT98/mprofile' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message || '', '[verify-manifest]')
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public update metadata and installer without rebuilding
+        shell: pwsh
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          ./scripts/verify-update.ps1 -Version $version
+
   release:
-    if: github.repository == 'PEIT98/mprofile' && github.ref == 'refs/heads/main'
+    if: github.repository == 'PEIT98/mprofile' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message || '', '[verify-manifest]')
     runs-on: windows-latest
     env:
       UPDATE_ONLY: ${{ contains(github.event.head_commit.message || '', '[update-only]') }}
@@ -220,17 +233,7 @@ jobs:
           }
           if (-not $verified) { throw 'Published installer digest was not validated.' }
           Write-Host "Verified published installer SHA-256: $expected"
-          $env:MPROFILE_PUBLISHED_DIGEST = $expected
-          $env:MPROFILE_PUBLISHED_SIZE = $installer.Length.ToString()
-          Push-Location src-tauri
-          try {
-            for ($i = 0; $i -lt 4; $i++) {
-              cargo test --release --locked --lib update::tests::live_published_manifest_matches_installer
-              if ($LASTEXITCODE -eq 0) { break }
-              Start-Sleep -Seconds 5
-            }
-            if ($LASTEXITCODE -ne 0) { throw 'Public update manifest validation failed.' }
-          } finally { Pop-Location }
+          ./scripts/verify-update.ps1 -Version $version -Digest $expected -Size $installer.Length
 
       - name: Check public download mirrors against the published installer
         if: env.UPDATE_ONLY == 'true'
