@@ -47,7 +47,7 @@ export type Row = {
   countryCode: string; shopId: string
   orderAmount: string; orderUnit: string
   submitted: boolean; authId: string
-  merged?: boolean; childCount: number; times: { label: string; time: string }[]
+  childCount: number; times: { label: string; time: string }[]
   packageId: string; hasParent: boolean; state: string; voided: boolean; removed: boolean; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
 }

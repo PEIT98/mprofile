@@ -11,7 +11,7 @@ import { ProductImage } from './OrderTools'
 type Props = {
   profile:ProfileWithStatus; row:Row; account:string; acquire:(key:string)=>Promise<()=>void>
   countries:{code:string; label:string}[]; applied:(key:string,items:ContactWrite[])=>void
-  product:(index:number,parent?:number)=>ReactNode; picker:ReactNode; noteError:string; notesSaving:boolean
+  product:(index:number)=>ReactNode; picker:ReactNode; noteError:string; notesSaving:boolean
   close:()=>void
 }
 const tabs = ['收货地址','报关信息','物流信息']
@@ -135,13 +135,15 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
     if (closing && !saving && !cfSaving && !notesSaving && !pending.current && !cfPending.current) close()
   },[closing,saving,cfSaving,notesSaving,close])
 
-  const rows = detailLines(row,detail?.goods || []).map(({index,mirror,order,good})=>{
+  const rows = detailLines(row,detail?.goods || []).map(({index,order,good})=>{
     const g=detail?.goods[good]
-    const content=index>=0 ? product(index,mirror) : g && <section className="product-strip">
+    const content=index>=0 ? product(index) : g && <section className="product-strip">
       <ProductImage src={g.image} original={g.original}/><div className="product-info">
         <h3>{g.name}</h3><b>{g.unit} {g.price} × {g.quantity}</b> · {g.displaySku || g.sku}<p>{g.attrs.join(' · ')}</p>
       </div></section>
-    return {order,goods:g,content}
+    const p=row.products[index]
+    const source=row.childCount && p ? (p.child ? '子单' : '主单') + (p.subNumber ? ' · '+p.subNumber : '') : ''
+    return {order,goods:g,content,source}
   })
   const d=detail
   const logistics=d && [
@@ -197,8 +199,8 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
       </>}
       <div className="detail-lower">
         <div className="detail-goods"><div className="detail-heading"><span>订单产品 · 产品备注</span><span>报关信息</span></div>
-          {rows.map(({content,goods,order},i)=><div className="detail-product" key={i}>
-            <div><b className="detail-order">{order}</b>{content}</div>
+          {rows.map(({content,goods,order,source},i)=><div className="detail-product" key={i}>
+            <div><b className="detail-order">{order}</b>{source && <small className="detail-source">{source}</small>}{content}</div>
             <div>{goods ? formSummary(goods.form,goods.quantity) : '—'}</div>
           </div>)}
           {!rows.length && <p>暂无订单产品</p>}

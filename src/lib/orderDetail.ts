@@ -59,46 +59,50 @@ export function customsChange(f:FormValues, product?:Goods, all=false): CustomsC
   return {action:'manual',fields:{...attributes,declaredCurr}}
 }
 
-// A merged parent can repeat a child's products under new row ids.
-// Keep both note keys, but show the product once when the child mirrors it.
+// Product notes use the original package + product index. Never collapse
+// separate entries even if all visible product fields and order numbers match.
 export function detailLines(row:Row, goods:Goods[]) {
   const products=row.products
-  const mirrors=new Map<number,number>()
-  const hidden=new Set<number>()
-  if (row.merged) products.forEach((p,i)=>{
-    if (p.child || !p.orderId || !p.sku || !p.quantity || goods.some(g=>g.id && g.id===p.productRowId)
-      && goods.some(g=>products.some(q=>q.child && q.orderId===p.orderId && q.sku===p.sku && g.id && g.id===q.productRowId))) return
-    const j=products.findIndex((q,k)=>q.child && !mirrors.has(k) && q.orderId===p.orderId && q.sku===p.sku
-      && q.price===p.price && q.quantity===p.quantity && q.unit===p.unit && q.attrs.join('\n')===p.attrs.join('\n'))
-    if (j>=0) { mirrors.set(j,i); hidden.add(i) }
-  })
-  const lines=[...products].flatMap((p,i)=>hidden.has(i)?[]:[{index:i, mirror:mirrors.get(i), order:p.orderId||row.orderId, good:-1}])
+  const lines=Array.from(products,(p,index)=>({index, order:p.orderId || row.orderId, good:-1}))
   const used=new Set<number>()
-  // Reserve exact product ids before attempting a SKU fallback on any row.
-  for (const mode of ['id','source','unique']) {
+  // Reserve exact row ids first. A SKU alone is only usable for a one-to-one match.
+  for (const mode of ['sourceId','id','sourceSku','sku']) {
+    const candidates=new Map<number,number[]>()
+    const counts=new Map<number,number>()
     for (const line of lines) {
       if (line.good>=0) continue
       const p=products[line.index]
-      const other=line.mirror==null?undefined:products[line.mirror]
-      const hits=goods.flatMap((g,j)=>{
-        if (used.has(j)) return []
-        const sameSource=[p.packageId,other?.packageId].includes(g.source)
-        if (mode==='id') return g.id && [p.productRowId,other?.productRowId].includes(g.id) ? [j] : []
-        if (!p.sku || ![g.sku,g.displaySku].includes(p.sku)) return []
-        if (mode==='source' && !sameSource) return []
-        if (mode==='unique' && g.source && !sameSource) return []
-        return [j]
+      const hits:number[]=[]
+      goods.forEach((g,j)=>{
+        if (used.has(j)) return
+        const sameSource=!!g.source && p.packageId===g.source
+        if (mode==='sourceId' || mode==='id') {
+          if (!g.id || p.productRowId!==g.id || (mode==='sourceId' && !sameSource)) return
+        } else {
+          if (!p.sku || (p.sku!==g.sku && p.sku!==g.displaySku)) return
+          if ((mode==='sourceSku' || g.source) && !sameSource) return
+        }
+        hits.push(j)
+        counts.set(j,(counts.get(j) || 0)+1)
       })
-      if (hits.length!==1) continue
-      if (mode==='unique' && lines.some(l=>l!==line && l.good<0 && products[l.index].sku===p.sku)) continue
-      line.good=hits[0]
-      used.add(line.good)
+      candidates.set(line.index,hits)
+    }
+    for (const [i,hits] of candidates) {
+      if (hits.length!==1 || counts.get(hits[0])!==1) continue
+      lines[i].good=hits[0]
+      used.add(hits[0])
     }
   }
+  // Also show products that are present only in the detail response.
   goods.forEach((g,j)=>{
-    if (!used.has(j) && !products.some(p=>p.sku && [g.sku,g.displaySku].includes(p.sku))) {
-      lines.push({index:-1,mirror:undefined,order:g.orderId || row.orderId,good:j})
-    }
+    if (used.has(j)) return
+    const possible=lines.some(l=>{
+      if (l.index<0 || l.good>=0) return false
+      const p=products[l.index]
+      return (g.id && p.productRowId===g.id) || ((!g.source || g.source===p.packageId) &&
+        p.sku && (p.sku===g.sku || p.sku===g.displaySku))
+    })
+    if (!possible) lines.push({index:-1,order:g.orderId || row.orderId,good:j})
   })
   return lines
 }

@@ -1194,18 +1194,23 @@ test('detail checks identity, strips shop credentials and uses the contact route
   assert.equal((await detailRequest({...data,address:{...address,hasAsterisk:true}})).result.detail.complete,false)
 })
 
-test('merged detail reserves product ids before SKU matching and retains the mirrored parent note index',async()=>{
+test('identical merged products stay separate, even with missing or reordered customs rows',async()=>{
   const p={productSku:'same',quantity:1,price:10}
   const parent={id:'10',isMerge:1,orderId:'A',productList:[{...p,id:'101'}],subOrderList:[
     {id:'11',orderId:'A',productList:[{...p,id:'102'}]},
     {id:'12',orderId:'B',productList:[{...p,id:'103'}]}]}
   const {rows:[row]}=await runSearch({code:0,data:{page:{list:[parent]}}})
   const goods=[{id:'103',sku:'same',source:'12'},{id:'102',sku:'same',source:'11'}]
+  assert.deepEqual(detailLines(row,[]).map(l=>l.index),[0,1,2])
   const lines=detailLines(row,goods)
-  assert.deepEqual(lines.map(l=>[l.order,l.index,l.mirror,l.good]),[['A',1,0,1],['B',2,undefined,0]])
-  assert.deepEqual(detailLines(row,goods.map(g=>({...g,id:''}))).map(l=>l.good),[1,0])
-  assert.equal(detailLines(row,[...goods,{id:'101',source:'10',sku:'same'}]).length,3)
-  assert.deepEqual(detailLines(row,[{sku:'same',source:'',id:''}]).map(l=>l.good),[-1,-1])
+  assert.deepEqual(lines.map(l=>[l.order,l.index,l.good]),[['A',0,-1],['A',1,1],['B',2,0]])
+  assert.deepEqual(detailLines(row,goods.map(g=>({...g,id:''}))).map(l=>l.good),[-1,1,0])
+  assert.deepEqual(detailLines(row,[...goods,{id:'101',source:'10',sku:'same'}]).map(l=>l.good),[2,1,0])
+  assert.deepEqual(detailLines(row,[{sku:'same',source:'',id:''}]).map(l=>l.good),[-1,-1,-1])
+  assert.equal(detailLines(row,[...goods,{id:'101',source:'10',sku:'same'},{id:'104',source:'13',sku:'same'}]).length,4)
+  let draft=readPicking(row)
+  for(const l of lines) draft=changeTags(draft,row.products[l.index],[parseInput('note '+l.index)])
+  assert.deepEqual(lines.map(l=>tagsFor(draft,row.products[l.index])[0].remark),['note 0','note 1','note 2'])
 })
 
 test('customs templates, per-SKU edits and whole-package declarations use distinct request bodies',async()=>{

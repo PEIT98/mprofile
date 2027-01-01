@@ -18,9 +18,13 @@ const edit=(i,text)=>{
 const run=async()=>{
   let state='approved',closed=false,fail=false,active=false,overlap=false
   const calls=[]
+  const products=['11','12','13'].map((packageId,i)=>({packageId,child:i>0,orderId:i===2?'B':'A',
+    subNumber:'XM'+i,productRowId:'P'+i,sku:'same',quantity:'1',price:'10',unit:'USD',attrs:[]}))
+  const goods=[2,1].map(i=>({id:'P'+i,sku:'same',source:products[i].packageId,quantity:'1',
+    form:{nameCh:'item'+i,weight:'10',declaredValue:'2'}}))
   window.mockRequest=async(profile,command,args)=>{
     if(args.action==='detail') return {packageId:'11',detail:{packageNumber:'XM',orderState:state,
-      orderAmount:'12',orderUnit:'USD',address,complete:true,goods:[],commitPlatformStatus:'',progress:[]}}
+      orderAmount:'12',orderUnit:'USD',address,complete:true,goods,commitPlatformStatus:'',progress:[]}}
     if(active)overlap=true
     active=true
     calls.push(args)
@@ -32,7 +36,7 @@ const run=async()=>{
   const open=async()=>{
     closed=false
     root.render(React.createElement(OrderDetail,{key:state,profile:{browser:'edge',id:'test'},
-      row:{number:'XM',packageId:'11',state,products:[]},acquire:async()=>()=>{},countries:[],
+      row:{number:'XM',packageId:'11',state,childCount:2,products},product:i=>React.createElement('input',{'data-index':i}),acquire:async()=>()=>{},countries:[],
       applied:()=>{},close:()=>{closed=true}}))
     await pause()
     await wait('dialog[open] .detail-fields')
@@ -43,6 +47,11 @@ const run=async()=>{
     if(!closed||active)throw Error('close')
   }
   await open()
+  const rows=[...document.querySelectorAll('.detail-product')]
+  if(rows.length!==3 || rows.map(r=>r.querySelector('.detail-order').textContent).join(',')!=='A,A,B'
+    || rows.some((r,i)=>r.querySelector('input').dataset.index!==String(i))
+    || rows[0].textContent.includes('item') || !rows[1].textContent.includes('item1')
+    || !rows[2].textContent.includes('item2'))throw Error('merged lines')
   edit(1,'111')
   edit(2,'222')
   el('.detail-tabs button:last-child').click()

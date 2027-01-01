@@ -117,7 +117,7 @@
     if (group === 'ship_failed' || (state === 'shipped' && row.commitPlatformStatus === 'fail')) state = 'ship_failed';
     else if (group === 'voided' || group === 'risk_control' || group === 'refound') state = group;
     const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
-    return { merged: Number(row.isMerge) === 1, childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
+    return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
       contact: contactOf(row, packageId), contactState: str(row.orderState),
       commitStatus: str(row.commitPlatformStatus).trim().toLowerCase(),
       authId, packageId: target, hasParent: target === packageId,

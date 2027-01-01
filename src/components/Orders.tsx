@@ -139,12 +139,12 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
   }
   const state = orderStateLabel(row)
   const original = row.comments.find(c => c.picking && c.packageId === row.packageId)
-  function renderProduct(i:number, notesOnly=false, inDialog=false) {
+  function renderProduct(i:number, inDialog=false) {
     const p = row.products[i]
     const tags = tagsFor(draft, p)
     const update = (next: Tag[], commit = false) => edit(changeTags(live.current, p, next), commit)
     const replace = (j: number, value: Tag) => update(tags.map((t, k) => k === j ? value : t))
-    const info = <>
+    return <section className="product-strip" key={i}>
       <ProductImage key={p.original || p.image} src={p.image} original={p.original}/>
       <div className="product-info">
         {!inDialog && row.childCount > 0 && <b className="source-order" title={p.subNumber}>
@@ -156,8 +156,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
           {p.sku && <small>SKU {p.sku}</small>}</div>
         {p.attrs.length > 0 && <p>{p.attrs.join(' · ')}</p>}
       </div>
-    </>
-    const notes = <div className="product-notes">
+      <div className="product-notes">
         {tags.map((tag, j) => <div key={j} className="tag-editor" onBlur={e => { if (e.target instanceof HTMLInputElement) flush() }}>
           {tag.name !== '产品备注' && <input aria-label="1688订单号" className="tag-id" value={tag.name}
             placeholder="1688订单号" onChange={e => replace(j, { ...tag, name: e.target.value, state: '' })}/>}
@@ -171,7 +170,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
           onBlur={() => add(i)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); add(i) } }}/>
       </div>
-    return notesOnly ? notes : <section className="product-strip" key={i}>{info}{notes}</section>
+    </section>
   }
   function renderPicker(inDialog:boolean) {
     return <div className="picker-editor">
@@ -249,10 +248,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
     {row.comments.filter(c => !c.picking || (c.packageId !== row.packageId && !c.content.includes('[参数]'))).map((c,i) =>
       <div key={i} className="other-comment"><b>{c.picking ? '子单配货员备注' : '其他备注'} {c.operator}</b>　{c.content}</div>)}
     {details && <OrderDetail profile={profile} account={accountName} row={row} acquire={acquire}
-      countries={countryOptions} applied={onContact} product={(i,parent)=><fieldset disabled={!!draft.issue}>{renderProduct(i,false,true)}
-        {parent!=null && (tagsFor(draft,row.products[parent]).length>0 || inputs[parent]) &&
-          <div className="detail-original"><span>主包裹备注</span>{renderProduct(parent,true,true)}</div>}
-      </fieldset>} notesSaving={saving} noteError={error || draft.issue}
+      countries={countryOptions} applied={onContact} product={i=><fieldset disabled={!!draft.issue}>{renderProduct(i,true)}</fieldset>} notesSaving={saving} noteError={error || draft.issue}
       picker={<fieldset disabled={!!draft.issue}>
         <ColorPicker value={draft.color} mark={pickingMark(draft,row.products)} disabled={!!draft.issue}
           choose={color=>edit({...live.current,color},true)}/>{renderPicker(true)}
