@@ -1,3 +1,4 @@
+import {testPrintDialog} from './print-dialog-test.js'
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {OrderDetail} from '../src/components/OrderDetail'
@@ -119,6 +120,7 @@ const run=async()=>{
   await open('dialog[open] [role=alert]')
   if(el('.detail-fields') || !el('[role=alert]').textContent.includes('店铺') || numberUpdates.length!==2)throw Error('shop guard')
   if(shipments.length!==4)throw Error('duplicate')
+  await testPrintDialog(root,wait,pause)
   document.body.dataset.check='pass'
 }
 run().catch(e=>document.body.dataset.check=e.message)

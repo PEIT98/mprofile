@@ -189,7 +189,7 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
               updated={(provider,tracking)=>{
                 setDetail({...d,agentProviderName:provider.name,agent:provider.agent || '',logisticFee:'',logisticFeeErr:'',
                   ...(tracking ? {trackingNumber:tracking,newTrackingNumber:tracking,agentTrackNum:'',applyTrackNumStatus:'success',
-                    progress:d.progress.map((done,i)=>i===2 || done)} : {})})
+                    progress:d.progress.map((done,i)=>i===2 || (i===3 && (tracking!==row.tracking || provider.id!==row.authId) ? false : done))} : {})})
                 logisticsSaved(key,row.packageId,{shipping:provider.name,authId:provider.id,...(tracking ? {tracking} : {})})
               }}/> }
           </div>

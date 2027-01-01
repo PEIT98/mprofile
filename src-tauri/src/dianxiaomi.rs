@@ -375,6 +375,7 @@ pub async fn batch_dianxiaomi_contacts(
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum OrderEdit {
     Reapply { package_id: String, auth_id: String, committed: bool },
+    ConfirmLabel { package_id: String, auth_id: String },
     SaveGroup { id: String, name: String, shop_ids: Vec<String> },
     DeleteGroup { id: String },
 }
@@ -388,7 +389,8 @@ pub async fn edit_dianxiaomi_order_data(
     let (key, label) = identity(&browser, &profile_id)?;
     let valid_id = |s: &str| (1..=32).contains(&s.len()) && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
     let valid = match &edit {
-        OrderEdit::Reapply { package_id, auth_id, .. } => valid_id(package_id) && valid_id(auth_id),
+        OrderEdit::Reapply { package_id, auth_id, .. }
+        | OrderEdit::ConfirmLabel { package_id, auth_id } => valid_id(package_id) && valid_id(auth_id),
         OrderEdit::SaveGroup { id, name, shop_ids } => (id.is_empty() || valid_id(id))
             && !name.trim().is_empty() && name.chars().count() <= 180
             && !shop_ids.is_empty() && shop_ids.iter().all(|s| valid_id(s)),

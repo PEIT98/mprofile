@@ -47,6 +47,7 @@ export type Row = {
   countryCode: string; shopId: string
   orderAmount: string; orderUnit: string
   submitted: boolean; authId: string
+  applyTrackNumStatus?: string; isPrintMd?: boolean; mdSignTimeStr?: string; printConfirmedAt?: string
   childCount: number; times: { label: string; time: string }[]
   packageId: string; hasParent: boolean; state: string; voided: boolean; removed: boolean; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
@@ -62,6 +63,22 @@ export function orderTotal({ orderAmount, orderUnit }: Pick<Row, 'orderAmount' |
 
 export function showOrderActions(row: Pick<Row, 'state' | 'voided' | 'removed'>) {
   return row.state === 'allocated_has' && !row.voided && !row.removed
+}
+
+export function showLabelStatus(row: Row) {
+  return !row.voided && !row.removed && ['allocated_has','allocated_out','shipped','ship_failed'].includes(row.state)
+}
+
+export function canPrintLabel(row: Row) {
+  return showLabelStatus(row) && row.state !== 'allocated_out' && row.hasParent &&
+    /^[1-9]\d{0,31}$/.test(row.packageId) && /^[1-9]\d{0,31}$/.test(row.authId) &&
+    row.applyTrackNumStatus === 'success'
+}
+
+export function labelStatusText(row: Row) {
+  if (!row.isPrintMd) return '未打印面单'
+  if (row.mdSignTimeStr) return '已打印面单\n' + row.mdSignTimeStr
+  return row.printConfirmedAt ? '已打印面单\n本次确认 ' + row.printConfirmedAt : '已打印面单'
 }
 
 export function markShipped(page: Page, packageId: string): Page {

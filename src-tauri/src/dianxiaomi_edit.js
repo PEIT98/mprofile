@@ -38,6 +38,18 @@
         });
       }
       result.trackNum = trackNum;
+    } else if (edit.kind === 'confirmLabel') {
+      const { packageId, authId } = edit;
+      step = '更新面单打印状态';
+      const data = await post('/api/package/batchSetPrint.json?extralGroupItem=', {
+        packageIds: packageId, type: '1', isPrint: '1', authId,
+      });
+      const ok = data?.successList, failures = data?.failList;
+      if (!Array.isArray(failures) || failures.length || !Array.isArray(ok)
+          || ok.length !== 1 || String(ok[0]?.id) !== packageId) {
+        throw Error(failures?.[0]?.msg || '未确认当前包裹的打印状态，请刷新核对');
+      }
+      result.packageId = packageId;
     } else if (edit.kind === 'saveGroup') {
       step = '保存店铺组合';
       await post('/api/shopGroup/add.json', {

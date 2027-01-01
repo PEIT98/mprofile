@@ -7,8 +7,8 @@ import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
-import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, type Search, type Row } from '../lib/orderSearch'
-import { PackageActions } from './PrintLabel'
+import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, canPrintLabel, type Search, type Row } from '../lib/orderSearch'
+import { PackageActions, LabelMark } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, pickingMark, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
@@ -70,9 +70,10 @@ type CardProps = {
   onSaved: (key: string, items: PickingWrite[]) => void
   onLogistics: (key:string,packageId:string,update:LogisticsUpdate)=>void
   onContact: (key: string, items: ContactWrite[]) => void
+  onPrinted: (key:string,row:Row)=>void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onContact, onLogistics }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onPrinted, onContact, onLogistics }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const [details,setDetails] = useState(false)
   const detailRef = usePickingHeight(draft.other,details)
@@ -228,19 +229,21 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
             <span>{t.label}</span><time>{t.time}</time>
           </div>) : <span>暂无操作时间</span>}
         </div>
-        <div className="submission-mark" data-submitted={row.submitted} role="img"
+        <div className="submission-mark" data-submitted={row.submitted}>
+          <span role="img"
           aria-label={row.submitted ? '已提交' : '未提交'} title={row.submitted ? '已提交' : '未提交'}>
           <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" aria-hidden="true">
             <path d="M4.5 7.5 7.5 10.5 13.5 4.5" strokeWidth="2.6" strokeLinejoin="round"/>
             <path d="M3.5 14H14.5" strokeWidth="1.7"/>
-          </svg>
+          </svg></span>
+          <LabelMark row={row}/>
         </div>
         <div className="label-operation">
           {singleAction && <button type="button" disabled={saving}
             aria-label={singleLabels[singleAction] + ' ' + (row.orderId || row.number || row.packageId)}
             onClick={() => onSingle(profileKey(profile), row)}>{singleLabels[singleAction]}</button>}
-        {showOrderActions(row) && <PackageActions row={row} profile={profile} acquire={acquire}
-          pending={pending} onShipped={() => onShipped(profileKey(profile), row.packageId)}/>}
+        {(showOrderActions(row) || canPrintLabel(row)) && <PackageActions row={row} profile={profile} acquire={acquire}
+          pending={pending} onPrinted={onPrinted} onShipped={() => onShipped(profileKey(profile), row.packageId)}/>}
           <button type="button" aria-label={'详情 ' + (row.orderId || row.number || row.packageId)}
             onClick={()=>setDetails(true)}>详情</button>
         </div>
@@ -574,6 +577,15 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       return item ? { key, row: withPicking(hit.row, item) } : hit
     }) }))
   }, [])
+  const printed = useCallback((key:string,job:Row)=>{
+    // batchSetPrint returns no timestamp. Keep confirmation time distinct until the next list read.
+    const time=new Date().toLocaleString('sv-SE',{timeZone:'Asia/Shanghai'}).slice(0,16)
+    setBatch(old=>old && ({...old,hits:old.hits.map(hit=>{
+      const r=hit.row
+      if (hit.key!==key || r.packageId!==job.packageId || r.authId!==job.authId || r.tracking!==job.tracking) return hit
+      return {...hit,row:{...r,isPrintMd:true,mdSignTimeStr:'',printConfirmedAt:time}}
+    })}))
+  },[])
   const shipped = useCallback((key: string, packageId: string) => {
     setBatch(old => old && ({ ...old, hits: old.hits.map(hit =>
       hit.key === key && hit.row.packageId === packageId && showOrderActions(hit.row)
@@ -803,7 +815,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
-              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onContact={contactSaved} onLogistics={logisticsSaved}
+              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onPrinted={printed} onContact={contactSaved} onLogistics={logisticsSaved}
               singleAction={singleActionFor(filters, row)} onSingle={openSingle}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}

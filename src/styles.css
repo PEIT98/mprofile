@@ -647,3 +647,18 @@
 .detail-provider [data-success=true] { color: var(--teal); }
 .detail-provider [role=alert] { color: var(--danger); }
 .detail-provider .provider-list button { white-space: normal; text-align: left; }
+
+.submission-mark > span { display:inline-flex; align-items:center; }
+.label-mark { color:#98a4b3; margin-top:3px; cursor:help; }
+.label-mark[data-printed=true] { color:#00a641; }
+.ship-dialog.print-info { width:min(500px,94vw); padding:0; text-align:left; white-space:normal; }
+.print-info header { display:flex; justify-content:space-between; align-items:center; padding:10px 18px; background:var(--soft); }
+.print-info h3 { margin:0; font-size:15px; }
+.print-info h4 { text-align:center; font-size:16px; font-weight:650; margin-bottom:12px; }
+.print-info section { padding:18px 20px 6px; overflow-wrap:anywhere; }
+.print-info section p { margin-top:4px; }
+.print-info section p:nth-of-type(3) { color:var(--muted); font-size:13px; }
+.print-info section p[role=alert] { font-size:13px; text-align:left; color:var(--danger); }
+.print-info > div { padding:12px 18px; border-top:1px solid var(--stroke); }
+.order-results .print-info header button { font-size:20px; color:var(--muted); }
+.operation-columns .print-info > div button { padding:7px 14px; font-size:13px; }

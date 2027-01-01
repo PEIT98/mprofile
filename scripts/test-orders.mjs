@@ -213,7 +213,7 @@ test('label uses parent auth and package, while submission only follows commitPl
   assert.equal(missing.submitted,true)
 })
 
-test('only active allocated_has rows offer print and ship, update the confirmed package in place', () => {
+test('only active allocated_has rows offer shipment, update the confirmed package in place', () => {
   const row = { packageId:'123456789012345678', state:'allocated_has', voided:false, removed:false }
   assert.equal(showOrderActions(row),true)
   for (const state of ['paid','approved','processed','allocated_out','shipped','refound','']) {
@@ -1245,7 +1245,7 @@ test('customs templates, per-SKU edits and whole-package declarations use distin
   assert.deepEqual([...cancel.sent.body.keys()],['orderId'])
 })
 
-test('detail dialog saves snapshots on blur, keeps errors open and waits on close', async t=>{
+test('detail and print dialogs handle blur, cancellation, errors and confirmation', async t=>{
   const {build}=await import('vite')
   const {resolve,join}=await import('node:path')
   const entry=resolve('scripts/detail-dialog-test.js')
@@ -1340,4 +1340,52 @@ test('reopening the same package after tracking changes updates its XM number wi
   const {result:wrong}=await detailRequest({parentOrder:{...parentOrder,id:'42'},address})
   assert.ok(wrong.error)
   assert.equal(wrong.detail,undefined)
+})
+
+import { canPrintLabel, labelStatusText, showLabelStatus } from '../src/lib/orderSearch.ts'
+
+test('label actions: require the active parent, logistics authorization and successful application, independently of shipment',async()=>{
+  const source={orderState:'shipped',commitPlatformStatus:'success',isPrintMd:false}
+  const {rows}=await runSearch({code:0,data:{page:{list:[
+    {...source,id:'11',authId:'0',applyTrackNumStatus:null},
+    {...source,id:'12',authIdStr:'0',trackingNumber:'T1',applyTrackNumStatus:'success'},
+    {...source,id:'13',authIdStr:'909',trackingNumber:'T2',applyTrackNumStatus:'success'},
+    {...source,id:'14',authId:'909',commitPlatformStatus:'fail',applyTrackNumStatus:'success',isPrintMd:true,mdSignTimeStr:'2027-01-01 21:43'},
+  ]}}})
+  assert.deepEqual(Array.from(rows,canPrintLabel),[false,false,true,true])
+  assert.ok(rows.every(r=>!showOrderActions(r) && showLabelStatus(r)))
+  assert.equal(labelStatusText(rows[2]),'未打印面单')
+  assert.equal(labelStatusText(rows[3]),'已打印面单\n2027-01-01 21:43')
+  const row=rows[2]
+  for (const patch of [{state:'approved'},{state:'processed'},{state:'refound'},{hasParent:false},{removed:true},
+    {voided:true},{authId:'0'},{packageId:'0'},{applyTrackNumStatus:'fail'},{applyTrackNumStatus:'applying'}]){
+    assert.equal(canPrintLabel({...row,...patch}),false)
+  }
+  assert.equal(canPrintLabel({...row,state:'allocated_has'}),true)
+  assert.equal(showLabelStatus({...row,state:'allocated_out'}),true)
+  assert.equal(showLabelStatus({...row,state:'processed'}),false)
+  const changed=applyLogisticsUpdate(rows[3],{shipping:'New',tracking:'T3',authId:'999'})
+  assert.equal(labelStatusText(changed),'未打印面单')
+  assert.equal(canPrintLabel(changed),true)
+})
+
+test('print confirmation posts once with the correct IDs and only accepts an explicit matching success',async()=>{
+  const packageId='123456789012345678',authId='123456789012345'
+  const edit={kind:'confirmLabel',packageId,authId}
+  const ok={id:packageId},bad={id:packageId,msg:'denied'}
+  for(const [data,success] of [
+    [{successList:[ok],failList:[]},true],
+    [{successList:[],failList:[bad]},false],
+    [{successList:[ok],failList:[bad]},false],
+    [{successList:[{id:'another'}],failList:[]},false],
+    [{successList:[],failList:[]},false],
+    [null,false],
+  ]){
+    const {calls,result}=await mockEdit(edit,[{code:0,data}])
+    assert.deepEqual(calls,[['/api/package/batchSetPrint.json?extralGroupItem=','POST',
+      {packageIds:packageId,type:'1',isPrint:'1',authId}]])
+    assert.equal(result.saved===true,success)
+    if(success)assert.equal(result.packageId,packageId)
+    else assert.ok(result.error)
+  }
 })

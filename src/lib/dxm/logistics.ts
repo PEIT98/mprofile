@@ -3,7 +3,7 @@ import { profileKey } from '../profileOrder'
 import { request, type Reply } from './transport'
 import { runtime } from './runtime'
 import type { Provider } from '../batchAudit'
-import { showOrderActions, type Row } from '../orderSearch'
+import { canPrintLabel, showOrderActions, type Row } from '../orderSearch'
 import { invoke } from '@tauri-apps/api/core'
 
 export function queryProviders(profile: BrowserProfile) {
@@ -24,9 +24,21 @@ export function replaceTracking(profile: BrowserProfile, packageId: string, auth
 }
 
 export function printLabel(profile: BrowserProfile, row: Row, printerName: string | null) {
+  if (!canPrintLabel(row)) throw Error('当前包裹不支持打印面单')
   return runtime.write(profileKey(profile), [], () => invoke<string>('print_dianxiaomi_label', {
     browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId, printerName,
   }), [row.packageId])
+}
+
+export async function confirmLabel(profile: BrowserProfile, row: Row) {
+  if (!canPrintLabel(row)) throw Error('包裹或物流信息已变化，请刷新核对')
+  const {packageId,authId}=row
+  await runtime.write(profileKey(profile), ['pages','counts'], async () => {
+    const result=await request<Reply & {saved:boolean; packageId:string}>(profile,'edit_dianxiaomi_order_data',{
+      edit:{kind:'confirmLabel',packageId,authId},
+    })
+    if (result.saved!==true || result.packageId!==packageId) throw Error('未确认当前包裹的打印状态，请刷新核对')
+  },[packageId])
 }
 
 type ShipReply = Reply & { packageId: string; shipped: boolean; uncertain: boolean; message?: string }

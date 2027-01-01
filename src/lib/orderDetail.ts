@@ -123,7 +123,12 @@ export function detailNumberUpdate(row:Row,d:Detail) {
 }
 
 export function applyLogisticsUpdate(row:Row,update:LogisticsUpdate):Row {
-  if (!('number' in update)) return {...row,...update}
+  if (!('number' in update)) {
+    if (!update.tracking) return {...row,...update}
+    const changed=update.tracking!==row.tracking || update.authId!==row.authId
+    return {...row,...update,applyTrackNumStatus:'success',
+      ...(changed ? {isPrintMd:false,mdSignTimeStr:'',printConfirmedAt:undefined} : {})}
+  }
   if (!row.hasParent || row.number===update.number) return row
   return {...row,number:update.number,products:row.products.map(p=>
     !p.child && p.packageId===row.packageId ? {...p,subNumber:update.number} : p)}
