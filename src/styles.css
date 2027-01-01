@@ -558,7 +558,7 @@
 .order-detail[open] { display: flex; flex-direction: column; }
 .order-detail::backdrop { background: #0b1b3666; }
 .order-detail [hidden] { display: none; }
-.order-detail fieldset { min-inline-size: 0; }
+.order-detail fieldset { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
 .detail-title, .detail-footer, .cf-bar, .cf-flags, .cf-flags label, .cf-all { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .detail-title, .detail-footer { padding: 11px 16px; border-bottom: 1px solid var(--stroke); flex: none; }
 .detail-title b { font-size: 16px; }
