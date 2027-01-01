@@ -23,9 +23,9 @@ export function replaceTracking(profile: BrowserProfile, packageId: string, auth
   }, [packageId])
 }
 
-export function printLabel(profile: BrowserProfile, row: Row) {
+export function printLabel(profile: BrowserProfile, row: Row, printerName: string | null) {
   return runtime.write(profileKey(profile), [], () => invoke<string>('print_dianxiaomi_label', {
-    browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId,
+    browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId, printerName,
   }), [row.packageId])
 }
 

@@ -83,10 +83,36 @@ async fn download(url: Url) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrinterList {
+    names: Vec<String>,
+    default_name: Option<String>,
+}
+
+#[tauri::command]
+pub async fn list_label_printers(window: WebviewWindow) -> Result<PrinterList, String> {
+    if window.label() != "main" { return Err("仅限主窗口读取打印机".into()); }
+    #[cfg(windows)]
+    { tauri::async_runtime::spawn_blocking(printer::list).await.map_err(|_| "打印机列表读取中断")? }
+    #[cfg(not(windows))]
+    { Err("仅支持 Windows 打印".into()) }
+}
+
+#[tauri::command]
+pub async fn label_printer_paper(window: WebviewWindow, printer_name: Option<String>) -> Result<String, String> {
+    if window.label() != "main" { return Err("仅限主窗口读取纸张设置".into()); }
+    #[cfg(windows)]
+    { tauri::async_runtime::spawn_blocking(move || printer::paper(printer_name.as_deref()))
+        .await.map_err(|_| "纸张设置读取中断")? }
+    #[cfg(not(windows))]
+    { let _ = printer_name; Err("仅支持 Windows 打印".into()) }
+}
+
 #[tauri::command]
 pub async fn print_dianxiaomi_label(
     window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
-    package_id: String, auth_id: String,
+    package_id: String, auth_id: String, printer_name: Option<String>,
 ) -> Result<String, String> {
     if window.label() != "main" { return Err("仅限主窗口打印".into()); }
     let (_, label) = crate::dianxiaomi::identity(&browser, &profile_id)?;
@@ -98,11 +124,11 @@ pub async fn print_dianxiaomi_label(
     let bytes = download(url).await?;
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(move || printer::print(&bytes))
+        tauri::async_runtime::spawn_blocking(move || printer::print(&bytes, printer_name.as_deref()))
             .await.map_err(|_| "未能确认打印结果，请检查队列")?
     }
     #[cfg(not(windows))]
-    { let _ = bytes; Err("仅支持 Windows 打印".into()) }
+    { let _ = (bytes, printer_name); Err("仅支持 Windows 打印".into()) }
 }
 
 #[cfg(windows)]
@@ -112,5 +138,6 @@ pub fn verify() -> bool {
         && print_url("10", "0").is_err()
         && Url::parse("https://print.dianxiaomi.com/day/label.pdf?key=example").is_ok_and(|url| is_pdf(&url))
         && !Url::parse("https://example.org/label.pdf").is_ok_and(|url| is_pdf(&url))
+        && printer::check_selection()
         && printer::check_renderer()
 }

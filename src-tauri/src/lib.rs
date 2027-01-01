@@ -58,6 +58,8 @@ pub fn run() {
             commands::import_all_profiles,
             commands::delete_profile,
             commands::rename_profile,
+            label::list_label_printers,
+            label::label_printer_paper,
             label::print_dianxiaomi_label,
             dianxiaomi::search_dianxiaomi_orders,
             dianxiaomi::save_dianxiaomi_picking,

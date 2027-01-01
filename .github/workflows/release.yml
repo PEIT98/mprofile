@@ -197,7 +197,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "修复 GitHub API 返回 403 时无法检查更新的问题。检查和安装均支持从 GitHub 发布清单读取版本、文件大小和 SHA-256，官方 API 作为备用。"
+          $notes = "设置新增面单打印机，所有店小秘账号共用。支持固定打印机或跟随 Windows 默认值，可查看驱动纸张和分辨率。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

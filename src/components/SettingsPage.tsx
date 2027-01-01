@@ -6,6 +6,7 @@ import type { useEdgeDock } from '../hooks/useEdgeDock'
 import type { useOrganization } from '../hooks/useOrganization'
 import type { useProfiles } from '../hooks/useProfiles'
 import type { useAppUpdate } from '../hooks/useAppUpdate'
+import { LabelPrinterSettings } from './LabelPrinterSettings'
 import { SettingsBackupPanel } from './SettingsBackupPanel'
 
 interface SettingsPageProps {
@@ -101,6 +102,8 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">登录 Windows 后自动启动 mprofile。</p>
           {startupError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{startupError}</p>}
         </section>
+
+        <LabelPrinterSettings />
 
         <SettingsBackupPanel organization={organization} profiles={profiles} dock={dock} update={update} onStartupRestored={setLaunchAtLogin}/>
 

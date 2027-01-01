@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
 import { showOrderActions, type Row } from '../lib/orderSearch'
 import { printLabel, shipPackage } from '../lib/queryOrders'
+import { useLabelPrinter } from '../lib/labelPrinter'
 import { profileKey } from '../lib/profileOrder'
 
 type Props = {
@@ -22,8 +23,9 @@ export function PackageActions({ row, profile, acquire, pending, onShipped }: Pr
     return () => { mounted.current = false }
   }, [])
   const key = profileKey(profile)
+  const selectedPrinter = useLabelPrinter()
   const missing = !row.hasParent || !/^[1-9]\d{0,31}$/.test(row.packageId)
-  const reason = missing ? '缺少主包裹编号' : !row.authId ? '缺少物流授权 ID' : ''
+  const reason = missing ? '缺少主包裹编号' : !row.authId ? '缺少物流授权 ID' : selectedPrinter === null ? '无法读取打印设置' : ''
 
   async function run(action: 'print' | 'ship') {
     const token = 'package/' + key + '/' + row.packageId
@@ -37,7 +39,7 @@ export function PackageActions({ row, profile, acquire, pending, onShipped }: Pr
       try {
         if (!mounted.current) return
         if (action === 'print') {
-          const name = await printLabel(profile, row)
+          const name = await printLabel(profile, row, selectedPrinter || null)
           setPrinter(name)
         } else {
           try {
@@ -59,13 +61,13 @@ export function PackageActions({ row, profile, acquire, pending, onShipped }: Pr
   }
   if (!showOrderActions(row)) return null
   return <div className="label-operation" data-pending={busy || undefined}>
-    <button type="button" disabled={!!reason || !!busy || uncertain} title={reason || '发送到 Windows 默认打印机'}
+    <button type="button" disabled={!!reason || !!busy || uncertain} title={reason || '发送到 ' + (selectedPrinter || 'Windows 默认打印机')}
       onClick={() => void run('print')}>{busy === 'print' ? '打印中…' : '打印面单'}</button>
     <button type="button" disabled={missing || !!busy || uncertain}
       onClick={() => dialog.current?.showModal()}>{busy === 'ship' ? '发货中…' : '发货'}</button>
     {reason && <small>{reason}</small>}
     {printer && <small role="status" title={printer}>已提交队列</small>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="break-all">{error}</p>}
     <dialog ref={dialog} data-dock-hold className="ship-dialog" aria-label="确认发货">
       <h3>确认发货？</h3>
       <p>{row.shop} · {row.orderId}</p>

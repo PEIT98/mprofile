@@ -5,7 +5,7 @@ use windows::{
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
     Storage::Streams::{DataReader, DataWriter, InMemoryRandomAccessStream},
     Win32::{
-        Graphics::{Gdi::*, Printing::GetDefaultPrinterW},
+        Graphics::{Gdi::*, Printing::{EnumPrintersW, GetDefaultPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_INFO_4W}},
         Storage::Xps::{AbortDoc, EndDoc, EndPage, StartDocW, StartPage, DOCINFOW},
         System::WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED},
     },
@@ -27,7 +27,7 @@ impl Drop for Printer {
     fn drop(&mut self) { unsafe { let _ = DeleteDC(self.0); } }
 }
 
-fn default_printer() -> Result<(Printer, String), String> {
+fn default_name() -> Result<String, String> {
     let mut len = 0;
     unsafe { let _ = GetDefaultPrinterW(None, &mut len); }
     if !(2..=32768).contains(&len) { return Err("请先设置 Windows 默认打印机".into()); }
@@ -36,13 +36,94 @@ fn default_printer() -> Result<(Printer, String), String> {
         return Err("读取默认打印机失败".into());
     }
     let end = buffer.iter().position(|&v| v == 0).ok_or("打印机名称无效")?;
-    let name = String::from_utf16_lossy(&buffer[..end]);
-    if matches!(name.as_str(), "Microsoft Print to PDF" | "Microsoft XPS Document Writer") {
-        return Err("当前默认打印机为虚拟文件打印机，请改选面单打印机".into());
+    String::from_utf16(&buffer[..end]).map_err(|_| "打印机名称无效".into())
+}
+
+fn file_printer(name: &str) -> bool {
+    ["Microsoft Print to PDF", "Microsoft XPS Document Writer", "Fax", "OneNote (Desktop)", "OneNote for Windows 10"]
+        .iter().any(|v| name.eq_ignore_ascii_case(v))
+}
+
+// Level 4 enumerates installed local queues and connected network printers without
+// querying every remote driver. Windows puts the names in the same allocation.
+fn installed() -> Result<Vec<String>, String> {
+    let flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+    let mut needed = 0;
+    let mut count = 0;
+    let query = unsafe { EnumPrintersW(flags, PCWSTR::null(), 4, None, &mut needed, &mut count) };
+    if needed == 0 {
+        return query.map(|_| Vec::new()).map_err(|_| "无法读取打印机列表，请检查 Windows 打印服务".to_string());
     }
+    if needed > 16 * 1024 * 1024 { return Err("打印机列表数据异常".into()); }
+    // Allocate pointer-aligned storage for PRINTER_INFO_4W and UTF-16 strings.
+    let bytes = needed as usize;
+    let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+    let buffer = unsafe { std::slice::from_raw_parts_mut(storage.as_mut_ptr().cast::<u8>(), bytes) };
+    unsafe { EnumPrintersW(flags, PCWSTR::null(), 4, Some(buffer), &mut needed, &mut count) }
+        .map_err(|_| "读取打印机失败，请刷新列表")?;
+    if count as usize > bytes / size_of::<PRINTER_INFO_4W>() { return Err("打印机列表数据异常".into()); }
+    let entries = unsafe {
+        std::slice::from_raw_parts(storage.as_ptr().cast::<PRINTER_INFO_4W>(), count as usize)
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let ptr = entry.pPrinterName.0;
+        let start = ptr as usize;
+        let end = storage.as_ptr() as usize + bytes;
+        if start < storage.as_ptr() as usize || start >= end || start % 2 != 0 { continue; }
+        let units = unsafe { std::slice::from_raw_parts(ptr, (end - start) / 2) };
+        let Some(n) = units.iter().position(|&v| v == 0) else { continue; };
+        if let Ok(name) = String::from_utf16(&units[..n]) {
+            if !name.trim().is_empty() && !file_printer(&name) { names.push(name); }
+        }
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+pub(super) fn list() -> Result<super::PrinterList, String> {
+    Ok(super::PrinterList { names: installed()?, default_name: default_name().ok() })
+}
+
+fn selected_name(requested: &str, available: &[String]) -> Result<String, String> {
+    if requested.trim().is_empty() || requested.contains('\0') || file_printer(requested) {
+        return Err("请选择实体面单打印机".into());
+    }
+    available.iter().find(|name| name.as_str() == requested).cloned()
+        .ok_or_else(|| format!("未找到打印机「{requested}」，请在设置中重新选择"))
+}
+
+fn open_printer(requested: Option<&str>) -> Result<(Printer, String), String> {
+    let name = match requested {
+        Some(value) => selected_name(value, &installed()?)?,
+        None => default_name()?,
+    };
+    if file_printer(&name) || name.trim().is_empty() {
+        return Err("请在设置中选择实体面单打印机".into());
+    }
+    let buffer: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
     let dc = unsafe { CreateDCW(w!("WINSPOOL"), PCWSTR(buffer.as_ptr()), PCWSTR::null(), None) };
-    if dc.is_invalid() { return Err("无法连接默认打印机".into()); }
+    if dc.is_invalid() { return Err(format!("无法连接打印机「{name}」，请检查设备或设置")); }
     Ok((Printer(dc), name))
+}
+
+// Read only the driver's paper settings. No StartDoc, page or spool job.
+pub(super) fn paper(requested: Option<&str>) -> Result<String, String> {
+    let (printer, name) = open_printer(requested)?;
+    let [w, h, x, y] = [PHYSICALWIDTH, PHYSICALHEIGHT, LOGPIXELSX, LOGPIXELSY]
+        .map(|key| unsafe { GetDeviceCaps(Some(printer.0), key) });
+    if [w, h, x, y].iter().any(|n| *n <= 0) { return Err("无法读取驱动纸张设置".into()); }
+    Ok(format!("{name} · {:.1} × {:.1} mm · {x} × {y} dpi", w as f64 * 25.4 / x as f64, h as f64 * 25.4 / y as f64))
+}
+
+pub(super) fn check_selection() -> bool {
+    let names = vec!["面单机 1".to_string(), "面单机 2".to_string()];
+    selected_name("面单机 2", &names).as_deref() == Ok("面单机 2")
+        && selected_name("不存在", &names).is_err()
+        && selected_name("", &names).is_err()
+        && selected_name("面单机 1\0", &names).is_err()
+        && selected_name("Microsoft Print to PDF", &["Microsoft Print to PDF".into()]).is_err()
 }
 
 const MAX_PIXELS: u64 = 32_000_000;
@@ -147,9 +228,9 @@ fn send_pages(dc: HDC, doc: &PdfDocument, count: u32, caps: [i32; 4]) -> Result<
     Ok(())
 }
 
-pub fn print(bytes: &[u8]) -> Result<String, String> {
+pub fn print(bytes: &[u8], requested: Option<&str>) -> Result<String, String> {
     let _apartment = Apartment::start()?;
-    let (printer, name) = default_printer()?;
+    let (printer, name) = open_printer(requested)?;
     let doc = document(bytes).map_err(|_| "无法打开 PDF 面单")?;
     let count = doc.PageCount().map_err(|_| "无法读取面单页数")?;
     if !(1..=20).contains(&count) { return Err("单个包裹的 PDF 页数异常".into()); }
