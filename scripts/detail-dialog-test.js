@@ -17,13 +17,14 @@ const edit=(i,text)=>{
 }
 const run=async()=>{
   let state='approved',closed=false,fail=false,active=false,overlap=false
-  const calls=[], shipments=[], updates=[]
+  const calls=[], shipments=[], updates=[], numberUpdates=[]
+  let packageNumber='XM',generation=0,shopId='7'
   const products=['11','12','13'].map((packageId,i)=>({packageId,child:i>0,orderId:i===2?'B':'A',
     subNumber:'XM'+i,productRowId:'P'+i,sku:'same',quantity:'1',price:'10',unit:'USD',attrs:[]}))
   const goods=[2,1].map(i=>({id:'P'+i,sku:'same',source:products[i].packageId,quantity:'1',
     form:{nameCh:'item'+i,weight:'10',declaredValue:'2'}}))
   window.mockRequest=async(profile,command,args)=>{
-    if(args.action==='detail') return {packageId:'11',detail:{packageNumber:'XM',orderState:state,
+    if(args.action==='detail') return {packageId:'11',detail:{packageNumber,shopId,trackingNumber:packageNumber==='XM'?'':'NEW',orderState:state,
       orderAmount:'12',orderUnit:'USD',address,complete:true,goods,commitPlatformStatus:state==='shipped'?'success':'uncommit',progress:[true,false,false,true,false]}}
     if(command==='list_dianxiaomi_providers')return {providers:[{agent:'Test',id:'900',name:'Fast'}]}
     if(command==='transition_dianxiaomi_packages'||command==='edit_dianxiaomi_order_data'){
@@ -37,15 +38,15 @@ const run=async()=>{
     await pause()
     active=false
     if(fail)throw Error('denied')
-    return {results:[{number:'XM',saved:true}]}
+    return {results:[{number:packageNumber,saved:true}]}
   }
-  const open=async()=>{
+  const open=async(expected='dialog[open] .detail-fields')=>{
     closed=false
-    root.render(React.createElement(OrderDetail,{key:state,profile:{browser:'edge',id:'test'},
-      row:{number:'XM',packageId:'11',state,childCount:2,products},product:i=>React.createElement('input',{'data-index':i}),acquire:async()=>()=>{},countries:[],
-      applied:()=>{},logisticsSaved:(key,id,value)=>updates.push({key,id,...value}),close:()=>{closed=true}}))
+    root.render(React.createElement(OrderDetail,{key:++generation,profile:{browser:'edge',id:'test'},
+      row:{number:'XM',packageId:'11',hasParent:true,shopId:'7',state,childCount:2,products},product:i=>React.createElement('input',{'data-index':i}),acquire:async()=>()=>{},countries:[],
+      applied:()=>{},logisticsSaved:(key,id,value)=>(value.number ? numberUpdates : updates).push({key,id,...value}),close:()=>{closed=true}}))
     await pause()
-    await wait('dialog[open] .detail-fields')
+    await wait(expected)
   }
   const close=async()=>{
     el('.detail-footer button').click()
@@ -99,7 +100,24 @@ const run=async()=>{
         data.provider.authId!=='900'||data.packageIds.join()!=='11')throw Error('save')
     }else if(data.edit.packageId!=='11'||data.edit.authId!=='900'||data.edit.committed!==(state==='shipped'))throw Error('reapply')
     await close()
+    if(!saveOnly){
+      const before=shipments.length
+      packageNumber='XMC'+before
+      await open()
+      const sync=numberUpdates.at(-1)
+      if(!el('.detail-title b').textContent.includes(packageNumber) || sync?.number!==packageNumber ||
+         sync.key!=='edge:test' || sync.id!=='11')throw Error('package renumber')
+      el('.detail-tabs button:last-child').click()
+      const info=await wait('.detail-logistics')
+      if(!info.textContent.includes('NEW') || shipments.length!==before)throw Error('reopen tracking')
+      await close()
+      packageNumber='XM'
+    }
   }
+  shopId='8'
+  packageNumber='XMOTHER'
+  await open('dialog[open] [role=alert]')
+  if(el('.detail-fields') || !el('[role=alert]').textContent.includes('店铺') || numberUpdates.length!==2)throw Error('shop guard')
   if(shipments.length!==4)throw Error('duplicate')
   document.body.dataset.check='pass'
 }

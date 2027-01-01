@@ -6,7 +6,7 @@ import { profileKey } from '../lib/profileOrder'
 import { orderTotal, type Row } from '../lib/orderSearch'
 import { packageService, saveContactBatch } from '../lib/queryOrders'
 import { applyContactResult, contactBatches, contactLabels, runContactJobs, type Entry, type Field, type ContactWrite } from '../lib/batchContacts'
-import { detailLines, detailContact, formSummary, type Detail, type CustomsChange } from '../lib/orderDetail'
+import { detailNumberUpdate, detailLines, detailContact, formSummary, type Detail, type CustomsChange } from '../lib/orderDetail'
 import { DetailCustoms } from './DetailCustoms'
 import { ProductImage } from './OrderTools'
 
@@ -57,12 +57,10 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
     setLoadError('')
     void service.load().then(d=>{
       if (!live) return
-      if ((d.shopId && row.shopId && d.shopId!==row.shopId) ||
-          (row.hasParent && row.number && d.packageNumber && row.number!==d.packageNumber)) {
-        throw Error('订单信息已变化，请重新查询')
-      }
+      const update=detailNumberUpdate(row,d)
+      current.current=detailContact(key,row,d)
+      if (update) logisticsSaved(key,row.packageId,update)
       setDetail(d)
-      current.current = detailContact(key,row,d)
       setAddress(current.current)
     }).catch(e=>{ if (live) setLoadError(message(e)) })
     return ()=>{live=false}

@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "mprofile"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "futures-util",
  "log",

@@ -1147,7 +1147,7 @@ test('picking textarea fits long URLs and newlines, reflows on resize and shrink
     }
   })
 
-import { detailContact, detailLines, customsChange, logisticsAction } from '../src/lib/orderDetail.ts'
+import { detailNumberUpdate, applyLogisticsUpdate, detailContact, detailLines, customsChange, logisticsAction } from '../src/lib/orderDetail.ts'
 
 async function detailRequest(data, action='detail', fields={}, code=0) {
   let result, sent
@@ -1307,4 +1307,37 @@ test('detail milestones skip picking and retain the shipping label and shipment 
   assert.deepEqual([...d.progress],[false,false,false,false,true])
   const printed=(await detailRequest({parentOrder:{...parentOrder,isPrintPl:0,isPrintMd:1,shippedTime:null}})).result.detail
   assert.deepEqual([...printed.progress],[false,false,false,true,false])
+})
+
+
+test('reopening the same package after tracking changes updates its XM number without touching child packages or issuing writes',async()=>{
+  const id='123456789012345678'
+  const parentOrder={id,packageNumber:'XMC2',shopId:'7',orderState:'processed',trackingNumber:'NEW'}
+  const address={...Object.fromEntries(Object.keys(contactLabels).map(k=>[k,''])),contactPerson:'Test',country:'GB',detailAddress:'Road'}
+  const {result,sent}=await detailRequest({parentOrder,address})
+  const d=result.detail
+  const child={packageId:'22',subNumber:'XMCHILD',child:true}
+  const row={id,packageId:id,state:'processed',shopId:'7',hasParent:true,number:'XMC1',tracking:'NEW',
+    products:[{packageId:id,subNumber:'XMC1',child:false},child]}
+  assert.equal(sent.url,'/api/package/detail.json')
+  assert.equal(sent.body.get('packageId'),id)
+  const update=detailNumberUpdate(row,d)
+  assert.deepEqual(update,{number:'XMC2'})
+  const next=applyLogisticsUpdate(row,update)
+  assert.equal(next.number,'XMC2')
+  assert.equal(next.tracking,'NEW')
+  assert.equal(next.products[0].subNumber,'XMC2')
+  assert.equal(next.products[1],child)
+  assert.equal(row.number,'XMC1')
+  assert.equal(detailNumberUpdate(next,d),undefined)
+  assert.equal(detailNumberUpdate(row,{...d,packageNumber:''}),undefined)
+  assert.equal(detailNumberUpdate({...row,hasParent:false},d),undefined)
+  assert.throws(()=>detailNumberUpdate(row,{...d,shopId:'8'}),/店铺/)
+  const entry=detailContact('edge:one',row,d)
+  assert.equal(entry.number,next.number)
+  assert.equal(entry.id,id)
+  assert.equal(entry.issue,'')
+  const {result:wrong}=await detailRequest({parentOrder:{...parentOrder,id:'42'},address})
+  assert.ok(wrong.error)
+  assert.equal(wrong.detail,undefined)
 })

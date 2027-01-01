@@ -109,7 +109,25 @@ export function detailLines(row:Row, goods:Goods[]) {
 }
 
 export type LogisticsAction = { kind:'save'; state:'paid'|'approved' } | { kind:'reapply'; committed:boolean }
-export type LogisticsUpdate = Pick<Row,'authId'|'shipping'> & { tracking?:string }
+export type LogisticsUpdate = (Pick<Row,'authId'|'shipping'> & { tracking?:string }) | { number:string }
+
+// The transport verifies the account and internal package ID. The visible XM
+// number can change after reapplying for tracking, without changing that ID.
+export function detailNumberUpdate(row:Row,d:Detail) {
+  if (d.shopId && row.shopId && d.shopId.trim()!==row.shopId.trim()) {
+    throw Error('详情与列表的店铺 ID 不一致，请刷新订单列表后重试')
+  }
+  if (row.hasParent && d.packageNumber && row.number!==d.packageNumber) {
+    return {number:d.packageNumber}
+  }
+}
+
+export function applyLogisticsUpdate(row:Row,update:LogisticsUpdate):Row {
+  if (!('number' in update)) return {...row,...update}
+  if (!row.hasParent || row.number===update.number) return row
+  return {...row,number:update.number,products:row.products.map(p=>
+    !p.child && p.packageId===row.packageId ? {...p,subNumber:update.number} : p)}
+}
 
 export function logisticsAction(row:Row,d:Detail):LogisticsAction {
   // A held package may still carry approved as its underlying state.

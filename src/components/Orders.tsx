@@ -1,4 +1,4 @@
-import type { LogisticsUpdate } from '../lib/orderDetail'
+import { applyLogisticsUpdate, type LogisticsUpdate } from '../lib/orderDetail'
 import { OrderDetail } from './OrderDetail'
 import type { ContactWrite } from '../lib/batchContacts'
 import { forAccounts, ProfileQueue } from '../lib/dxm/queue'
@@ -554,7 +554,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   }, [])
   const logisticsSaved = useCallback((key:string,packageId:string,update:LogisticsUpdate)=>{
     setBatch(old=>old && ({...old,hits:old.hits.map(hit=>
-      hit.key===key && hit.row.packageId===packageId ? {...hit,row:{...hit.row,...update}} : hit)}))
+      hit.key===key && hit.row.packageId===packageId ? {...hit,row:applyLogisticsUpdate(hit.row,update)} : hit)}))
   },[])
   const contactSaved = useCallback((key:string, items:ContactWrite[]) => {
     const updates = new Map(items.map(item => [item.id, item]))
