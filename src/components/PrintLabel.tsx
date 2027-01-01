@@ -1,17 +1,56 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { ProfileWithStatus } from '../types/profile'
 import { canPrintLabel, labelStatusText, showLabelStatus, showOrderActions, type Row } from '../lib/orderSearch'
 import { confirmLabel, printLabel, shipPackage } from '../lib/queryOrders'
 import { useLabelPrinter } from '../lib/labelPrinter'
 import { profileKey } from '../lib/profileOrder'
 
+type Point = { x:number; y:number }
+
+function LabelTip({point,text,hide}:{point:Point; text:string; hide:()=>void}) {
+  const ref=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    const tip=ref.current!
+    const {width,height}=tip.getBoundingClientRect()
+    const margin=8, gap=12
+    const left=Math.max(margin,Math.min(point.x-width/2,document.documentElement.clientWidth-width-margin))
+    const above=point.y-height-gap
+    const below=above<margin
+    tip.style.left=left+'px'
+    tip.style.top=(below ? point.y+gap : above)+'px'
+    tip.dataset.below=String(below)
+    tip.style.setProperty('--arrow-x',Math.max(10,Math.min(width-10,point.x-left))+'px')
+  },[point,text])
+  useEffect(()=>{
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')hide()}
+    window.addEventListener('scroll',hide,true)
+    window.addEventListener('resize',hide)
+    window.addEventListener('blur',hide)
+    window.addEventListener('keydown',escape)
+    return ()=>{
+      window.removeEventListener('scroll',hide,true)
+      window.removeEventListener('resize',hide)
+      window.removeEventListener('blur',hide)
+      window.removeEventListener('keydown',escape)
+    }
+  },[hide])
+  // Render outside the order card's clipped scroll area.
+  return createPortal(<div ref={ref} className="label-tip" role="tooltip">{text}</div>,document.body)
+}
+
 export function LabelMark({row}:{row:Row}) {
+  const [point,setPoint]=useState<Point>()
+  const hide=useCallback(()=>setPoint(undefined),[])
   if (!showLabelStatus(row)) return null
   const text=labelStatusText(row)
-  return <span role="img" aria-label={text} title={text} className="label-mark" data-printed={!!row.isPrintMd}>
+  const show=(e:MouseEvent)=>setPoint({x:e.clientX,y:e.clientY})
+  return <span role="img" aria-label={text} className="label-mark" data-printed={!!row.isPrintMd}
+    onMouseEnter={show} onMouseMove={show} onMouseLeave={hide} onMouseDown={hide}>
     <svg width="18" height="18" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">
       <path d="M2 3h1v10H2zm2 0h2v10H4zm3.5 0h1v10h-1zM10 3h2.5v10H10zm4 0h.8v10H14zm2 0h1v10h-1zM3 14.5h13V16H3z"/>
     </svg>
+    {point && <LabelTip point={point} text={text} hide={hide}/>}
   </span>
 }
 

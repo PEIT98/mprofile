@@ -649,8 +649,24 @@
 .detail-provider .provider-list button { white-space: normal; text-align: left; }
 
 .submission-mark > span { display:inline-flex; align-items:center; }
-.label-mark { color:#98a4b3; margin-top:3px; cursor:help; }
+.label-mark { color:#98a4b3; margin-top:3px; cursor:default; }
 .label-mark[data-printed=true] { color:#00a641; }
+.label-tip {
+  position:fixed; z-index:10000; pointer-events:none; width:max-content; max-width:calc(100vw - 24px);
+  box-sizing:border-box; padding:6px 10px; border:1px solid #d4dce6; border-radius:6px;
+  background:#fff; color:#263449; box-shadow:0 3px 12px #152c4b24;
+  font-size:12px; line-height:1.5; white-space:pre-line; overflow-wrap:anywhere; text-align:center;
+  font-variant-numeric:tabular-nums;
+}
+.label-tip::after {
+  content:''; position:absolute; bottom:-5px; left:var(--arrow-x); width:8px; height:8px;
+  box-sizing:border-box; background:inherit; border:inherit; border-width:0 1px 1px 0;
+  transform:translateX(-50%) rotate(45deg);
+}
+.label-tip[data-below=true]::after { bottom:auto; top:-5px; transform:translateX(-50%) rotate(225deg); }
+@media (prefers-color-scheme:dark) {
+  .label-tip { background:#253348; color:#f4f7fc; border-color:#52647b; }
+}
 .ship-dialog.print-info { width:min(500px,94vw); padding:0; text-align:left; white-space:normal; }
 .print-info header { display:flex; justify-content:space-between; align-items:center; padding:10px 18px; background:var(--soft); }
 .print-info h3 { margin:0; font-size:15px; }

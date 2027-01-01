@@ -1245,7 +1245,7 @@ test('customs templates, per-SKU edits and whole-package declarations use distin
   assert.deepEqual([...cancel.sent.body.keys()],['orderId'])
 })
 
-test('detail and print dialogs handle blur, cancellation, errors and confirmation', async t=>{
+test('detail and print dialogs handle blur, cancellation, confirmation and label tooltip positioning', async t=>{
   const {build}=await import('vite')
   const {resolve,join}=await import('node:path')
   const entry=resolve('scripts/detail-dialog-test.js')
@@ -1268,7 +1268,8 @@ test('detail and print dialogs handle blur, cancellation, errors and confirmatio
   try {
     const file=join(dir,'detail.html')
     writeFileSync(join(dir,'app.js'),code)
-    writeFileSync(file,'<!doctype html><meta charset="utf-8"><body><main></main><script src="app.js"></script>')
+    const css=readFileSync('src/styles.css','utf8').replace('@import "tailwindcss";','')
+    writeFileSync(file,`<!doctype html><meta charset="utf-8"><style>${css}</style><body><main></main><script src="app.js"></script>`)
     const html=execFileSync(browser,['--headless','--no-first-run','--no-default-browser-check','--disable-background-networking',
       '--user-data-dir='+join(dir,'profile'),'--virtual-time-budget=6000','--dump-dom',pathToFileURL(file).href],
       {encoding:'utf8',timeout:25000,stdio:['ignore','pipe','pipe']})

@@ -197,7 +197,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "已交运支持打印符合条件的面单。待打单和已交运显示面单图标及打印时间。打印后点击「打印完成」才更新店小秘打印状态。"
+          $notes = "面单图标恢复普通鼠标箭头，悬停时在鼠标上方显示打印状态和时间，靠近窗口边缘自动调整位置。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"
