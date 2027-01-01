@@ -622,7 +622,45 @@ test('contact address and email have independent confirmations and retries', asy
   }
 })
 
-import { packagePlan, packageActionFor } from '../src/lib/batchAudit.ts'
+import { packagePlan, packageActionFor, singleActionFor, singlePackagePlan } from '../src/lib/batchAudit.ts'
+test('single buttons require the matching group, shipping method and successful application tab', () => {
+  for (const [state,action] of [['paid','audit'],['approved','applyTracking'],['processed','moveAllocated']]) {
+    const view = { ...defaults, ...groupFilters(state) }
+    const row = { state, packageId:'123', hasParent:true, shipping:'云途物流' }
+    assert.equal(singleActionFor(view,row),action)
+    for (const patch of [{mode:'search'}, {state:'-1'}, {state:'voided'}, {state:'allocated_has'}]) {
+      assert.equal(singleActionFor({...view,...patch},row),undefined)
+    }
+    for (const patch of [{removed:true},{voided:true},{hasParent:false},{packageId:''},{state:'shipped'}]) {
+      assert.equal(singlePackagePlan(view,{key:'A',row:{...row,...patch}}),undefined)
+    }
+    if (state === 'processed') assert.equal(singleActionFor({...view,applyStatus:'fail'},row),undefined)
+    for (const shipping of ['', '  ', '未选物流方式', '未选择物流方式', '--']) {
+      assert.equal(singleActionFor(view,{...row,shipping}),state === 'approved' ? undefined : action)
+    }
+  }
+})
+
+test('single actions post only the clicked account and parent via the corresponding batch endpoint', async () => {
+  for (const [state,endpoint] of [['paid','batchAudit'],['approved','batchMoveProcessed'],['processed','batchMoveAllocated']]) {
+    const filters = {...defaults,...groupFilters(state)}
+    const id = '220111329308700034'
+    const list = [{id:'31',orderState:state},
+      {idStr:id,orderState:state,agentProviderName:'云途物流',subOrderList:[{id:'32',parentId:id}]}]
+    const { rows } = await runSearch({code:0,data:{page:{list}}}, {filters,content:''},
+      state === 'processed' ? {isOversea:'0',applyStatus:'success'} : {state})
+    const plan = singlePackagePlan(filters,{key:'B',row:rows[1]})
+    assert.deepEqual([...plan.groups],[['B',[id]]])
+    const bor = {successList:[{id:state === 'paid' ? '' : state === 'processed' ? 'XM1' : id}], failList:[]}
+    const {call,reply} = await logisticsRequest('audit',{accountKey:'B',action:plan.action,packageIds:plan.groups.get('B')},
+      state === 'paid' ? bor : {bor})
+    const form = [['packageIds',id]]
+    if (state === 'processed') form.push(['fieldType','1'])
+    assert.deepEqual(call,['/api/package/'+endpoint+'.json','POST',form])
+    assert.equal(reply.success,1)
+  }
+})
+
 test('audit scopes selected paid parent packages by account and excludes other views',()=>{
   const hit=(key,id,extra={})=>({key,row:{state:'paid',packageId:id,hasParent:true,...extra}})
   const hits=[hit('A','123'),hit('A','123'),hit('A','124'),hit('B','123'),hit('A','125',{state:'approved'}),

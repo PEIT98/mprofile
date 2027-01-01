@@ -26,6 +26,30 @@ export function canRunPackageAction(action: PackageAction, filters: Filters) {
   return action === packageActionFor(filters)
 }
 
+export const singleLabels = { audit: '审核', applyTracking: '运单号申请', moveAllocated: '移入待打单' }
+export type SingleAction = keyof typeof singleLabels
+
+// A matching row state alone isn't sufficient in search or mixed-status lists.
+export function singleActionFor(filters: Filters, row: Hit['row']): SingleAction | undefined {
+  const action = packageActionFor(filters)
+  if (!row.hasParent || row.removed || row.voided || row.state !== filters.state ||
+      !/^[1-9]\d{0,31}$/.test(row.packageId)) return
+  if (action === 'audit') return action
+  if (action === 'applyTracking') {
+    const method = row.shipping?.trim()
+    if (method && !['未选物流方式', '未选择物流方式', '请选择物流方式', '-', '--'].includes(method)) return action
+  }
+  // The processed list is scoped to isOversea=0, defaulting to the success tab.
+  if (action === 'moveAllocated' && (filters.applyStatus ?? 'success') === 'success') return action
+}
+
+export function singlePackagePlan(filters: Filters, hit: Hit) {
+  const action = singleActionFor(filters, hit.row)
+  if (!action) return
+  const plan = packagePlan(action, filters, [hit], new Set([0]))
+  if (plan.count === 1) return { ...plan, action, single: hit.row }
+}
+
 export function packagePlan(action: PackageAction, filters: Filters, hits: Hit[], selected: Set<number>): PackagePlan {
   const seen = new Set<string>()
   const groups = new Map<string, string[]>()

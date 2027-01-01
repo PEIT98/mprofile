@@ -9,7 +9,7 @@ import { PackageActions } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, pickingMark, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
-import { actionLabels, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
+import { actionLabels, singleActionFor, singleLabels, singlePackagePlan, type SingleAction, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
 import { ShopGroups } from './ShopGroups'
 import { shopStreams, type Combo } from '../lib/shopGroups'
 import { BatchProvider } from './BatchProvider'
@@ -61,11 +61,13 @@ function usePickingHeight(value: string) {
 type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
   profileName: string; accountName: string; index: number; selected: boolean
+  singleAction?: SingleAction
+  onSingle: (key: string, row: Row) => void
   onSelect: (key: string, index: number, checked: boolean) => void
   onSaved: (key: string, items: PickingWrite[]) => void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, onSelect, onSaved, onShipped }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const pickingRef = usePickingHeight(draft.other)
   const saved = useRef(draft)
@@ -221,6 +223,11 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
             <path d="M3.5 14H14.5" strokeWidth="1.7"/>
           </svg>
         </div>
+        {singleAction && <div className="label-operation">
+          <button type="button" disabled={saving}
+            aria-label={singleLabels[singleAction] + ' ' + (row.orderId || row.number || row.packageId)}
+            onClick={() => onSingle(profileKey(profile), row)}>{singleLabels[singleAction]}</button>
+        </div>}
         {showOrderActions(row) && <PackageActions row={row} profile={profile} acquire={acquire}
           pending={pending} onShipped={() => onShipped(profileKey(profile), row.packageId)}/>}
       </div>
@@ -264,7 +271,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const bookmarks = useRef(new Map<number, Cursor[]>())
   const [batchAction, setBatchAction] = useState<BatchAction>()
   const [providerPlan, setProviderPlan] = useState<PackagePlan>()
-  const [transition, setTransition] = useState<PackagePlan>()
+  const [transition, setTransition] = useState<PackagePlan & { single?: Row }>()
   const transitionDialog = useRef<HTMLDialogElement>(null)
   const submittingTransition = useRef(false)
   const [transitionBusy, setTransitionBusy] = useState(false)
@@ -317,7 +324,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     if (metaVersion.current === id) setLoadingMeta(false)
     return loaded
   }
-  async function run(next: View, page = 1, paging = false) {
+  async function run(next: View, page = 1, reason: 'query' | 'page' | 'single' = 'query') {
+    const paging = reason !== 'query'
+    const afterSingle = reason === 'single'
     if (!canLeave()) return
     const id = ++version.current
     const reloadGroups = !paging && next.combo && enabled.some(p => !runtime.fresh(profileKey(p), 'groups'))
@@ -380,19 +389,35 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
         error.key = source.key
         if (source.shopId) error.message = '店铺 ' + source.shopId + ' · ' + error.message
       }
-      if (previous && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
+      if (afterSingle) {
+        // A row can leave the list. Never transfer its checkbox to its replacement.
+        const keep = new Set(hits.filter((_, i) => selected.has(i)).map(h => h.key + '/' + h.row.packageId))
+        setSelected(new Set(result.hits.flatMap((h, i) => keep.has(h.key + '/' + h.row.packageId) ? [i] : [])))
+      }
+      if (previous && !afterSingle && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
       bookmarks.current.set(page, cursors.map(({data: _data, ...cursor}) => cursor))
       // Keep only cursor positions. The runtime owns page data and its expiry.
       result.next = result.next.map(({data: _data, ...cursor}) => cursor)
       setPageNo(page); setBatch(result)
     } catch (e) {
-      if (version.current === id) { setError(errorText(e)); setBatch(previous) }
+      if (version.current === id) { setError(errorText(e)); setBatch(afterSingle ? undefined : previous) }
     } finally {
       if (version.current === id) setBusy(false)
     }
   }
   const action = packageActionFor(filters)
   const dialogLabels = transition && actionLabels[transition.action]
+  const single = transition?.single
+  const dialogTitle = single && transition.action === 'audit' ? singleLabels.audit : dialogLabels?.title
+  const openSingle = useCallback((key: string, row: Row) => {
+    if (busy || submittingTransition.current || !canLeave()) return
+    const plan = singlePackagePlan(filters, { key, row })
+    if (!plan) return
+    setError('')
+    setBatchNotice('')
+    setTransition(plan)
+    transitionDialog.current?.showModal()
+  }, [filters, busy])
   function openTransition(requested: PackageAction, selectProvider = false) {
     if (busy || submittingTransition.current || !canLeave()) return
     const plan = packagePlan(requested, filters, hits, selected)
@@ -444,11 +469,16 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       setProviderPlan(undefined)
     }
     // Refresh both groups from the server. Empty success IDs cannot be matched to selected rows.
-    void run(view)
+    if ('single' in plan) {
+      const page = success && hits.length === 1
+        ? (bookmarks.current.has(pageNo - 1) ? pageNo - 1 : 1) : pageNo
+      bookmarks.current.forEach((_, n) => { if (n > page) bookmarks.current.delete(n) })
+      void run(view, page, 'single')
+    } else void run(view)
     const resultLabel = changes
       ? (changes.values().next().value?.saveType === '1' ? '已保存物流并提交运单号申请' : '已保存物流方式')
       : actionLabels[plan.action].result
-    const summary = resultLabel + ' ' + success + ' 单' +
+    const summary = ('single' in plan ? (success ? resultLabel : '单笔操作') : resultLabel + ' ' + success + ' 单') +
       (plan.action === 'audit' && success ? '，已转入待处理' : '')
     setBatchNotice(summary +
       (failed ? ' · 失败 ' + failed : '') + (unknown ? ' · 未确认 ' + unknown : '') +
@@ -529,7 +559,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     if (!Number.isInteger(number) || number < 1 || number > pages) {
       setError('请输入 1 至 ' + pages + ' 之间的页码'); return
     }
-    if (!busy && number !== pageNo) void run(view, number, true)
+    if (!busy && number !== pageNo) void run(view, number, 'page')
   }
   const pager = batch && <form className="order-pages total-pager" aria-label="订单总分页"
     onSubmit={e => { e.preventDefault(); goPage(Number(jump || pageNo)) }}>
@@ -739,14 +769,21 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
               profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped}
+              singleAction={singleActionFor(filters, row)} onSingle={openSingle}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
         </section>}
-      <dialog ref={transitionDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label={dialogLabels?.title}
+      <dialog ref={transitionDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label={dialogTitle}
         onCancel={e => { if (submittingTransition.current) e.preventDefault() }}>
-        <h3>{dialogLabels?.title}</h3>
+        <h3>{dialogTitle}</h3>
+        {single && <>
+          {single.orderId && <p>订单 {single.orderId}</p>}
+          <p>包裹 {single.number || single.packageId}</p>
+          {transition.action === 'applyTracking' && <p>物流方式 {single.shipping}</p>}
+        </>}
         {transition?.action === 'audit' && <p>确认审核 {transition.count} 个包裹？通过后将转入「待处理」。</p>}
-        {transition?.action === 'applyTracking' && <p>确认给 {transition.count} 个包裹申请运单号？将使用每个包裹当前的物流方式。</p>}
+        {transition?.action === 'applyTracking' && single && <p>确认使用该物流方式申请运单号？</p>}
+        {transition?.action === 'applyTracking' && !single && <p>确认给 {transition.count} 个包裹申请运单号？将使用每个包裹当前的物流方式。</p>}
         {transition?.action === 'moveAllocated' && <p>确认将自营仓库的 {transition.count} 个包裹移入「待打单」？</p>}
         {transition?.action === 'setVoided' && <p>确认将 {transition.count} 个包裹移入「已搁置」？</p>}
         {transition?.action === 'recovery' && <p>确认解除这 {transition.count} 个包裹的搁置状态？</p>}
