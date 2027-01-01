@@ -1,4 +1,4 @@
-// Only the official GitHub API can provide release metadata and the expected hash.
+// Only the official GitHub Release attachment and REST API supply metadata and the expected hash.
 // The optional accelerator receives only the validated public installer URL.
 use reqwest::Client;
 use semver::Version;
@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
+const RELEASE_MANIFEST: &str = "https://github.com/PEIT98/mprofile/releases/latest/download/mprofile-update.json";
 const RELEASE_API: &str = "https://api.github.com/repos/PEIT98/mprofile/releases/latest";
 const MIRRORS: &[&str] = &[
     "gh-proxy.org", "ghfast.top", "ghproxy.net", "gh-proxy.com", "gh.acmsz.top", "git.yylx.win",
@@ -123,17 +124,40 @@ fn select_release(current: &Version, release: Release) -> Result<Option<Verified
     }))
 }
 
-async fn latest(client: &Client, current: &Version) -> Result<Option<VerifiedRelease>, String> {
-    let response = client.get(RELEASE_API)
-        .timeout(Duration::from_secs(20))
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .send().await.map_err(|e| format!("无法连接 GitHub 检查更新：{e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("GitHub 检查更新失败：HTTP {}", response.status()));
+async fn read_release(client: &Client, current: &Version, url: &'static str) -> Result<Option<VerifiedRelease>, String> {
+    let mut request = client.get(url)
+        .header("Cache-Control", "no-cache")
+        .timeout(Duration::from_secs(12));
+    let source = if url == RELEASE_API {
+        request = request.header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        "GitHub API"
+    } else {
+        "GitHub 发布清单"
+    };
+    let response = request.send().await.map_err(|e| {
+        if e.is_timeout() { format!("{source} 连接超时") } else { format!("{source} 连接失败") }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        let limited = status.as_u16() == 429 || (status.as_u16() == 403 &&
+            (response.headers().get("x-ratelimit-remaining").and_then(|v| v.to_str().ok()) == Some("0")
+            || response.headers().contains_key("retry-after")));
+        return Err(if limited { format!("{source} 请求受限（HTTP {status}）") }
+            else { format!("{source} 返回 HTTP {status}") });
     }
-    let release: Release = response.json().await.map_err(|e| format!("无法读取发布信息：{e}"))?;
+    let release: Release = response.json().await.map_err(|_| format!("{source} 返回的版本信息无效"))?;
     select_release(current, release)
+}
+
+async fn latest(client: &Client, current: &Version) -> Result<Option<VerifiedRelease>, String> {
+    // Prefer the public release attachment so a normal check consumes no REST quota.
+    // Check and install both revalidate metadata, never using the installer mirrors for it.
+    first_verified(
+        read_release(client, current, RELEASE_MANIFEST),
+        read_release(client, current, RELEASE_API),
+        Duration::from_secs(3),
+    ).await.map_err(|error| format!("两个官方更新来源均不可用（{error}）。请稍后重试，或点击下方「版本下载」手动更新。"))
 }
 
 #[tauri::command]
@@ -298,6 +322,39 @@ mod tests {
         assert!(select_release(&current, release("0.1.26")).unwrap().is_none());
         assert_eq!(select_release(&current, release("0.1.27")).unwrap().unwrap().info.version, "0.1.27");
     }
+    #[test]
+    fn metadata_fallback_preserves_validation() {
+        tauri::async_runtime::block_on(async {
+            let current = Version::new(0, 1, 65);
+            let valid = || async { select_release(&current, release("0.1.67")) };
+            let blocked = || async { Err("HTTP 403".to_string()) };
+            let delay = Duration::from_millis(1);
+            let result = first_verified(blocked(), valid(), delay).await.unwrap().unwrap();
+            assert_eq!(result.info.version, "0.1.67");
+            let slow = async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                valid().await
+            };
+            assert!(first_verified(slow, blocked(), delay).await.unwrap().is_some());
+            let mut invalid = release("0.1.67");
+            invalid.assets[0].digest = None;
+            assert!(first_verified(async { select_release(&current, invalid) }, blocked(), delay).await.is_err());
+        });
+    }
+
+    #[test]
+    fn live_published_manifest_matches_installer() {
+        let Ok(expected) = std::env::var("MPROFILE_PUBLISHED_DIGEST") else { return; };
+        tauri::async_runtime::block_on(async {
+            let client = client().unwrap();
+            let release = read_release(&client, &Version::new(0, 0, 0), RELEASE_MANIFEST)
+                .await.unwrap().unwrap();
+            assert_eq!(release.info.version, env!("CARGO_PKG_VERSION"));
+            assert_eq!(format!("sha256:{}", release.digest), expected);
+            assert_eq!(release.info.size.to_string(), std::env::var("MPROFILE_PUBLISHED_SIZE").unwrap());
+        });
+    }
+
     #[test]
     fn live_public_release_digest_matches_download() {
         if std::env::var("MPROFILE_TEST_LIVE_UPDATE").as_deref() != Ok("1") { return; }

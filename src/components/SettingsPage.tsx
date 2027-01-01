@@ -139,7 +139,7 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
               </select>
             </label>
             {update.route === 'auto' && <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">
-              优先直连 GitHub，5 秒未完成或直连失败时依次尝试加速源。使用最先通过校验的安装包。
+              安装包优先直连 GitHub，5 秒未完成或直连失败时自动尝试加速源。
             </p>}
             {update.available && (
               <div className="rounded-lg bg-blue-50 p-3 dark:bg-blue-950/60">
@@ -165,7 +165,7 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
               </div>
             ))}
             {update.status && <p role="status" className="break-words text-sm text-gray-600 dark:text-gray-300">{update.status}</p>}
-            <p className="text-xs text-gray-500">加速源由第三方提供，仅用于下载公开安装包。版本和 SHA-256 均从 GitHub 官方获取，大小或校验值不符时不会安装。</p>
+            <p className="text-xs text-gray-500">检查更新时优先读取 GitHub 发布清单，失败或超时自动切换到官方 API。第三方加速源只下载公开安装包，大小或 SHA-256 不符时不会安装。</p>
           </div>
         </section>
 

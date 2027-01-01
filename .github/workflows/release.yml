@@ -184,18 +184,33 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
+          $notes = "修复 GitHub API 返回 403 时无法检查更新的问题。检查和安装均支持从 GitHub 发布清单读取版本、文件大小和 SHA-256，官方 API 作为备用。"
+          $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
+          $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"
+          @{
+            tag_name = $tag
+            draft = $false
+            prerelease = $false
+            body = $notes
+            assets = @(@{
+              name = $installer.Name
+              browser_download_url = $url
+              size = $installer.Length
+              digest = $expected
+            })
+          } | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
           $existing = gh release view $tag --json tagName 2>$null
           if ($LASTEXITCODE -eq 0) {
             $publishedCommit = git ls-remote origin "refs/tags/$tag"
             if ($publishedCommit -notmatch "^$($env:GITHUB_SHA)\s") {
               throw "Release $tag already exists for a different commit. Increment the app version."
             }
-            gh release upload $tag $installer.FullName --clobber
+            gh release upload $tag $installer.FullName $manifest --clobber
           } else {
-            gh release create $tag $installer.FullName --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes "在待审核、已选物流方式的待处理、自营仓库申请成功分组分别增加单笔审核、运单号申请、移入待打单。单笔操作只提交当前包裹。"
+            gh release create $tag $installer.FullName $manifest --target $env:GITHUB_SHA --title "mprofile $version 中文版" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $verified = $false
           for ($i = 0; $i -lt 5; $i++) {
             $published = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" | ConvertFrom-Json
@@ -205,6 +220,17 @@ jobs:
           }
           if (-not $verified) { throw 'Published installer digest was not validated.' }
           Write-Host "Verified published installer SHA-256: $expected"
+          $env:MPROFILE_PUBLISHED_DIGEST = $expected
+          $env:MPROFILE_PUBLISHED_SIZE = $installer.Length.ToString()
+          Push-Location src-tauri
+          try {
+            for ($i = 0; $i -lt 4; $i++) {
+              cargo test --release --locked --lib update::tests::live_published_manifest_matches_installer
+              if ($LASTEXITCODE -eq 0) { break }
+              Start-Sleep -Seconds 5
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'Public update manifest validation failed.' }
+          } finally { Pop-Location }
 
       - name: Check public download mirrors against the published installer
         if: env.UPDATE_ONLY == 'true'
