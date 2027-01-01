@@ -24,7 +24,9 @@
     if (action === 'saveProvider') {
       if (!/^[1-9]\d{0,31}$/.test(provider?.authId) || !['0', '1'].includes(provider?.saveType)) throw Error('Invalid provider');
       body.append('authId', provider.authId);
-      body.append('orderState', 'approved');
+      const state = provider.orderState ?? 'approved';
+      if (!['paid','approved'].includes(state) || (state === 'paid' && provider.saveType !== '0')) throw Error('Invalid order state');
+      body.append('orderState', state);
       body.append('saveType', provider.saveType);
       body.append('isAll', '0');
     }

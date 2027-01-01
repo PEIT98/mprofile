@@ -67,7 +67,7 @@
       submitted:!!(Number(o.commitPlatformTime) || text(o.commitPlatformTimeStr).trim().replace(/^(0|--?)$/,'')),
       voided:yes(o.isVoided), removed:yes(o.isRemoved),
       progress:[!!Number(o.approvedTime),!!Number(o.processedTime),o.applyTrackNumStatus === 'success' || !!o.trackingNumber,
-        yes(o.isPrintPl),yes(o.isPrintMd),!!Number(o.shippedTime) || o.orderState === 'shipped'],
+        yes(o.isPrintMd),!!Number(o.shippedTime) || o.orderState === 'shipped'],
       goods, manual, manualActive:pack?.isUsed != null ? yes(pack.isUsed) : yes(d.isCustom) || !!manual,
     };
   }

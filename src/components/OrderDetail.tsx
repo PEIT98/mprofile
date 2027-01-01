@@ -1,3 +1,5 @@
+import { DetailLogistics } from './DetailLogistics'
+import type { LogisticsUpdate } from '../lib/orderDetail'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
 import { profileKey } from '../lib/profileOrder'
@@ -12,15 +14,16 @@ type Props = {
   profile:ProfileWithStatus; row:Row; account:string; acquire:(key:string)=>Promise<()=>void>
   countries:{code:string; label:string}[]; applied:(key:string,items:ContactWrite[])=>void
   product:(index:number)=>ReactNode; picker:ReactNode; noteError:string; notesSaving:boolean
+  logisticsSaved:(key:string,packageId:string,update:LogisticsUpdate)=>void
   close:()=>void
 }
 const tabs = ['收货地址','报关信息','物流信息']
-const steps = ['已审核','已处理','已申请单号','已打拣货单','已打面单','已发货']
+const steps = ['已审核','已处理','已申请单号','已打面单','已发货']
 const fields: Field[] = ['contactPerson','phoneNumber','mobile','country','province','city','district','apartmentNumber','zip',
   'detailAddress','address2','companyName','taxNumber','email','shortAddress']
 const message = (error:unknown)=>error instanceof Error ? error.message : String(error)
 
-export function OrderDetail({row,profile,account,acquire,countries,applied,product,picker,noteError,notesSaving,close}:Props) {
+export function OrderDetail({row,profile,account,acquire,countries,applied,product,picker,noteError,notesSaving,logisticsSaved,close}:Props) {
   const modal = useRef<HTMLDialogElement>(null)
   const key = profileKey(profile)
   const [service] = useState(()=>packageService(profile,row.packageId,acquire))
@@ -31,6 +34,7 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
   const [address,setAddress] = useState<Entry>()
   const current = useRef<Entry | undefined>(undefined)
   const [saving,setSaving] = useState(false)
+  const [logisticsSaving,setLogisticsSaving] = useState(false)
   const [cfSaving,setCfSaving] = useState(false)
   const [cfError,setCfError] = useState('')
   const cfPending = useRef(false)
@@ -125,6 +129,7 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
   }
 
   function requestClose() {
+    if (logisticsSaving) return
     const el=document.activeElement
     if (el instanceof HTMLElement && modal.current?.contains(el)) el.blur()
     if (editing && !cfPending.current && !window.confirm('放弃未保存的报关修改并关闭？')) return
@@ -146,12 +151,6 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
     return {order,goods:g,content,source}
   })
   const d=detail
-  const logistics=d && [
-    ['买家指定',d.buyerSelectProvider],['物流服务商',d.agent],['物流方式',d.agentProviderName || d.provider || row.shipping],
-    ['跟踪单号',d.trackingNumber || row.tracking],['新跟踪单号',d.newTrackingNumber],['物流商单号',d.agentTrackNum],
-    ['申请状态',({success:'申请成功',fail:'申请失败',applying:'申请中'} as Record<string,string>)[d.applyTrackNumStatus] || d.applyTrackNumStatus],
-    ['预估运费',d.logisticFee || d.logisticFeeErr],
-  ]
   return <dialog ref={modal} className="order-detail" data-dock-hold aria-label="包裹详情"
     onCancel={e=>{e.preventDefault();requestClose()}}>
     <div className="detail-title"><b>包裹 {d?.packageNumber || row.number || row.packageId}</b>
@@ -167,7 +166,7 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
         <ol className="detail-steps">{steps.map((s,i)=><li key={s} data-done={d.progress[i]}>{s}</li>)}</ol>
         <div className="detail-panel">
           <div className="detail-tabs" role="group" aria-label="包裹信息">
-            {tabs.map((t,i)=><button key={t} aria-pressed={tab===i} onClick={()=>{setTab(i); setNotice('')}}>{t}</button>)}
+            {tabs.map((t,i)=><button key={t} disabled={logisticsSaving} aria-pressed={tab===i} onClick={()=>{setTab(i); setNotice('')}}>{t}</button>)}
           </div>
           <div className="detail-pane">
             <fieldset hidden={tab!==0} disabled={!!address.issue || closing}>
@@ -186,7 +185,15 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
               <DetailCustoms service={service} detail={d} saving={cfSaving} editing={setEditing} submit={saveCustoms}/>
               {cfError && <p role="alert">{cfError}</p>}
             </div>
-            {tab===2 && <dl className="detail-logistics">{logistics?.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v || '—'}</dd></div>)}</dl>}
+            {tab===2 && <DetailLogistics service={service} row={row} account={account} detail={d}
+              blocked={saving || cfSaving || !!addressError || closing} saving={logisticsSaving}
+              setSaving={value=>{setLogisticsSaving(value);setNotice('')}}
+              updated={(provider,tracking)=>{
+                setDetail({...d,agentProviderName:provider.name,agent:provider.agent || '',logisticFee:'',logisticFeeErr:'',
+                  ...(tracking ? {trackingNumber:tracking,newTrackingNumber:tracking,agentTrackNum:'',applyTrackNumStatus:'success',
+                    progress:d.progress.map((done,i)=>i===2 || done)} : {})})
+                logisticsSaved(key,row.packageId,{shipping:provider.name,authId:provider.id,...(tracking ? {tracking} : {})})
+              }}/> }
           </div>
         </div>
         {addressError && <p role="alert">{addressError} <button onClick={()=>void flush(true)}>重试保存</button>
@@ -211,7 +218,7 @@ export function OrderDetail({row,profile,account,acquire,countries,applied,produ
     </div>
     <div className="detail-footer">
       <span role="status">{saving || cfSaving || notesSaving ? '正在保存…' : notice}</span>
-      <button className="solid" disabled={closing} onClick={requestClose}>{closing ? '正在关闭…' : '关闭'}</button>
+      <button className="solid" disabled={closing || logisticsSaving} onClick={requestClose}>{closing ? '正在关闭…' : '关闭'}</button>
     </div>
   </dialog>
 }

@@ -419,6 +419,8 @@ pub async fn list_dianxiaomi_providers(
 pub struct ProviderChange {
     auth_id: String,
     save_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order_state: Option<String>,
 }
 
 #[tauri::command]
@@ -436,6 +438,8 @@ pub async fn transition_dianxiaomi_packages(
         if change.auth_id.is_empty() || change.auth_id.len() > 32 || change.auth_id.starts_with('0')
             || !change.auth_id.bytes().all(|b| b.is_ascii_digit())
             || !matches!(change.save_type.as_str(), "0" | "1")
+            || !matches!(change.order_state.as_deref(), None | Some("paid") | Some("approved"))
+            || (change.order_state.as_deref() == Some("paid") && change.save_type != "0")
         {
             return Err("请重新选择物流方式".into());
         }

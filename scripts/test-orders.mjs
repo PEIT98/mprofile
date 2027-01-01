@@ -916,7 +916,7 @@ async function mockEdit(edit, responses) {
   return { calls,result }
 }
 
-test('tracking change: details, reapply, commit once in order and stop on failure', async () => {
+test('tracking change: open, reapply, commit only previously submitted packages and stop on failure', async () => {
   const packageId = '123456789012345678', authId = '900'
   const ok = {code:0}, apply = {code:0,data:{trackNum:'NEW',forwardOrderId:'F',agentTrackNum:'A'}}
   const bad = {code:1,msg:'failed'}
@@ -926,10 +926,11 @@ test('tracking change: details, reapply, commit once in order and stop on failur
     assert.deepEqual(calls,[
       ['/api/package/showPackaegDetail.json','POST',{packageId}],
       ['/api/order/reApply.json','POST',{packageId,authId,n:committed?'0':'1',expressId:'-1',isBattery:'0'}],
-      ['/api/package/updateTrackNum.json','POST',{packageId,authId,trackNum:'NEW',fCode:'F',agentTrackNum:'A',isCommit:'1'}],
+      ...(committed ? [['/api/package/updateTrackNum.json','POST',{packageId,authId,trackNum:'NEW',fCode:'F',agentTrackNum:'A',isCommit:'1'}]] : []),
     ])
     assert.equal(result.trackNum,'NEW')
-    for (const responses of [[bad],[ok,bad],[ok,ok],[ok,apply,bad]]) {
+    assert.equal(result.saved,true)
+    for (const responses of [[bad],[ok,bad],[ok,ok],...(committed ? [[ok,apply,bad]] : [])]) {
       const length = responses.length
       const test = await mockEdit(edit,responses)
       assert.equal(test.calls.length,length)
@@ -1146,7 +1147,7 @@ test('picking textarea fits long URLs and newlines, reflows on resize and shrink
     }
   })
 
-import { detailContact, detailLines, customsChange } from '../src/lib/orderDetail.ts'
+import { detailContact, detailLines, customsChange, logisticsAction } from '../src/lib/orderDetail.ts'
 
 async function detailRequest(data, action='detail', fields={}, code=0) {
   let result, sent
@@ -1273,4 +1274,37 @@ test('detail dialog saves snapshots on blur, keeps errors open and waits on clos
       {encoding:'utf8',timeout:25000,stdio:['ignore','pipe','pipe']})
     assert.equal(html.match(/data-check="([^"]+)"/)?.[1],'pass',html.slice(0,1200))
   }finally{rmSync(dir,{recursive:true,force:true,maxRetries:3})}
+})
+
+test('detail: paid and approved save one package without requesting a tracking number',async()=>{
+  const packageId='123456789012345678'
+  for(const state of ['paid','approved']){
+    const action=logisticsAction({state},{orderState:state})
+    assert.deepEqual(action,{kind:'save',state})
+    const {call,reply}=await logisticsRequest('audit',{accountKey:'A',action:'saveProvider',packageIds:[packageId],
+      provider:{authId:'900',saveType:'0',orderState:action.state}},{bor:{successList:[{id:packageId}],failList:[]}})
+    assert.deepEqual(call,['/api/order/batchUpdateProvider.json','POST',[
+      ['packageIds',packageId],['authId','900'],['orderState',state],['saveType','0'],['isAll','0']]])
+    assert.equal(reply.success,1)
+  }
+})
+
+test('detail: only a previously submitted package may be recommitted',()=>{
+  for(const state of ['processed','allocated_has','allocated_out','ship_failed','shipped','voided','refound','risk_control']){
+    const orderState=state==='voided'?'approved':state
+    for (const status of ['success','fail','uncommit','committing','']){
+      const row={state,commitStatus:status?'success':'',submitted:!!status}
+      assert.deepEqual(logisticsAction(row,{orderState,commitPlatformStatus:status}),{kind:'reapply',committed:status==='success'})
+    }
+    assert.equal(logisticsAction({state},{orderState,submitted:true}).committed,true)
+  }
+  assert.equal(logisticsAction({state:'approved',voided:true},{orderState:'approved'}).kind,'reapply')
+})
+
+test('detail milestones skip picking and retain the shipping label and shipment flags',async()=>{
+  const parentOrder={id:'123456789012345678',isPrintPl:1,isPrintMd:0,shippedTime:123}
+  const d=(await detailRequest({parentOrder})).result.detail
+  assert.deepEqual([...d.progress],[false,false,false,false,true])
+  const printed=(await detailRequest({parentOrder:{...parentOrder,isPrintPl:0,isPrintMd:1,shippedTime:null}})).result.detail
+  assert.deepEqual([...printed.progress],[false,false,false,true,false])
 })

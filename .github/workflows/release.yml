@@ -197,7 +197,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "修复合并订单详情漏显示商品的问题。主单、子单即使订单号和 SKU 相同也逐行显示，各自保留产品备注和报关信息。"
+          $notes = "详情移除已打拣货单。待审核、待处理可单独保存物流方式。其他分组和批量变更按提交状态申请新单号，未提交的包裹不执行提交。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

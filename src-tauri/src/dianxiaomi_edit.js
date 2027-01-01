@@ -31,10 +31,12 @@
       });
       const trackNum = String(data?.trackNum || '').trim();
       if (!trackNum) throw Error(data?.msg || '未获取到新单号');
-      step = '已申请 ' + trackNum + '，回写并提交';
-      await post('/api/package/updateTrackNum.json', {
-        packageId, authId, trackNum, fCode: data.forwardOrderId || '', agentTrackNum: data.agentTrackNum || '', isCommit: '1',
-      });
+      if (committed === true) {
+        step = '已申请 ' + trackNum + '，回写并提交';
+        await post('/api/package/updateTrackNum.json', {
+          packageId, authId, trackNum, fCode: data.forwardOrderId || '', agentTrackNum: data.agentTrackNum || '', isCommit: '1',
+        });
+      }
       result.trackNum = trackNum;
     } else if (edit.kind === 'saveGroup') {
       step = '保存店铺组合';

@@ -1,3 +1,6 @@
+import { queryProviders, replaceTracking } from './logistics'
+import { transitionPackages } from './orders'
+import type { LogisticsAction } from '../orderDetail'
 import type { BrowserProfile } from '../../types/profile'
 import { profileKey } from '../profileOrder'
 import type { CustomsChange, Detail, Template } from '../orderDetail'
@@ -23,6 +26,13 @@ export function packageService(profile:BrowserProfile, packageId:string, acquire
       if (!detail) throw Error('未收到包裹详情')
       return detail
     },
+    providers:()=>using(()=>queryProviders(profile)),
+    logistics:(action:LogisticsAction,authId:string)=>using(async()=>{
+      if (action.kind==='reapply') return replaceTracking(profile,packageId,authId,action.committed)
+      const report=await transitionPackages(profile,{authId,saveType:'0',orderState:action.state},[packageId])
+      if (report.success!==1) throw Error(report.reason || '物流方式保存未确认，请核对包裹')
+      return undefined
+    }),
     templates:()=>runtime.read(key,'customsTemplates','',()=>using(async ()=>{
       const {templates} = await call('templates')
       if (!templates) throw Error('未收到报关模板')

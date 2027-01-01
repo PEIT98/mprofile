@@ -17,14 +17,20 @@ const edit=(i,text)=>{
 }
 const run=async()=>{
   let state='approved',closed=false,fail=false,active=false,overlap=false
-  const calls=[]
+  const calls=[], shipments=[], updates=[]
   const products=['11','12','13'].map((packageId,i)=>({packageId,child:i>0,orderId:i===2?'B':'A',
     subNumber:'XM'+i,productRowId:'P'+i,sku:'same',quantity:'1',price:'10',unit:'USD',attrs:[]}))
   const goods=[2,1].map(i=>({id:'P'+i,sku:'same',source:products[i].packageId,quantity:'1',
     form:{nameCh:'item'+i,weight:'10',declaredValue:'2'}}))
   window.mockRequest=async(profile,command,args)=>{
     if(args.action==='detail') return {packageId:'11',detail:{packageNumber:'XM',orderState:state,
-      orderAmount:'12',orderUnit:'USD',address,complete:true,goods,commitPlatformStatus:'',progress:[]}}
+      orderAmount:'12',orderUnit:'USD',address,complete:true,goods,commitPlatformStatus:state==='shipped'?'success':'uncommit',progress:[true,false,false,true,false]}}
+    if(command==='list_dianxiaomi_providers')return {providers:[{agent:'Test',id:'900',name:'Fast'}]}
+    if(command==='transition_dianxiaomi_packages'||command==='edit_dianxiaomi_order_data'){
+      shipments.push(args)
+      await pause()
+      return args.edit ? {saved:true,trackNum:'NEW'} : {success:1,failed:0,unknown:0}
+    }
     if(active)overlap=true
     active=true
     calls.push(args)
@@ -37,7 +43,7 @@ const run=async()=>{
     closed=false
     root.render(React.createElement(OrderDetail,{key:state,profile:{browser:'edge',id:'test'},
       row:{number:'XM',packageId:'11',state,childCount:2,products},product:i=>React.createElement('input',{'data-index':i}),acquire:async()=>()=>{},countries:[],
-      applied:()=>{},close:()=>{closed=true}}))
+      applied:()=>{},logisticsSaved:(key,id,value)=>updates.push({key,id,...value}),close:()=>{closed=true}}))
     await pause()
     await wait('dialog[open] .detail-fields')
   }
@@ -69,6 +75,32 @@ const run=async()=>{
   el('[role=alert] button').click()
   await close()
   if(calls.length!==4)throw Error('retry')
+  for (const next of ['paid','approved','processed','shipped']){
+    state=next
+    await open()
+    if(el('.detail-steps').children.length!==5||el('.detail-steps').textContent.includes('已打拣货单'))throw Error('steps')
+    el('.detail-tabs button:last-child').click()
+    const toggle=await wait('.detail-provider .provider-toggle')
+    toggle.click()
+    const channel=await wait('.detail-provider .provider-list button')
+    channel.click()
+    const submit=await wait('.detail-provider .solid:enabled')
+    const saveOnly=state==='approved'||state==='paid'
+    const expected=saveOnly?'保存':state==='shipped'?'变更并提交':'变更并申请单号'
+    if(submit.textContent!==expected || shipments.length!==updates.length)throw Error('mode')
+    submit.click()
+    submit.click()
+    await wait('.detail-provider [data-success=true]')
+    const data=shipments.at(-1), update=updates.at(-1)
+    if(shipments.length!==updates.length||update.key!=='edge:test'||update.id!=='11'||update.authId!=='900'||
+      update.shipping!=='Fast'||(saveOnly ? update.tracking!==undefined : update.tracking!=='NEW'))throw Error('update')
+    if(saveOnly){
+      if(data.action!=='saveProvider'||data.provider.orderState!==state||data.provider.saveType!=='0'||
+        data.provider.authId!=='900'||data.packageIds.join()!=='11')throw Error('save')
+    }else if(data.edit.packageId!=='11'||data.edit.authId!=='900'||data.edit.committed!==(state==='shipped'))throw Error('reapply')
+    await close()
+  }
+  if(shipments.length!==4)throw Error('duplicate')
   document.body.dataset.check='pass'
 }
 run().catch(e=>document.body.dataset.check=e.message)

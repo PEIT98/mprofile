@@ -1,3 +1,4 @@
+import { isCommitted } from './batchAudit.ts'
 import { contactEntries, type Contact } from './batchContacts.ts'
 import type { Row } from './orderSearch.ts'
 
@@ -105,4 +106,17 @@ export function detailLines(row:Row, goods:Goods[]) {
     if (!possible) lines.push({index:-1,order:g.orderId || row.orderId,good:j})
   })
   return lines
+}
+
+export type LogisticsAction = { kind:'save'; state:'paid'|'approved' } | { kind:'reapply'; committed:boolean }
+export type LogisticsUpdate = Pick<Row,'authId'|'shipping'> & { tracking?:string }
+
+export function logisticsAction(row:Row,d:Detail):LogisticsAction {
+  // A held package may still carry approved as its underlying state.
+  const state = d.orderState || row.state
+  if ((state==='paid' || state==='approved') && !d.voided && !row.voided &&
+      !['voided','risk_control','refound','ship_failed'].includes(row.state)) {
+    return {kind:'save',state}
+  }
+  return {kind:'reapply',committed:isCommitted(d.commitPlatformStatus || row.commitStatus,d.submitted || row.submitted)}
 }

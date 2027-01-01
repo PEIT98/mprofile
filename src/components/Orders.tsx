@@ -1,3 +1,4 @@
+import type { LogisticsUpdate } from '../lib/orderDetail'
 import { OrderDetail } from './OrderDetail'
 import type { ContactWrite } from '../lib/batchContacts'
 import { forAccounts, ProfileQueue } from '../lib/dxm/queue'
@@ -67,10 +68,11 @@ type CardProps = {
   onSingle: (key: string, row: Row) => void
   onSelect: (key: string, index: number, checked: boolean) => void
   onSaved: (key: string, items: PickingWrite[]) => void
+  onLogistics: (key:string,packageId:string,update:LogisticsUpdate)=>void
   onContact: (key: string, items: ContactWrite[]) => void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onContact }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onContact, onLogistics }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const [details,setDetails] = useState(false)
   const detailRef = usePickingHeight(draft.other,details)
@@ -248,7 +250,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
     {row.comments.filter(c => !c.picking || (c.packageId !== row.packageId && !c.content.includes('[参数]'))).map((c,i) =>
       <div key={i} className="other-comment"><b>{c.picking ? '子单配货员备注' : '其他备注'} {c.operator}</b>　{c.content}</div>)}
     {details && <OrderDetail profile={profile} account={accountName} row={row} acquire={acquire}
-      countries={countryOptions} applied={onContact} product={i=><fieldset disabled={!!draft.issue}>{renderProduct(i,true)}</fieldset>} notesSaving={saving} noteError={error || draft.issue}
+      countries={countryOptions} applied={onContact} logisticsSaved={onLogistics} product={i=><fieldset disabled={!!draft.issue}>{renderProduct(i,true)}</fieldset>} notesSaving={saving} noteError={error || draft.issue}
       picker={<fieldset disabled={!!draft.issue}>
         <ColorPicker value={draft.color} mark={pickingMark(draft,row.products)} disabled={!!draft.issue}
           choose={color=>edit({...live.current,color},true)}/>{renderPicker(true)}
@@ -550,6 +552,10 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       return next
     })
   }, [])
+  const logisticsSaved = useCallback((key:string,packageId:string,update:LogisticsUpdate)=>{
+    setBatch(old=>old && ({...old,hits:old.hits.map(hit=>
+      hit.key===key && hit.row.packageId===packageId ? {...hit,row:{...hit.row,...update}} : hit)}))
+  },[])
   const contactSaved = useCallback((key:string, items:ContactWrite[]) => {
     const updates = new Map(items.map(item => [item.id, item]))
     setBatch(old => old && ({ ...old, hits: old.hits.map(hit => {
@@ -797,7 +803,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
-              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onContact={contactSaved}
+              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onContact={contactSaved} onLogistics={logisticsSaved}
               singleAction={singleActionFor(filters, row)} onSingle={openSingle}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}

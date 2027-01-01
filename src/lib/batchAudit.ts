@@ -74,7 +74,13 @@ export function packagePlan(action: PackageAction, filters: Filters, hits: Hit[]
 
 export type Provider = { id: string; name: string; agent?: string }
 export type ProviderSelection = { options: Provider[]; selected: string; skip: boolean; error?: string }
-export type ProviderChange = { authId: string; saveType: '0' | '1' }
+export type ProviderChange = { authId: string; saveType: '0' | '1'; orderState?: 'paid' | 'approved' }
+
+// An explicit platform status takes precedence over historical submission times.
+export function isCommitted(status?: string, submitted?: boolean) {
+  const value=status?.trim().toLowerCase()
+  return value ? value==='success' : submitted===true
+}
 
 // Require an explicit selection from each included profile's own response, even for identical names.
 export function providerChanges(plan: PackagePlan, selections: Map<string, ProviderSelection>, saveType: '0' | '1') {
