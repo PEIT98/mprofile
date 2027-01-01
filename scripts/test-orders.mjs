@@ -1390,3 +1390,38 @@ test('print confirmation posts once with the correct IDs and only accepts an exp
     else assert.ok(result.error)
   }
 })
+
+import { labelGroups, waitForLabel } from '../src/lib/labelJobs.ts'
+import { retryIds } from '../src/lib/batchAudit.ts'
+
+test('label groups isolate authorizations, preserve order and reject invalid or duplicate jobs',()=>{
+  const hit=(key,authId,packageId,state='shipped')=>({key,row:{authId,packageId,state,hasParent:true,applyTrackNumStatus:'success'}})
+  const a=hit('A','17','81'), b=hit('B','17','81'), c=hit('A','18','82'), d=hit('A','17','84')
+  const list=labelGroups([a,b,c,d,a,hit('B','0','11'),hit('C','17','1','allocated_out')])
+  assert.deepEqual(list,[[a,d],[b],[c]])
+})
+
+test('stop or timeout unblocks a stuck printer without accepting a late result',async()=>{
+  for(const cancel of [true,false]){
+    const signal=new AbortController()
+    let done
+    const pending=waitForLabel(new Promise(resolve=>{done=resolve}),signal.signal,10)
+    if(cancel)signal.abort()
+    await assert.rejects(pending,/打印队列/)
+    done('Late printer')
+    assert.equal(await waitForLabel(Promise.resolve('Next'),new AbortController().signal,50),'Next')
+  }
+})
+
+test('retry selects only unambiguous failures from this account and chunk',async()=>{
+  const rows=[{packageId:'21',number:'XM1'},{packageId:'22',number:'XM2'}]
+  const packageIds=['21','22']
+  const query={action:'audit',accountKey:'A',packageIds}
+  const {reply}=await logisticsRequest('audit',query,{successList:[{id:''}],failList:[{id:'XM2'}]})
+  assert.deepEqual(retryIds(reply,packageIds,rows),['22'])
+  assert.deepEqual(retryIds(reply,['21'],rows),[])
+  assert.deepEqual(retryIds(reply,packageIds,[...rows,{packageId:'21',number:'XM2'}]),[])
+  const mixed=await logisticsRequest('audit',{...query,action:'applyTracking'},{bor:{successList:[{id:'22'}],failList:[{id:'22'},{id:'21'}]}})
+  assert.deepEqual(retryIds(mixed.reply,packageIds,rows),['21'])
+  assert.deepEqual(retryIds({failed:1,failedIds:['']},packageIds,rows),[])
+})

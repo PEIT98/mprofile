@@ -55,6 +55,7 @@
         const ok = new Set(data.successList.map(idOf));
         const failed = new Map(data.failList.map(item => [idOf(item), item?.msg]));
         const failures = packageIds.filter(id => failed.has(id));
+        result.failedIds = failures.filter(id => !ok.has(id));
         result.success = packageIds.filter(id => ok.has(id) && !failed.has(id)).length;
         result.failed = failures.length;
         result.unknown = packageIds.length - result.success - result.failed;
@@ -67,6 +68,8 @@
       } else {
         // Move results identify packages by number. Do not count empty or repeated IDs as successes.
         const failedIds = new Set(data.failList.map(f => String(f?.id || '')));
+        const successIds = new Set(data.successList.map(s => String(s?.id || '').trim()));
+        result.failedIds = [...failedIds].filter(id => id && !successIds.has(id));
         result.success = moving
           ? new Set(data.successList.map(s => String(s?.id || '').trim()).filter(id => id && !failedIds.has(id))).size
           : data.successList.length;

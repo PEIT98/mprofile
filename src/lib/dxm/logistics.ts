@@ -1,3 +1,4 @@
+import { waitForLabel } from '../labelJobs'
 import type { BrowserProfile } from '../../types/profile'
 import { profileKey } from '../profileOrder'
 import { request, type Reply } from './transport'
@@ -23,11 +24,14 @@ export function replaceTracking(profile: BrowserProfile, packageId: string, auth
   }, [packageId])
 }
 
-export function printLabel(profile: BrowserProfile, row: Row, printerName: string | null) {
+export function printLabel(profile: BrowserProfile, row: Row, printerName: string | null, signal=new AbortController().signal) {
   if (!canPrintLabel(row)) throw Error('当前包裹不支持打印面单')
-  return runtime.write(profileKey(profile), [], () => invoke<string>('print_dianxiaomi_label', {
-    browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId, printerName,
-  }), [row.packageId])
+  return runtime.write(profileKey(profile), [], () => {
+    if (signal.aborted) throw Error('已停止，未发送面单')
+    return waitForLabel(invoke<string>('print_dianxiaomi_label', {
+      browser: profile.browser, profileId: profile.id, packageId: row.packageId, authId: row.authId, printerName,
+    }),signal)
+  }, [row.packageId])
 }
 
 export async function confirmLabel(profile: BrowserProfile, row: Row) {

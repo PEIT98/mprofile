@@ -197,7 +197,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "面单图标恢复普通鼠标箭头，悬停时在鼠标上方显示打印状态和时间，靠近窗口边缘自动调整位置。"
+          $notes = "订单操作局部刷新，保留滚动位置和勾选。支持复制订单号、包裹号及物流单号，查看批量进度并重试明确失败的包裹。跨账号按物流授权分组打印，已打印默认跳过，确认出纸后更新状态。优化首次打印，新增停止等待和驱动超时提示。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

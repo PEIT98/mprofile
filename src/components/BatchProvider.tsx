@@ -12,7 +12,8 @@ type Props = {
   busy: boolean
   changeTracking: (key: string, id: string, authId: string, committed: boolean) => Promise<string | undefined>
   pending: Set<string>
-  refresh: () => void
+  saveProgress: string
+  changed: (key:string,id:string,update:{authId:string;shipping:string;tracking:string})=>void
   load: (key: string) => Promise<Provider[]>
   submit: (changes: Map<string, ProviderChange>) => void
   close: () => void
@@ -22,7 +23,7 @@ function emptySelection(): ProviderSelection {
   return { options: [], selected: '', skip: false }
 }
 
-export function BatchProvider({ plan, hits, title, profileName, busy: saving, load, submit, close, changeTracking, pending, refresh }: Props) {
+export function BatchProvider({ plan, hits, title, profileName, busy: saving, load, submit, close, changeTracking, pending, saveProgress, changed }: Props) {
   const reapply = plan.action === 'reapply'
   const [progress, setProgress] = useState('')
   const [logs, setLogs] = useState<{ label: string; error: boolean; message: string }[]>([])
@@ -72,7 +73,7 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
     try {
       const groups = new Map([...changes.keys()].map(key => [key, plan.groups.get(key)!]))
       const active = new Map<string, string>()
-      const status = () => setProgress('已处理 ' + completed + '/' + count +
+      const status = () => setProgress('成功 '+successes+' · 失败或未确认 '+(completed-successes)+' · 剩余 '+(count-completed) +
         (active.size ? ' · 正在变更 ' + [...active.values()].join('、') : ''))
       await runSeries(groups, async (key, id) => {
         const { authId } = changes.get(key)!
@@ -83,6 +84,9 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
         try {
           if (!row) throw Error('包裹已变化，请刷新')
           const track = await changeTracking(key, id, authId, isCommitted(row.commitStatus,row.submitted))
+          if(!track) throw Error('未确认新单号，请核对')
+          const shipping=selections.get(key)?.options.find(p=>p.id===authId)?.name || ''
+          changed(key,id,{authId,shipping,tracking:track})
           successes++
           setLogs(old => [{ label, error: false, message: '新单号 ' + track }, ...old])
         } catch (e) {
@@ -102,7 +106,7 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
   function dismiss() {
     if (busy || running.current) return
     close()
-    if (finished) refresh()
+
   }
   const heading = reapply ? '批量变更物流单号' : '批量选择物流方式'
   function toggle(key: string) {
@@ -159,10 +163,10 @@ export function BatchProvider({ plan, hits, title, profileName, busy: saving, lo
       })}
     </div>}
     {progress ? <div className="batch-foot"><span role="status">{finished ? '请核对变更结果' : '逐单处理中'}</span>
-      {finished ? <button className="primary-button" onClick={dismiss}>完成并刷新</button> :
+      {finished ? <button className="primary-button" onClick={dismiss}>完成</button> :
         <button className="toolbar-button" onClick={e => { stop.current = true; e.currentTarget.disabled = true }}>已开始的包裹完成后停止</button>}
     </div> : <div className="batch-foot">
-      <span role="status">{busy ? '正在按账号提交…' : included.length + ' 个账号 · ' + count + ' 个包裹' + (skipped ? ' · 跳过 ' + skipped : '')}</span>
+      <span role="status">{busy ? saveProgress || '正在按账号提交…' : included.length + ' 个账号 · ' + count + ' 个包裹' + (skipped ? ' · 跳过 ' + skipped : '')}</span>
       <button type="button" className="toolbar-button" disabled={busy} onClick={dismiss}>取消</button>
       {reapply ? <button type="button" className="primary-button" disabled={!ready} onClick={() => save('1')}>确认变更 {count} 单</button> : <>
       <button type="button" className="toolbar-button" disabled={!ready} onClick={() => save('0')}>保存</button>

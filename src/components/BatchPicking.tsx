@@ -16,6 +16,7 @@ export function BatchPicking({ hits, title, submit, applied, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const sending = useRef(false)
   const [edits, setEdits] = useState(() => pickingEdits(hits))
+  const [progress,setProgress]=useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
@@ -46,23 +47,33 @@ export function BatchPicking({ hits, title, submit, applied, close }: Props) {
     sending.current = true
     setBusy(true); setError(''); setConfirmClear(false)
     const results = new Map<string, PickingResult>()
-    await forAccounts(changes.groups, async (key, items) => {
-      try {
-        const reply = await submit(key, items)
-        const byId = new Map(reply.map(r => [r.id, r]))
-        const success: PickingWrite[] = []
-        for (const item of items) {
-          const r = byId.get(item.packageId)
-          if (r?.saved === true) success.push(item)
-          results.set(key + '/' + item.packageId, r ?? {
-            id: item.packageId, saved: false, message: '未收到该包裹的确认，请重新查询核对',
+    const totalItems=changes.count
+    function update(){
+      const success=[...results.values()].filter(r=>r.saved).length
+      setProgress('成功 '+success+' · 未成功 '+(results.size-success)+' · 剩余 '+(totalItems-results.size))
+    }
+    update()
+    await forAccounts(changes.groups, async (key, group) => {
+      for(let i=0;i<group.length;i+=30){
+        const items=group.slice(i,i+30)
+        try {
+          const reply = await submit(key, items)
+          const byId = new Map(reply.map(r => [r.id, r]))
+          const success: PickingWrite[] = []
+          for (const item of items) {
+            const r = byId.get(item.packageId)
+            if (r?.saved === true) success.push(item)
+            results.set(key + '/' + item.packageId, r ?? {
+              id: item.packageId, saved: false, message: '未收到该包裹的确认，请重新查询核对',
+            })
+          }
+          if (success.length) applied(key, success)
+        } catch (e) {
+          for (const { packageId: id } of items) results.set(key + '/' + id, {
+            id, saved: false, message: e instanceof Error ? e.message : String(e),
           })
         }
-        if (success.length) applied(key, success)
-      } catch (e) {
-        for (const { packageId: id } of items) results.set(key + '/' + id, {
-          id, saved: false, message: e instanceof Error ? e.message : String(e),
-        })
+        update()
       }
     })
     const next = edits.map(e => {
@@ -115,7 +126,7 @@ export function BatchPicking({ hits, title, submit, applied, close }: Props) {
     </div>
     <div className="batch-foot">
       <div role="status">
-        {busy ? '正在保存…' : confirmClear ? '将清空 ' + changes?.clears + ' 个包裹的拣货说明，保留商品备注。' :
+        {busy ? progress : confirmClear ? '将清空 ' + changes?.clears + ' 个包裹的拣货说明，保留商品备注。' :
           <>{saved > 0 && '已保存 ' + saved + ' · '}{blocked > 0 && '仅查看 ' + blocked + ' · '}
           {failed > 0 && '未成功 ' + failed + ' · '}待保存 {changes?.count ?? 0} 个包裹</>}
         {(invalid || error) && <p role="alert">{invalid || error}</p>}

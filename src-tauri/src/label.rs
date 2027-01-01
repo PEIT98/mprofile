@@ -117,15 +117,35 @@ pub async fn print_dianxiaomi_label(
     if window.label() != "main" { return Err("仅限主窗口打印".into()); }
     let (_, label) = crate::dianxiaomi::identity(&browser, &profile_id)?;
     let start = print_url(&package_id, &auth_id)?;
-    if PRINTING.swap(true, Ordering::AcqRel) { return Err("正在处理另一张面单，请稍后再点".into()); }
+    if PRINTING.swap(true, Ordering::AcqRel) { return Err("上一张面单仍在处理中，请检查 Windows 打印队列，暂不重复发送".into()); }
     let _guard = PrintGuard;
+    #[cfg(windows)]
+    let started = std::time::Instant::now();
     let url = tauri::async_runtime::spawn_blocking(move || resolve(&app, &label, start))
         .await.map_err(|_| "面单获取任务中断")??;
     let bytes = download(url).await?;
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(move || printer::print(&bytes, printer_name.as_deref()))
-            .await.map_err(|_| "未能确认打印结果，请检查队列")?
+        // A driver may block even in DeleteDC. Never let that monopolize the
+        // account's work queue, or let another print race an unfinished job.
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::{sync::{Arc, atomic::AtomicUsize}, time::Instant};
+            let deadline = (started + Duration::from_secs(100)).min(Instant::now() + Duration::from_secs(45));
+            if Instant::now() >= deadline { return Err("面单获取超时，未发送到打印机".to_owned()); }
+            let stage = Arc::new(AtomicUsize::new(0));
+            let current = stage.clone();
+            let (tx, rx) = mpsc::channel();
+            std::thread::Builder::new().name("label-print".into()).spawn(move || {
+                let result = printer::print(&bytes, printer_name.as_deref(), deadline, &current);
+                drop(_guard);
+                let _ = tx.send(result);
+            }).map_err(|_| "无法启动打印线程".to_owned())?;
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).map_err(|error| {
+                let step = ["连接打印机", "渲染面单", "创建打印任务", "发送页面", "结束打印任务", "释放打印机"][stage.load(Ordering::Acquire)];
+                let reason = if error == mpsc::RecvTimeoutError::Timeout { "超时" } else { "中断" };
+                format!("{step}{reason}，请核对 Windows 打印队列和出纸情况，勿重复打印")
+            })?
+        }).await.map_err(|_| "未能确认打印结果，请检查队列")?
     }
     #[cfg(not(windows))]
     { let _ = (bytes, printer_name); Err("仅支持 Windows 打印".into()) }

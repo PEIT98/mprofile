@@ -66,7 +66,7 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
   const [entries, setEntries] = useState(() => contactEntries(hits))
   const [busy, setBusy] = useState(false)
   const stop = useRef(false)
-  const [progress, setProgress] = useState({ done: 0, total: 0, stopping: false })
+  const [progress, setProgress] = useState({ done: 0, success:0, total: 0, stopping: false })
   const [clear, setClear] = useState(false)
   const [notice, setNotice] = useState('')
   const [undo, setUndo] = useState<Entry[]>()
@@ -100,8 +100,8 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
     setBusy(true); setClear(false); setNotice(''); setUndo(undefined)
     stop.current = false
     const total = jobs.reduce((sum, job) => sum + job.items.length, 0)
-    setProgress({ done: 0, total, stopping: false })
-    let completed = 0
+    setProgress({ done: 0, success:0, total, stopping: false })
+    let completed = 0, success = 0
     let snapshot = entries.map(e => e.error ? { ...e, error: '' } : e)
     try {
       await runContactJobs(jobs, submit, (job, results) => {
@@ -109,8 +109,9 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
         snapshot = next
         if (updates.length) applied(job.key, updates)
         completed += job.items.length
+        success += updates.length
         setEntries(next)
-        setProgress({ done: completed, total, stopping: stop.current })
+        setProgress({ done: completed, success, total, stopping: stop.current })
       }, () => stop.current)
       const confirmed = snapshot.filter(e => e.saved).length
       if (confirmed === saved + count && !snapshot.some(e => e.issue)) close(confirmed)
@@ -141,7 +142,7 @@ export function BatchContacts({hits, title, countries, submit, applied, close}: 
       </table>
     </div>
     <div className="batch-foot">
-      <div role="status">{busy ? (progress.stopping ? '正在停止' : '正在保存') + ' · 已处理 ' + progress.done + ' / ' + progress.total + ' 项' : clear ? '将清空 ' + cleared + ' 个包裹中原有的字段，请核对。' :
+      <div role="status">{busy ? (progress.stopping ? '正在停止' : '正在保存') + ' · 成功 '+progress.success+' · 未成功 '+(progress.done-progress.success)+' · 剩余 '+(progress.total-progress.done)+' 项' : clear ? '将清空 ' + cleared + ' 个包裹中原有的字段，请核对。' :
         <>{saved > 0 && '已保存 ' + saved + ' · '}{failed > 0 && '未成功 ' + failed + ' · '}批量 {count - singles} 单 · 逐单 {singles} 单{notice && ' · ' + notice}</>}
         {invalid && <p role="alert">{invalid}</p>}
       </div>

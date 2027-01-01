@@ -1,3 +1,5 @@
+import { CopyNumber } from './CopyNumber'
+import { BatchLabels } from './BatchLabels'
 import { applyLogisticsUpdate, type LogisticsUpdate } from '../lib/orderDetail'
 import { OrderDetail } from './OrderDetail'
 import type { ContactWrite } from '../lib/batchContacts'
@@ -7,12 +9,12 @@ import type { ProfileWithStatus } from '../types/profile'
 import { displayNameFor, type Organization } from '../lib/organization'
 import { profileKey } from '../lib/profileOrder'
 import { openDianxiaomi } from '../lib/tauri'
-import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, canPrintLabel, type Search, type Row } from '../lib/orderSearch'
+import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, canPrintLabel, type Page, type Search, type Row } from '../lib/orderSearch'
 import { PackageActions, LabelMark } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, pickingMark, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
 import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
-import { actionLabels, singleActionFor, singleLabels, singlePackagePlan, type SingleAction, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
+import { actionLabels, retryIds, singleActionFor, singleLabels, singlePackagePlan, type SingleAction, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
 import { ShopGroups } from './ShopGroups'
 import { shopStreams, type Combo } from '../lib/shopGroups'
 import { BatchProvider } from './BatchProvider'
@@ -151,7 +153,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
       <ProductImage key={p.original || p.image} src={p.image} original={p.original}/>
       <div className="product-info">
         {!inDialog && row.childCount > 0 && <b className="source-order" title={p.subNumber}>
-          {p.child ? '子单 ' + p.orderId : '主单'}{p.child && p.subNumber && ' · ' + p.subNumber}
+          {p.child ? <>子单 <CopyNumber label="子订单号" value={p.orderId}/></> : '主单'}{p.child && p.subNumber && <> · <CopyNumber label="子包裹号" value={p.subNumber}/></>}
         </b>}
         <h3 title={p.name}>{p.name || '未命名商品'}</h3>
         <div><b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
@@ -196,7 +198,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         <input type="checkbox" aria-label={'选择订单 ' + (row.orderId || row.number || index + 1)}
           checked={selected} onChange={e => onSelect(profileKey(profile), index, e.currentTarget.checked)}/>
         <div className="order-id-picking">
-          <strong>{row.orderId || '无订单号'}</strong>
+          <strong>{row.orderId ? <CopyNumber label="订单号" value={row.orderId}/> : '无订单号'}</strong>
           <ColorPicker value={draft.color} mark={pickingMark(draft, row.products)} disabled={!!draft.issue}
             choose={color => edit({ ...live.current, color }, true)}/>
         </div>
@@ -204,11 +206,11 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         <span className="order-total"><small>总价</small> {orderTotal(row)}</span>
         <span className="order-state" data-state={row.state} data-voided={row.voided}>{state}</span>
         {row.childCount > 0 && <span className="merge-badge">合并 · {row.childCount} 个子单</span>}
-        {row.number && <span className="package-id">包裹 {row.number}</span>}
+        {row.number && <span className="package-id">包裹 <CopyNumber label="包裹号" value={row.number}/></span>}
       </div>
       <div className="shipping-line">
         <span>{row.shipping || '未选物流方式'}</span>
-        <span className="tracking" title="物流单号">{row.tracking || '暂无物流单号'}</span>
+        <span className="tracking" >{row.tracking ? <CopyNumber label="物流单号" value={row.tracking}/> : '暂无物流单号'}</span>
         <div className="order-store">
           <span className="store-name">{row.shop || '未命名店铺'}</span>
           <ProfileButton profile={profile} name={profileName} accountName={accountName}/>
@@ -298,6 +300,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const transitionDialog = useRef<HTMLDialogElement>(null)
   const submittingTransition = useRef(false)
   const [transitionBusy, setTransitionBusy] = useState(false)
+  const [retry,setRetry]=useState<{action:PackageAction;provider:boolean;ids:Set<string>}>()
+  const [progress,setProgress]=useState({done:0,total:0,text:''})
   const [batchNotice, setBatchNotice] = useState('')
   const [selected, setSelected] = useState(new Set<number>())
   const [error, setError] = useState('')
@@ -307,6 +311,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const metaVersion = useRef(0)
   const started = useRef('')
   const top = useRef<HTMLDivElement>(null)
+  const visiblePages=useRef(new Map<string,Page>())
+  const anchor=useRef<{node:HTMLElement;y:number} | undefined>(undefined)
+  useLayoutEffect(()=>{
+    const point=anchor.current
+    if(point?.node.isConnected) window.scrollBy(0,point.node.getBoundingClientRect().top-point.y)
+    anchor.current=undefined
+  },[batch])
   const { filters } = view.request
   const searching = filters.mode === 'search'
   const name = (p: ProfileWithStatus) => displayNameFor(p, org.accounts[profileKey(p)])
@@ -332,11 +343,11 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     const release = await acquire(key)
     try { return await read(profile) } finally { release() }
   }
-  async function refreshMeta() {
+  async function refreshMeta(only?:Set<string>) {
     const id = ++metaVersion.current
     setLoadingMeta(true)
     const loaded = new Map<string, Catalog>()
-    await Promise.all(enabled.map(async p => {
+    await Promise.all(enabled.filter(p=>!only || only.has(profileKey(p))).map(async p => {
       const key = profileKey(p)
       let data: Catalog
       try { data = await usingAccount(key, queryCatalog) }
@@ -347,18 +358,22 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     if (metaVersion.current === id) setLoadingMeta(false)
     return loaded
   }
-  async function run(next: View, page = 1, reason: 'query' | 'page' | 'single' = 'query') {
+  async function run(next: View, page = 1, reason: 'query' | 'page' | 'local' = 'query', changed?:Map<string,string[]>) {
     const paging = reason !== 'query'
-    const afterSingle = reason === 'single'
+    const local = reason === 'local'
     if (!canLeave()) return
     const id = ++version.current
     const reloadGroups = !paging && next.combo && enabled.some(p => !runtime.fresh(profileKey(p), 'groups'))
-    const metadata = enabled.some(p => {
+    const affected = changed && new Set(changed.keys())
+    const metadata = local ? refreshMeta(affected) : enabled.some(p => {
       const key = profileKey(p)
       return !catalogs[key] || !runtime.fresh(key, 'counts') || !runtime.fresh(key, 'shops') || !runtime.fresh(key, 'groups')
     }) ? refreshMeta() : undefined
     const previous = paging ? batch : undefined
-    setBatchNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
+    if (!local) {
+      visiblePages.current.clear()
+      setRetry(undefined); setBatchNotice(''); setError(''); setSelected(new Set()); setBatch(undefined); setView(next); setJump(undefined)
+    }
     if (!paging) { bookmarks.current.clear(); setPageNo(1) }
     if (reloadGroups && metadata && next.combo) {
       setBusy(true)
@@ -387,12 +402,25 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     setBusy(true)
     // A combination uses one sorted stream per shop. Serialize reads within each account.
     const queues = new ProfileQueue()
+    // Reuse only the previous merge's source pages for unaffected accounts.
+    // Always use the latest visible rows for locally edited notes and tracking.
+    const touched=new Set<string>()
+    const snapshots=new Map<string,Page>()
+    const liveRows=new Map(hits.map(h=>[h.key+'/'+h.row.id,h.row]))
+    const streamFor=(key:string,row:Row)=>next.combo ? JSON.stringify([key,row.shopId]) : key
+    for (const h of hits) if (changed?.get(h.key)?.includes(h.row.packageId)) touched.add(streamFor(h.key,h.row))
     const read = (stream: string, number: number) => {
       const { key, shopId } = streams.get(stream)!
       return queues.run(key, async () => {
         if (version.current !== id) throw Error('查询已切换')
         const request = shopId ? { ...next.request, filters: { ...next.request.filters, shopId } } : next.request
-        const data = await usingAccount(key, p => queryOrders(p, request, number))
+        const token=JSON.stringify([stream,number])
+        const cached=local && page===pageNo && !touched.has(stream) ? visiblePages.current.get(token) : undefined
+        const data=cached ? {...cached,rows:cached.rows.map(r=>liveRows.get(key+'/'+r.id) ?? r)}
+          : await usingAccount(key, p => queryOrders(p, request, number))
+        // Bound references to the current merge, including for large shop combinations.
+        if (snapshots.size>=12) snapshots.delete(snapshots.keys().next().value!)
+        snapshots.set(token,data)
         if (shopId && data.rows.some(row => row.shopId !== shopId)) throw Error('店铺筛选结果不符，请重新查询')
         return data
       })
@@ -403,6 +431,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
         cursors = page === pageNo + 1 ? previous.next : bookmarks.current.get(page)
           ?? await locatePage(previous.next, next.request.filters, read, page)
       }
+      snapshots.clear()
       const result = await mergePage(cursors, next.request.filters, read)
       if (version.current !== id) return
       // Batch actions always receive the profile key, never a shop cursor.
@@ -412,18 +441,32 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
         error.key = source.key
         if (source.shopId) error.message = '店铺 ' + source.shopId + ' · ' + error.message
       }
-      if (afterSingle) {
-        // A row can leave the list. Never transfer its checkbox to its replacement.
-        const keep = new Set(hits.filter((_, i) => selected.has(i)).map(h => h.key + '/' + h.row.packageId))
-        setSelected(new Set(result.hits.flatMap((h, i) => keep.has(h.key + '/' + h.row.packageId) ? [i] : [])))
+      if (previous && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
+      if (local) {
+        if (pending.current.size) throw Error('有未完成的编辑，请保存后刷新核对')
+        if (!result.hits.length && page>1) {
+          await run(next,page-1,'local',changed)
+          return
+        }
+        const token=(h:Batch['hits'][number])=>h.key+'/'+h.row.id
+        const keep = new Set(hits.filter((_, i) => selected.has(i)).map(token))
+        setSelected(new Set(result.hits.flatMap((h,i)=>keep.has(token(h))?[i]:[])))
+        const remaining=new Set(result.hits.map(token))
+        const node=Array.from(top.current?.querySelectorAll<HTMLElement>('.compact-order') || [])
+          .find((el,i)=>hits[i] && remaining.has(token(hits[i])) && el.getBoundingClientRect().bottom>80)
+        if(node) anchor.current={node,y:node.getBoundingClientRect().top}
       }
-      if (previous && !afterSingle && result.errors.length) throw Error(result.errors.map(e => title(e.key) + ' · ' + e.message).join('，'))
+      visiblePages.current=snapshots
       bookmarks.current.set(page, cursors.map(({data: _data, ...cursor}) => cursor))
-      // Keep only cursor positions. The runtime owns page data and its expiry.
+      // Bookmarks store positions only, never historical rows.
       result.next = result.next.map(({data: _data, ...cursor}) => cursor)
       setPageNo(page); setBatch(result)
     } catch (e) {
-      if (version.current === id) { setError(errorText(e)); setBatch(afterSingle ? undefined : previous) }
+      if (version.current === id) {
+        setError(local ? '局部刷新失败，请重新查询后再操作。'+errorText(e) : errorText(e))
+        if(local) setRetry(undefined)
+        else setBatch(previous)
+      }
     } finally {
       if (version.current === id) setBusy(false)
     }
@@ -437,20 +480,21 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     const plan = singlePackagePlan(filters, { key, row })
     if (!plan) return
     setError('')
-    setBatchNotice('')
+    setBatchNotice(''); setRetry(undefined)
     setTransition(plan)
     transitionDialog.current?.showModal()
   }, [filters, busy])
-  function openTransition(requested: PackageAction, selectProvider = false) {
+  function openTransition(requested: PackageAction, selectProvider = false, only?:Set<string>) {
     if (busy || submittingTransition.current || !canLeave()) return
-    const plan = packagePlan(requested, filters, hits, selected)
+    const selection=only ? new Set(hits.flatMap((h,i)=>only.has(h.key+'/'+h.row.packageId)?[i]:[])) : selected
+    const plan = packagePlan(requested, filters, hits, selection)
     if (!plan.count) {
-      setBatchNotice('')
+      setBatchNotice(''); setRetry(undefined)
       setError(requested === 'setVoided' ? '选中的包裹已搁置或不可操作，请重新勾选' : '请勾选当前分组的有效包裹')
       return
     }
     setError('')
-    setBatchNotice('')
+    setBatchNotice(''); setRetry(undefined)
     if (selectProvider) {
       setProviderPlan(plan)
     } else {
@@ -468,19 +512,34 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     pending.current.add('batch-transition')
     let success = 0, failed = 0, unknown = 0, skipped = plan.skipped
     const details: string[] = []
+    const failures=new Set<string>()
+    const changed=new Map<string,string[]>()
+    const update=()=>{
+      const done=success+failed+unknown
+      const total=plan.count+plan.skipped-skipped
+      setProgress({done,total,text:'成功 '+success+' · 失败 '+failed+' · 未确认 '+unknown+' · 剩余 '+(total-done)})
+    }
+    update()
     try {
-      await forAccounts(plan.groups, async (key, ids) => {
+      await forAccounts(plan.groups, async (key, group) => {
         const operation = changes ? changes.get(key) : plan.action
-        if (!operation) { skipped += ids.length; return }
-        try {
-          const result = await usingAccount(key, p => transitionPackages(p, operation, ids))
-          success += result.success
-          failed += result.failed
-          unknown += result.unknown
-          if (result.failed || result.unknown) details.push(title(key) + ' · ' + (result.reason || '请核对该账号订单'))
-        } catch (e) {
-          unknown += ids.length
-          details.push(title(key) + ' · ' + errorText(e))
+        if (!operation) { skipped += group.length;update();return }
+        const rows=hits.filter(h=>h.key===key).map(h=>h.row)
+        changed.set(key,group)
+        for(let start=0;start<group.length;start+=30){
+          const ids=group.slice(start,start+30)
+          try {
+            const result = await usingAccount(key, p => transitionPackages(p, operation, ids))
+            success += result.success
+            failed += result.failed
+            unknown += result.unknown
+            for(const id of retryIds(result,ids,rows)) failures.add(key+'/'+id)
+            if (result.failed || result.unknown) details.push(title(key) + ' · ' + (result.reason || '请核对该账号订单'))
+          } catch (e) {
+            unknown += ids.length
+            details.push(title(key) + ' · ' + errorText(e))
+          }
+          update()
         }
       })
     } finally {
@@ -491,13 +550,11 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       setTransition(undefined)
       setProviderPlan(undefined)
     }
-    // Refresh both groups from the server. Empty success IDs cannot be matched to selected rows.
-    if ('single' in plan) {
-      const page = success && hits.length === 1
-        ? (bookmarks.current.has(pageNo - 1) ? pageNo - 1 : 1) : pageNo
-      bookmarks.current.forEach((_, n) => { if (n > page) bookmarks.current.delete(n) })
-      void run(view, page, 'single')
-    } else void run(view)
+    setRetry(failures.size ? {action:plan.action,provider:!!changes,ids:failures} : undefined)
+    if(success || unknown){
+      bookmarks.current.forEach((_, n) => { if (n > pageNo) bookmarks.current.delete(n) })
+      void run(view,pageNo,'local',changed)
+    }
     const resultLabel = changes
       ? (changes.values().next().value?.saveType === '1' ? '已保存物流并提交运单号申请' : '已保存物流方式')
       : actionLabels[plan.action].result
@@ -780,15 +837,17 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
             {action &&
               <button type="button" className="audit-button" disabled={busy || transitionBusy || !selected.size}
                 onClick={() => openTransition(action)}>{actionLabels[action].title}</button>}
-            <BatchMenu reapply={canRunPackageAction('reapply', filters)} providers={action === 'applyTracking'} disabled={busy || transitionBusy || !selected.size}
+            <BatchMenu labels={searching || ['-1','allocated_has','shipped','ship_failed'].includes(filters.state)} reapply={canRunPackageAction('reapply', filters)} providers={action === 'applyTracking'} disabled={busy || transitionBusy || !selected.size}
               onHold={canRunPackageAction('setVoided', filters) ? () => openTransition('setVoided') : undefined}
               choose={action => {
                 if (action === 'reapply') return openTransition('reapply', true)
                 if (action === 'provider') return openTransition('applyTracking', true)
                 if (!canLeave()) return
-                setError(''); setBatchNotice(''); setBatchAction(action)
+                setError(''); setBatchNotice(''); setRetry(undefined); setBatchAction(action)
               }}/>
             <span role="status">{batchNotice}</span>
+            {retry && !busy && <button className="toolbar-button" disabled={transitionBusy}
+              onClick={()=>openTransition(retry.action,retry.provider,retry.ids)}>仅重试失败订单（{retry.ids.size}）</button>}
           </div>
           <div className="result-summary">
             <label className="select-orders" title="选择当前页的全部订单">
@@ -810,11 +869,12 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               <button onClick={() => void openDianxiaomi(p.browser, p.id, name(p)).catch(e => setError(errorText(e)))}>打开店小秘</button>
             </div>
           })}
-          {busy && <p className="empty-page" role="status">正在查询{view.combo?.name || (view.owner ? title(view.owner) : enabled.length + ' 个账号')}的订单…</p>}
+          {busy && !batch && <p className="empty-page" role="status">正在查询{view.combo?.name || (view.owner ? title(view.owner) : enabled.length + ' 个账号')}的订单…</p>}
           {batch && !hits.length && !batch.errors.length && <p className="empty-page">未找到匹配的订单</p>}
+          {busy && batch && <span role="status">正在更新受影响的订单…</span>}
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
-            return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
+            return profile && <OrderCard key={key + '/' + (row.id || row.packageId || i)} row={row} profile={profile}
               profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onPrinted={printed} onContact={contactSaved} onLogistics={logisticsSaved}
               singleAction={singleActionFor(filters, row)} onSingle={openSingle}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
@@ -823,6 +883,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       <dialog ref={transitionDialog} className="ship-dialog audit-dialog" data-dock-hold aria-label={dialogTitle}
         onCancel={e => { if (submittingTransition.current) e.preventDefault() }}>
         <h3>{dialogTitle}</h3>
+        {transitionBusy && <><progress max={progress.total || 1} value={progress.done}/><p role="status">{progress.text}</p></>}
         {single && <>
           {single.orderId && <p>订单 {single.orderId}</p>}
           <p>包裹 {single.number || single.packageId}</p>
@@ -847,11 +908,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       </dialog>
       {providerPlan && <BatchProvider plan={providerPlan} hits={hits} title={title} busy={transitionBusy}
         profileName={key => byKey.has(key) ? name(byKey.get(key)!) : key}
-        pending={pending.current} refresh={() => void run(view)}
+        pending={pending.current} saveProgress={progress.text} changed={logisticsSaved}
         changeTracking={(key, packageId, authId, committed) => usingAccount(key, p =>
           replaceTracking(p, packageId, authId, committed))}
         load={key => usingAccount(key, queryProviders)} submit={changes => void confirmTransition(changes)}
         close={() => setProviderPlan(undefined)}/>}
+      {batchAction === 'labels' && <BatchLabels hits={hits.filter((_,i)=>selected.has(i))} profiles={byKey}
+        acquire={acquire} pending={pending.current} title={title} onPrinted={printed} close={()=>setBatchAction(undefined)}/>}
       {batchAction === 'contacts' && <BatchContacts hits={hits.filter((_, i) => selected.has(i))}
         countries={countryOptions} title={title}
         submit={(key, state, items) => usingAccount(key, p => saveContactBatch(p, state, items))}

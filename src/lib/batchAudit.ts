@@ -1,6 +1,6 @@
 import type { Hit, Filters } from './orderDesk.ts'
 
-export type PackageReport = { success: number; failed: number; unknown: number; reason: string }
+export type PackageReport = { failedIds?: string[]; success: number; failed: number; unknown: number; reason: string }
 export type PackageAction = 'audit' | 'moveAllocated' | 'setVoided' | 'recovery' | 'applyTracking' | 'reapply'
 export const actionLabels = {
   reapply: { title: '批量变更物流单号', verb: '变更', result: '已变更物流单号' },
@@ -93,4 +93,18 @@ export function providerChanges(plan: PackagePlan, selections: Map<string, Provi
     changes.set(key, { authId: selection.selected, saveType })
   }
   return changes.size ? changes : undefined
+}
+
+// Only retry failures attributed to a unique package in this account and
+// request. Blank success IDs and response order are never identity evidence.
+export function retryIds(result:PackageReport,ids:string[],rows:Hit['row'][]) {
+  if (!result.failed || !result.failedIds?.length) return []
+  const candidates=new Set(ids)
+  const failed=new Set<string>()
+  for(const value of result.failedIds){
+    if(!value) continue
+    const matches=rows.filter(r=>candidates.has(r.packageId) && (value===r.number || value===r.packageId))
+    if(matches.length===1) failed.add(matches[0].packageId)
+  }
+  return failed.size<=result.failed ? ids.filter(id=>failed.has(id)) : []
 }

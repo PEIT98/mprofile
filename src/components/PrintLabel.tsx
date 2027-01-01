@@ -4,6 +4,7 @@ import type { ProfileWithStatus } from '../types/profile'
 import { canPrintLabel, labelStatusText, showLabelStatus, showOrderActions, type Row } from '../lib/orderSearch'
 import { confirmLabel, printLabel, shipPackage } from '../lib/queryOrders'
 import { useLabelPrinter } from '../lib/labelPrinter'
+import { waitForLabel } from '../lib/labelJobs'
 import { profileKey } from '../lib/profileOrder'
 
 type Point = { x:number; y:number }
@@ -59,19 +60,33 @@ type Props = {
   pending: Set<string>; onShipped: () => void; onPrinted:(key:string,job:Row)=>void
 }
 
+export function sendLabel(profile:ProfileWithStatus,row:Row,printer:string|null,acquire:Props['acquire'],signal:AbortSignal) {
+  const task=acquire(profileKey(profile)).then(async release=>{
+    try {
+      if(signal.aborted) throw Error('已停止，未发送面单')
+      return await printLabel(profile,row,printer || null,signal)
+    } finally { release() }
+  })
+  // Also allow leaving during an account login check. Late acquisitions
+  // release their lease without starting a print.
+  return waitForLabel(task,signal,210000)
+}
+
 export function PackageActions({ row, profile, acquire, pending, onShipped, onPrinted }: Props) {
   const [busy, setBusy] = useState<'print' | 'ship' | 'confirm' | null>(null)
   const [job,setJob]=useState<{row:Row; printer:string; key:string}>()
   const [error, setError] = useState('')
   const [confirmError,setConfirmError]=useState('')
   const [uncertain, setUncertain] = useState(false)
+  const controller=useRef<AbortController | undefined>(undefined)
+  const repeat=useRef<HTMLDialogElement>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const info = useRef<HTMLDialogElement>(null)
   const running = useRef(false)
   const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false }
+    return () => { mounted.current = false; controller.current?.abort() }
   }, [])
   useEffect(()=>{
     if (!job) return
@@ -101,13 +116,16 @@ export function PackageActions({ row, profile, acquire, pending, onShipped, onPr
     pending.add(token)
     setBusy(action); setError(''); setConfirmError('')
     try {
+      if (action === 'print') {
+        controller.current=new AbortController()
+        const printer=await sendLabel(profile,row,selectedPrinter,acquire,controller.current.signal)
+        if(mounted.current) setJob({printer,row,key})
+        return
+      }
       const release = await acquire(key)
       try {
         if (!mounted.current) return
-        if (action === 'print') {
-          const printer = await printLabel(profile, row, selectedPrinter || null)
-          if (mounted.current) setJob({printer,row,key})
-        } else if (action === 'confirm') {
+        if (action === 'confirm') {
           if (!job) return
           await confirmLabel(profile,job.row)
           onPrinted(key,job.row)
@@ -128,6 +146,7 @@ export function PackageActions({ row, profile, acquire, pending, onShipped, onPr
       if (action==='confirm') setConfirmError(text)
       else setError(text)
     } finally {
+      controller.current=undefined
       pending.delete(token)
       running.current = false
       setBusy(null)
@@ -136,7 +155,13 @@ export function PackageActions({ row, profile, acquire, pending, onShipped, onPr
   if (!canShip && !canPrint && !job) return null
   return <div className="label-operation" data-pending={busy || undefined}>
     {canPrint && <button type="button" disabled={!!reason || !!busy || !!job || uncertain} title={reason || '发送到 ' + (selectedPrinter || 'Windows 默认打印机')}
-      onClick={() => void run('print')}>{busy === 'print' ? '打印中…' : '打印面单'}</button>}
+      onClick={() => row.isPrintMd ? repeat.current?.showModal() : void run('print')}>{busy === 'print' ? '打印中…' : '打印面单'}</button>}
+    {busy==='print' && <button type="button" title="不会取消 Windows 已接收的任务" onClick={()=>controller.current?.abort()}>停止等待</button>}
+    {canPrint && row.isPrintMd && <dialog ref={repeat} className="ship-dialog" data-dock-hold aria-label="确认重打">
+      <h3>确认重新打印？</h3><p>{row.number || row.packageId} · {labelStatusText(row)}</p>
+      <div><button onClick={()=>repeat.current?.close()}>取消</button>
+      <button className="primary-button" onClick={()=>{repeat.current?.close();void run('print')}}>确认重打</button></div>
+    </dialog>}
     {canShip && <button type="button" disabled={missing || !!busy || !!job || uncertain}
       onClick={() => dialog.current?.showModal()}>{busy === 'ship' ? '发货中…' : '发货'}</button>}
     {reason && <small>{reason}</small>}

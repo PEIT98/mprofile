@@ -1,5 +1,5 @@
 //! Windows PDF renderer and GDI spooler. All handles live on one worker thread.
-use std::mem::size_of;
+use std::{mem::size_of, sync::atomic::{AtomicUsize, Ordering}, time::Instant};
 use windows::{
     core::{w, PCWSTR, PWSTR},
     Data::Pdf::{PdfDocument, PdfPageRenderOptions},
@@ -210,9 +210,14 @@ fn raster(doc: &PdfDocument, index: u32, caps: [i32; 4]) -> RenderResult<Raster>
     Raster::from_rgba(image.width(), image.height(), image.rgba(), width, height)
 }
 
-fn send_pages(dc: HDC, doc: &PdfDocument, count: u32, caps: [i32; 4]) -> Result<(), String> {
+fn send_pages(dc: HDC, doc: &PdfDocument, count: u32, caps: [i32; 4], first: Raster, deadline: Instant) -> Result<(), String> {
+    let mut first = Some(first);
     for index in 0..count {
-        let page = raster(doc, index, caps).map_err(|e| format!("面单第 {} 页渲染失败：{e}", index + 1))?;
+        let page = match first.take() {
+            Some(page) => page,
+            None => raster(doc, index, caps).map_err(|e| format!("面单第 {} 页渲染失败：{e}", index + 1))?,
+        };
+        if Instant::now() >= deadline { return Err("打印超时，请检查队列".into()); }
         let info = page.bitmap_info();
         unsafe {
             if StartPage(dc) <= 0 { return Err("打印机无法开始新页".into()); }
@@ -228,22 +233,31 @@ fn send_pages(dc: HDC, doc: &PdfDocument, count: u32, caps: [i32; 4]) -> Result<
     Ok(())
 }
 
-pub fn print(bytes: &[u8], requested: Option<&str>) -> Result<String, String> {
+pub fn print(bytes: &[u8], requested: Option<&str>, deadline: Instant, stage: &AtomicUsize) -> Result<String, String> {
     let _apartment = Apartment::start()?;
     let (printer, name) = open_printer(requested)?;
+    stage.store(1, Ordering::Release);
     let doc = document(bytes).map_err(|_| "无法打开 PDF 面单")?;
     let count = doc.PageCount().map_err(|_| "无法读取面单页数")?;
     if !(1..=20).contains(&count) { return Err("单个包裹的 PDF 页数异常".into()); }
     let dc = printer.0;
     let caps = [HORZRES, VERTRES, LOGPIXELSX, LOGPIXELSY].map(|key| unsafe { GetDeviceCaps(Some(dc), key) });
     if caps.iter().any(|v| *v <= 0) { return Err("请检查打印机纸张和分辨率".into()); }
+    // Warm up the PDF renderer before creating any spooler job. Keep only
+    // one raster in memory at a time even for a multiple-page document.
+    let first = raster(&doc, 0, caps).map_err(|e| format!("面单首页渲染失败：{e}"))?;
+    if Instant::now() >= deadline { return Err("渲染超时，未创建打印任务".into()); }
+    stage.store(2, Ordering::Release);
     let job = DOCINFOW { cbSize: size_of::<DOCINFOW>() as i32, lpszDocName: w!("mprofile 面单"), ..Default::default() };
     if unsafe { StartDocW(dc, &job) } <= 0 { return Err("无法创建打印任务".into()); }
-    if let Err(error) = send_pages(dc, &doc, count, caps) {
+    stage.store(3, Ordering::Release);
+    if let Err(error) = send_pages(dc, &doc, count, caps, first, deadline) {
         unsafe { AbortDoc(dc); }
         return Err(error);
     }
+    stage.store(4, Ordering::Release);
     if unsafe { EndDoc(dc) } <= 0 { return Err("未确认提交结果，请先检查打印队列".into()); }
+    stage.store(5, Ordering::Release);
     Ok(name)
 }
 

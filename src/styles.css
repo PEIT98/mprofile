@@ -678,3 +678,13 @@
 .print-info > div { padding:12px 18px; border-top:1px solid var(--stroke); }
 .order-results .print-info header button { font-size:20px; color:var(--muted); }
 .operation-columns .print-info > div button { padding:7px 14px; font-size:13px; }
+
+.order-card button.copy-number { font: inherit; color: inherit; cursor: copy; user-select: text; position: relative; }
+.copy-number [role=status] { position: absolute; inset: 0; min-width: max-content; background: var(--mint); color: var(--teal); border-radius: 4px; text-align: center; font-weight: 500; font-size: 12px; }
+.batch-labels .label-instructions { padding: 12px 18px 0; color: var(--muted); }
+.batch-labels th:first-child { width: 62px; }
+.batch-labels [data-step] { white-space: pre-line; }
+.batch-labels :is([data-step=saved],[data-step=queued]) { color: var(--teal); }
+.batch-labels :is([data-step=sending],[data-step=saving]) { color: var(--blue); background: var(--tint); }
+.batch-labels :is([data-step=check],[data-step=retry]) { color: var(--danger); }
+.audit-dialog progress { width: 100%; accent-color: var(--blue); }
