@@ -1,0 +1,41 @@
+import React from 'react'
+import {ProductSource} from '../src/components/ProductSource'
+import {EnvironmentSettings} from '../src/components/EnvironmentSettings'
+
+export async function testSources(root,wait,pause){
+  const profiles=[{browser:'Edge',id:'s1',name:'A'},{browser:'Edge',id:'s2',name:'B'}]
+  let selected=''
+  const organization={value:{accounts:{'edge:s1':{dianxiaomi:true,displayName:'First'}}},setStyle:(key,style)=>{if(style.dianxiaomi)selected=key}}
+  const buyer={options:{auto:true,recover:true},choices:[profiles[0]],key:'',configure:()=>{},act:()=>{}}
+  root.render(React.createElement(EnvironmentSettings,{profiles,organization,buyer}))
+  const enabled=await wait('input[aria-label="启用店小秘 First"]')
+  if(!enabled.checked||document.querySelectorAll('select option').length!==2)throw Error('store choices')
+  ;(await wait('input[aria-label="启用店小秘 B"]')).click()
+  if(selected!=='edge:s2')throw Error('wrong account toggle')
+  const pending=new Set()
+  const calls=[]
+  let raw='{"price":"3","weight":"40"}|https://example.com/'
+  window.mockRequest=async(profile,cmd,{source})=>{
+    if(profile.id!=='s1'||cmd!=='product_source'||source.orderProductId!=='81'||source.platform!=='shopify')throw Error('source context')
+    calls.push(source)
+    if(source.change)raw=source.change.sourceUrl
+    return {id:'91',orderProductId:'81',saved:!!source.change,raw}
+  }
+  root.render(React.createElement(ProductSource,{profile:profiles[0],owner:'',pending,acquire:async()=>()=>{},
+    item:{name:'Product',sku:'test',productRowId:'81',platform:'shopify'}}))
+  const button=await wait('.source-button')
+  if(calls.length)throw Error('eager source reads')
+  button.click()
+  const price=await wait('.source-editor[open] .source-meta input')
+  if(price.value!=='3')throw Error('incorrect source')
+  price.focus()
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(price,'8')
+  price.dispatchEvent(new Event('input',{bubbles:true}))
+  await pause()
+  price.blur()
+  await pause()
+  if(!raw.includes('"price":"8"')||pending.size||calls.length!==2)throw Error('source save')
+  ;(await wait('.source-editor footer .primary-button')).click()
+  await pause()
+  if(document.querySelector('.source-editor[open]'))throw Error('source close')
+}

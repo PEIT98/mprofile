@@ -1,3 +1,4 @@
+import {BuyerLink,useBuyer} from './hooks/useBuyer'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Orders, ParcelIcon } from './components/Orders'
@@ -21,6 +22,7 @@ function App() {
   const profileState = useProfiles()
   const { profiles, loading, error, refresh, reorder, renameOrder, forgetOrder, orderError } = profileState
   const organization = useOrganization()
+  const buyer=useBuyer(profiles,organization.value)
   const acquire = useDianxiaomiAuto(profiles, organization.value)
   const update = useAppUpdate()
   const dock = useEdgeDock()
@@ -199,7 +201,7 @@ function App() {
 
   return (
     <div data-dock-hold={showCreateModal || isOperating ? true : undefined} className={ordersOpen ? "workspace orders-open" : "workspace"}>
-      {currentPage === 'settings' && <SettingsPage onBack={() => setCurrentPage('home')} dock={dock} organization={organization} profiles={profileState} update={update} />}
+      {currentPage === 'settings' && <SettingsPage buyer={buyer} onBack={() => setCurrentPage('home')} dock={dock} organization={organization} profiles={profileState} update={update} />}
       <div hidden={currentPage === 'settings'}>
       <header className="workspace-bar">
         <div className="workspace-nav">
@@ -239,7 +241,7 @@ function App() {
       {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
 
       <div hidden={currentPage !== 'orders'}>
-        <Orders active={ordersOpen} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/>
+        <BuyerLink.Provider value={buyer.open}><Orders active={ordersOpen} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/></BuyerLink.Provider>
       </div>
       {currentPage === 'home' && <main className="profile-area space-y-3">
         <div className="profile-title">

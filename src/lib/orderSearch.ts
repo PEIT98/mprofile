@@ -34,7 +34,7 @@ export function orderStateLabel({ state, voided }: Pick<Row, 'state' | 'voided'>
 export type Product = {
   original: string; child: boolean; subNumber: string
   packageId: string; orderId: string; index: number
-  productRowId?: string; name: string; sku: string; image: string; price: string; unit: string; quantity: string; attrs: string[]
+  platform?:string; goodsId?:string; productRowId?: string; name: string; sku: string; image: string; price: string; unit: string; quantity: string; attrs: string[]
 }
 export type Remark = {
   packageId: string

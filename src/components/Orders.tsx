@@ -1,3 +1,4 @@
+import { ProductSource } from './ProductSource'
 import { CopyNumber } from './CopyNumber'
 import { BatchLabels } from './BatchLabels'
 import { applyLogisticsUpdate, type LogisticsUpdate } from '../lib/orderDetail'
@@ -65,7 +66,7 @@ function usePickingHeight(value: string, visible = true) {
 
 type CardProps = {
   row: Row; profile: ProfileWithStatus; acquire: Props['acquire']; pending: Set<string>
-  profileName: string; accountName: string; index: number; selected: boolean
+  sourceOwner:string; profileName: string; accountName: string; index: number; selected: boolean
   singleAction?: SingleAction
   onSingle: (key: string, row: Row) => void
   onSelect: (key: string, index: number, checked: boolean) => void
@@ -75,7 +76,7 @@ type CardProps = {
   onPrinted: (key:string,row:Row)=>void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onPrinted, onContact, onLogistics }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, sourceOwner, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onPrinted, onContact, onLogistics }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
   const [details,setDetails] = useState(false)
   const detailRef = usePickingHeight(draft.other,details)
@@ -155,10 +156,11 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
         {!inDialog && row.childCount > 0 && <b className="source-order" title={p.subNumber}>
           {p.child ? <>子单 <CopyNumber label="子订单号" value={p.orderId}/></> : '主单'}{p.child && p.subNumber && <> · <CopyNumber label="子包裹号" value={p.subNumber}/></>}
         </b>}
-        <h3 title={p.name}>{p.name || '未命名商品'}</h3>
-        <div><b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
+        <ProductSource key={(p.productRowId || i)+'/'+p.packageId} owner={sourceOwner} item={p} profile={profile} acquire={acquire} pending={pending}>
+          <b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
           {p.quantity && <em>× {p.quantity}</em>}
-          {p.sku && <small>SKU {p.sku}</small>}</div>
+          {p.sku && <small>SKU {p.sku}</small>}
+        </ProductSource>
         {p.attrs.length > 0 && <p>{p.attrs.join(' · ')}</p>}
       </div>
       <div className="product-notes">
@@ -684,7 +686,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const searchHelp = query.searchType === 'orderId' ? '逗号或空格分隔，最多 ' + modes[query.orderSearchType].limit + ' 个订单号' : '输入' + fields[query.searchType] + '，跨分组搜索'
   if (!accounts.length) return <main className="orders orders-empty">
     <div><ParcelIcon/></div><h3>还没有启用店小秘账号</h3>
-    <p>在配置的「⋮」菜单中打开「分组 / 图标 / 颜色」，勾选「店小秘账号」并登录。</p>
+    <p>在设置的「店小秘子环境」中勾选配置并登录。</p>
     <button className="toolbar-button" onClick={goHome}>去配置</button>
   </main>
   return <main className="orders order-desk">
@@ -875,7 +877,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + (row.id || row.packageId || i)} row={row} profile={profile}
-              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onPrinted={printed} onContact={contactSaved} onLogistics={logisticsSaved}
+              sourceOwner={catalogs[key]?.sourceOwner || ''} profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onPrinted={printed} onContact={contactSaved} onLogistics={logisticsSaved}
               singleAction={singleActionFor(filters, row)} onSingle={openSingle}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}

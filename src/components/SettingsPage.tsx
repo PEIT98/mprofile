@@ -1,3 +1,5 @@
+import { EnvironmentSettings } from './EnvironmentSettings'
+import type { useBuyer } from '../hooks/useBuyer'
 import { useState, useEffect } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
@@ -10,6 +12,7 @@ import { LabelPrinterSettings } from './LabelPrinterSettings'
 import { SettingsBackupPanel } from './SettingsBackupPanel'
 
 interface SettingsPageProps {
+  buyer:ReturnType<typeof useBuyer>
   onBack: () => void
   dock: ReturnType<typeof useEdgeDock>
   organization: ReturnType<typeof useOrganization>
@@ -17,7 +20,7 @@ interface SettingsPageProps {
   update: ReturnType<typeof useAppUpdate>
 }
 
-export function SettingsPage({ onBack, dock, organization, profiles, update }: SettingsPageProps) {
+export function SettingsPage({ buyer, onBack, dock, organization, profiles, update }: SettingsPageProps) {
   const [appVersion, setAppVersion] = useState<string>('...')
   const [launchAtLogin, setLaunchAtLogin] = useState(false)
   const [startupBusy, setStartupBusy] = useState(true)
@@ -102,6 +105,8 @@ export function SettingsPage({ onBack, dock, organization, profiles, update }: S
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">登录 Windows 后自动启动 mprofile。</p>
           {startupError && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{startupError}</p>}
         </section>
+
+        <EnvironmentSettings buyer={buyer} organization={organization} profiles={profiles.profiles}/>
 
         <LabelPrinterSettings />
 

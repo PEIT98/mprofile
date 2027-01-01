@@ -60,11 +60,6 @@ export function AppearanceModal({ profile, groups, current, onClose, onSave }: {
             {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
           </select>
         </label>
-        <label className="mt-4 flex items-center gap-2 text-sm font-medium">
-          <input type="checkbox" checked={style.dianxiaomi} onChange={e => change({ dianxiaomi: e.target.checked })}/>
-          店小秘账号（按需打开内置子环境）
-        </label>
-        <p className="mt-1 text-xs text-gray-500">只在点击检测或查询时创建，不读取现有 Edge 配置的 Cookie。</p>
         <p className="mt-4 text-sm font-medium">账号颜色</p>
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button type="button" title="默认颜色" aria-label="默认颜色" aria-pressed={!style.color} className={'h-8 w-8 rounded-full border text-sm ' + (!style.color ? 'ring-2 ring-blue-500 ring-offset-1' : '')} onClick={() => change({color: ''})}>∅</button>

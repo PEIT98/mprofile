@@ -69,6 +69,14 @@ jobs:
       - if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
+      - name: Verify procurement Cookie isolation in a temporary WebView2 profile
+        if: ${{ contains(github.event.head_commit.message || '', '[buyer]') }}
+        shell: pwsh
+        run: |
+          $env:MPROFILE_TEST_BUYER = '1'
+          $app = Start-Process src-tauri/target/release/mprofile.exe -PassThru
+          if (-not $app.WaitForExit(45000)) { $app.Kill(); throw 'Buyer cookie check timed out.' }
+          if ($app.ExitCode -ne 0) { throw "Cookie isolation check failed ($($app.ExitCode))." }
       - name: Verify label URL and render a synthetic PDF without printing
         if: ${{ contains(github.event.head_commit.message || '', '[label]') }}
         shell: pwsh
@@ -197,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "订单操作局部刷新，保留滚动位置和勾选。支持复制订单号、包裹号及物流单号，查看批量进度并重试明确失败的包裹。跨账号按物流授权分组打印，已打印默认跳过，确认出纸后更新状态。优化首次打印，新增停止等待和驱动超时提示。"
+          $notes = "设置集中管理店小秘子环境，配置页保留快捷图标和状态。1688 可复用一个店小秘配置的存储，支持工作台登录、定时检查和定向清理。订单与详情支持查看和编辑商品来源、含运费采购价及重量，可导入本机来源配置。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

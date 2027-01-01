@@ -16,7 +16,7 @@ export async function readCatalog(cache: OrderRuntime, key: string, load: (parts
   const [shops, shopGroups, counts] = await Promise.all([
     cache.read(key, 'shops', '', async () => {
       const data = await need('shops')
-      return { account: data.account, shops: data.shops, failed: data.shopsFailed }
+      return { sourceOwner:data.sourceOwner, account: data.account, shops: data.shops, failed: data.shopsFailed }
     }, part => !part.failed && Array.isArray(part.shops)),
     cache.read(key, 'groups', '', async () => (await need('groups')).shopGroups, Array.isArray),
     cache.read(key, 'counts', '', async () => {
@@ -26,7 +26,7 @@ export async function readCatalog(cache: OrderRuntime, key: string, load: (parts
   ])
   const warnings = batch ? (await batch).warnings : []
   if (!warnings.length && (shops.failed || !shopGroups || counts.failed)) {
-    return { account: shops.account, shops: shops.shops, counts: counts.counts, shopGroups, warnings: ['部分店铺或数量加载失败'] }
+    return { ...(shops.sourceOwner ? {sourceOwner:shops.sourceOwner} : {}), account: shops.account, shops: shops.shops, counts: counts.counts, shopGroups, warnings: ['部分店铺或数量加载失败'] }
   }
-  return { account: shops.account, shops: shops.shops, counts: counts.counts, shopGroups, warnings }
+  return { ...(shops.sourceOwner ? {sourceOwner:shops.sourceOwner} : {}), account: shops.account, shops: shops.shops, counts: counts.counts, shopGroups, warnings }
 }

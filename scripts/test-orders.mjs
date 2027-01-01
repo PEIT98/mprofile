@@ -1425,3 +1425,52 @@ test('retry selects only unambiguous failures from this account and chunk',async
   assert.deepEqual(retryIds(mixed.reply,packageIds,rows),['21'])
   assert.deepEqual(retryIds({failed:1,failedIds:['']},packageIds,rows),[])
 })
+
+import {parseSource,encodeSource,sourceLink,parseMapping} from '../src/lib/sources.ts'
+test('GZ source format preserves multiple links, zeroes, unknown metadata and exact per-owner IDs',()=>{
+  const data='{"price":"0","weight":"180"}|https://detail.1688.com/offer/1.html|https://example.org/2'
+  assert.equal(encodeSource(parseSource(data)),data)
+  assert.equal(encodeSource(parseSource('{"note":"a","weight":"2"}')),'{"note":"a","price":"","weight":"2"}')
+  assert.equal(encodeSource(parseSource('legacy|other')),'legacy|other')
+  assert.throws(()=>encodeSource({...parseSource(''),links:['a|b']}))
+  assert.equal(sourceLink('http://detail.1688.com/offer/1.html').buyer,true)
+  assert.equal(sourceLink('https://evil1688.com').buyer,false)
+  assert.equal(sourceLink('javascript:alert(1)'),undefined)
+  assert.equal(parseMapping('{"1":"123456789012345678"}')['1'],'123456789012345678')
+  assert.throws(()=>parseMapping('{"1":123456789012345678}'))
+})
+
+test('source save verifies returned product ID, platform and previous value before writing',async()=>{
+  const id='123456789012345678'
+  const raw='https://example.com/item'
+  for(const change of [null,{id,previous:raw,sourceUrl:'new'},{id:'13',previous:raw,sourceUrl:'new'},{id,previous:'old',sourceUrl:'new'}]){
+    const calls=[]
+    let reply
+    await vm.runInNewContext(readFileSync('src-tauri/src/dianxiaomi_source.js','utf8'),{
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+      __MPROFILE_QUERY__:{requestId:'x',accountKey:'edge:1',source:{orderProductId:'21',goodsId:'77',platform:'woocomm',change}},
+      window:{__TAURI__:{event:{emitTo(a,b,v){reply=v}}}},
+      fetch:async(url,opts)=>{
+        calls.push({url,params:Object.fromEntries(opts.body)})
+        return {ok:true,text:async()=>JSON.stringify({code:0,data:{platformProductId:id,productSourceUrl:raw}})}
+      }
+    })
+    assert.deepEqual(calls[0],{url:'/api/order/getProductAndGoodsSourceUrl.json',params:{orderProductId:'21',goodsId:'77',platform:'woocomm'}})
+    if(change && change.id===id && change.previous===raw){
+      assert.deepEqual(calls[1],{url:'/api/comm/updateAllSourceUrl.json',params:{id,platform:'woocomm',sourceUrl:'new'}})
+      assert.equal(reply.saved,true)
+    }else{
+      assert.equal(calls.length,1)
+      if(change)assert.ok(reply.error)
+      else assert.equal(reply.raw,raw)
+    }
+  }
+})
+
+test('buyer workbench separates login, authenticated, challenge and unknown pages',()=>{
+  for(const [innerText,expected] of [['买家工作台 待付款 2','in'],['请登录','out'],['安全验证 请登录','unknown'],['网络异常','unknown'],['','unknown']]){
+    const document={body:{innerText},querySelector:()=>null}
+    vm.runInNewContext(readFileSync('src-tauri/src/buyer_check.js','utf8'),{location:{origin:'https://work.1688.com'},document,setTimeout:f=>f()})
+    assert.equal(document.title,'mprofile:buyer:'+expected)
+  }
+})

@@ -1,3 +1,4 @@
+import {testSources} from './source-dialog-test.js'
 import {testPrintDialog} from './print-dialog-test.js'
 import React from 'react'
 import {createRoot} from 'react-dom/client'
@@ -121,6 +122,7 @@ const run=async()=>{
   if(el('.detail-fields') || !el('[role=alert]').textContent.includes('店铺') || numberUpdates.length!==2)throw Error('shop guard')
   if(shipments.length!==4)throw Error('duplicate')
   await testPrintDialog(root,wait,pause)
+  await testSources(root,wait,pause)
   document.body.dataset.check='pass'
 }
 run().catch(e=>document.body.dataset.check=e.message)

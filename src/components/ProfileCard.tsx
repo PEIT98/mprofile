@@ -6,9 +6,9 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { AccountIcon } from './ProfileOrganization'
 import { displayNameFor, displayNameLimit, validDisplayName, type AccountStyle } from '../lib/organization'
 import { listen } from '@tauri-apps/api/event'
-import { getBadge, subscribeDxm, requestDxmCheck, setBadge } from '../lib/dianxiaomiAuto'
+import { getBadge, subscribeDxm, setBadge } from '../lib/dianxiaomiAuto'
 import { readDxmCheck, saveDxmCheck, updateDxmState, displayDxmStatus, type DxmState, type DxmCheck } from '../lib/dianxiaomiStatus'
-import { openDianxiaomi, closeDianxiaomi as closeDianxiaomiWindow } from '../lib/tauri'
+import { openDianxiaomi } from '../lib/tauri'
 
 // Browser display names
 const runningLabels = {
@@ -193,23 +193,6 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
     }
   }
 
-  const closeDianxiaomi = async () => {
-    if (dxmBusy) return
-    setShowMenu(false)
-    setDxmBusy(true)
-    try {
-      const closed = await closeDianxiaomiWindow(profile.browser, profile.id)
-      dxmActive.current = false
-      clearTimeout(dxmTimeout.current)
-      setDxmState(previous => updateDxmState(previous, { type: 'closed' }))
-      setStatus(closed ? '店小秘子环境已关闭' : '店小秘子环境未打开')
-    } catch (err) {
-      setStatus(`关闭店小秘子环境失败：${err}`)
-    } finally {
-      setDxmBusy(false)
-    }
-  }
-
   const handleShortcut = async (forTaskbar: boolean) => {
     setShowMenu(false)
     setCreatingShortcut(true)
@@ -339,6 +322,13 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
 
       </button>
 
+      {appearance?.dianxiaomi && <button type="button" disabled={dxmBusy||isOperating}
+        aria-label={'打开店小秘 '+displayName} title="打开店小秘子环境" onClick={()=>void handleDianxiaomi()}
+        className="shrink-0 rounded-lg bg-blue-50 p-1.5 text-blue-600 hover:bg-blue-100 dark:bg-gray-700 dark:text-blue-300">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+          <path d="M3 10v11h18V10M2 9l2-6h16l2 6a3.4 3.4 0 0 1-6.7 0 3.3 3.3 0 0 1-6.6 0A3.4 3.4 0 0 1 2 9ZM9 21v-6h6v6"/>
+        </svg>
+      </button>}
       {profile.browser === 'Edge' && (
         <dialog ref={edgeNameDialog} data-dock-hold aria-label="修改 Edge 显示名称"
           className="m-auto w-[min(25rem,90vw)] rounded-xl bg-white p-5 text-gray-900 shadow-xl backdrop:bg-black/40 dark:bg-gray-800 dark:text-white">
@@ -417,12 +407,7 @@ export function ProfileCard({ profile, sortHandle, appearance, onSetEdgeName, on
               )}
               <button type="button" disabled={isOperating} onClick={() => { setShowMenu(false); onCustomize?.() }}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg">分组 / 图标 / 颜色</button>
-              {appearance?.dianxiaomi && autoBadge !== 'manual' && <button type="button" disabled={isOperating || dxmBusy || typeof autoBadge === 'number'} onClick={() => { setShowMenu(false); setStatus(null); requestDxmCheck(dxmKey) }}
-                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">后台重新检测</button>}
-              {appearance?.dianxiaomi && <button type="button" disabled={isOperating || dxmBusy} onClick={() => void handleDianxiaomi()}
-                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">打开并检测店小秘</button>}
-              {appearance?.dianxiaomi && <button type="button" disabled={isOperating || dxmBusy} onClick={() => void closeDianxiaomi()}
-                className="w-full px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700">关闭店小秘子环境</button>}
+
               <button
                 onClick={handleIncognito}
                 className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-100 dark:hover:bg-gray-700 rounded-t-lg"

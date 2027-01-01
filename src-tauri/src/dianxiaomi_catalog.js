@@ -21,6 +21,7 @@
     await Promise.all([
       parts.has('shops') && read('/api/userIn.json').then(data => {
         if (!data.shopMap || typeof data.shopMap !== 'object') throw Error();
+        if (/^[1-9]\d{0,31}$/.test(String(data.puid))) out.sourceOwner=String(data.puid);
         out.account = text(data.account) || text(data.accountAlias);
         for (const [key, shop] of Object.entries(data.shopMap)) {
           if (!shop || Number(shop.isDel) === 1) continue;

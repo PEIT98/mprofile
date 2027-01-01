@@ -688,3 +688,26 @@
 .batch-labels :is([data-step=sending],[data-step=saving]) { color: var(--blue); background: var(--tint); }
 .batch-labels :is([data-step=check],[data-step=retry]) { color: var(--danger); }
 .audit-dialog progress { width: 100%; accent-color: var(--blue); }
+
+.product-info button.source-button { padding: 1px 6px; font-size: 12px; color: var(--muted); background: var(--soft); border-radius: 4px; }
+.product-info button.source-button[data-kind=found] { color: var(--teal); background: var(--mint); }
+.product-info button.source-button[data-kind=empty] { color: #ad6107; background: #fef3d3; }
+.product-info button.source-button[data-kind=error],.source-editor .source-delete,.source-editor [role=alert],.source-preview [role=alert] { color: var(--danger); }
+.source-editor,.source-preview { position: fixed; color: var(--text); background: var(--surface); border: 1px solid var(--stroke); box-shadow: 0 12px 36px #17284427; border-radius: 12px; font-size: 13px; }
+.source-preview { inset: auto; margin: 0; width: min(340px,95vw); padding: 12px; z-index: 99; }
+.source-editor { width: min(560px,96vw); max-height: 87vh; margin: auto; padding: 0; }
+.source-editor::backdrop { background: #0d1e3759; }
+.source-editor header,.source-editor footer,.source-row,.source-meta { display:flex; align-items:center; gap:10px; }
+.source-editor header,.source-editor footer { padding: 12px 16px; background: var(--soft); }
+.source-editor header b,.source-editor footer span { margin-right:auto; }
+.source-editor header b { font-size: 16px; }
+.source-editor header button { font-size: 20px; }
+.source-editor footer { flex-wrap: wrap; color: var(--muted); }
+.source-editor section { padding:16px; }
+.source-editor input { display:block; min-width:0; flex:1; width:100%; border:1px solid var(--stroke); padding:7px; border-radius:6px; background:var(--surface); color:var(--text); }
+.source-meta label { flex:1; color:var(--muted); }
+.source-meta input { margin-top:5px; }
+.source-row { margin:10px 0; }
+.source-preview button,.source-editor button:not(.primary-button) { color:var(--blue); }
+.source-preview p,.source-editor [role=alert] { margin-top:8px; overflow-wrap:anywhere; }
+.source-quick { display:block; width:100%; text-align:left; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }

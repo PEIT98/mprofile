@@ -4,6 +4,7 @@
 use tauri::Manager;
 
 mod browser;
+mod buyer;
 mod commands;
 mod dianxiaomi;
 mod dock;
@@ -61,6 +62,8 @@ pub fn run() {
             label::list_label_printers,
             label::label_printer_paper,
             label::print_dianxiaomi_label,
+            buyer::buyer_session,
+            dianxiaomi::product_source,
             dianxiaomi::search_dianxiaomi_orders,
             dianxiaomi::dianxiaomi_package_detail,
             dianxiaomi::save_dianxiaomi_picking,
@@ -85,6 +88,16 @@ pub fn run() {
                 )?;
             }
 
+            #[cfg(windows)]
+            if std::env::var_os("MPROFILE_TEST_BUYER").is_some() {
+                let handle=app.handle().clone();
+                std::thread::spawn(move || {
+                    let result=buyer::verify(&handle);
+                    if let Err(e)=&result {eprintln!("Procurement storage test failed: {e}");}
+                    handle.exit(if result.is_ok(){0}else{1});
+                });
+                return Ok(());
+            }
             // Setup system tray
             tray::setup_tray(app)?;
             dock::start(app.handle().clone());

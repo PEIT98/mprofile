@@ -16,6 +16,7 @@ export type State = typeof groups[number][0]
 export type Sort = keyof typeof sorts
 export type ShopGroup = { id: string; name: string; shopIds: string[] }
 export type Catalog = {
+  sourceOwner?:string
   shopGroups?: ShopGroup[]
   account: string; shops: { id: string; name: string; platform: string }[]
   counts: Record<string, number>; warnings: string[]

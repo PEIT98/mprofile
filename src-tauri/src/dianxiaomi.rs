@@ -565,3 +565,32 @@ pub async fn dianxiaomi_package_detail(
     });
     run_order_action(&app, &label, include_str!("dianxiaomi_detail.js"), data)
 }
+
+#[derive(serde::Deserialize,serde::Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+pub struct SourceRequest {
+    order_product_id: String,
+    goods_id: String,
+    platform: String,
+    change: Option<SourceChange>,
+}
+#[derive(serde::Deserialize,serde::Serialize)]
+#[serde(rename_all="camelCase",deny_unknown_fields)]
+struct SourceChange { id:String, previous:String, source_url:String }
+
+#[tauri::command]
+pub async fn product_source(window:WebviewWindow,app:AppHandle,browser:String,profile_id:String,
+    request_id:String,source:SourceRequest) -> Result<(),String> {
+    if window.label()!="main" {return Err("仅允许主窗口管理来源".into());}
+    let (key,label)=identity(&browser,&profile_id)?;
+    let valid=|s:&str| !s.is_empty() && s.len()<=32 && !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit());
+    if request_id.len()!=36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit()||b==b'-')
+        || !valid(&source.order_product_id) || (!source.goods_id.is_empty() && !valid(&source.goods_id))
+        || source.platform.is_empty() || source.platform.len()>48
+        || !source.platform.bytes().all(|b| b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_'))
+        || source.change.as_ref().is_some_and(|c| !valid(&c.id)||c.previous.len()>65536||c.source_url.len()>65536) {
+        return Err("商品来源参数无效，请核对商品和平台".into());
+    }
+    run_order_action(&app,&label,include_str!("dianxiaomi_source.js"),
+        serde_json::json!({"accountKey":key,"requestId":request_id,"source":source}))
+}

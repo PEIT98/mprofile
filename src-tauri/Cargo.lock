@@ -2200,7 +2200,7 @@ dependencies = [
 
 [[package]]
 name = "mprofile"
-version = "0.1.75"
+version = "0.1.76"
 dependencies = [
  "futures-util",
  "log",
@@ -2220,6 +2220,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "tokio",
+ "webview2-com",
  "windows",
 ]
 
