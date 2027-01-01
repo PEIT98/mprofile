@@ -39,7 +39,7 @@
   const str = v => typeof v === 'string' || typeof v === 'number' ? String(v) : '';
   function product(p, unit) {
     return {
-      name: str(p.productName || p.pname), sku: str(p.displaySku || p.sku || p.skuCode),
+      productRowId: str(p.idStr || p.id), name: str(p.productName || p.pname), sku: str(p.displaySku || p.sku || p.skuCode || p.productSku),
       image: str(p.productImg || p.oriProductImg).replace(/^\/\//, 'https://'),
       original: str(p.oriProductImg || p.productImg).replace(/^\/\//, 'https://'),
       price: str(p.price ?? p.priceStr), unit: str(p.currency || unit),
@@ -117,7 +117,7 @@
     if (group === 'ship_failed' || (state === 'shipped' && row.commitPlatformStatus === 'fail')) state = 'ship_failed';
     else if (group === 'voided' || group === 'risk_control' || group === 'refound') state = group;
     const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
-    return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
+    return { merged: Number(row.isMerge) === 1, childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
       contact: contactOf(row, packageId), contactState: str(row.orderState),
       commitStatus: str(row.commitPlatformStatus).trim().toLowerCase(),
       authId, packageId: target, hasParent: target === packageId,

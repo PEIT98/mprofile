@@ -2,7 +2,7 @@ import { ProfileQueue } from './queue.ts'
 
 export const ttl = {
   shops: 12 * 3600_000, providers: 12 * 3600_000, groups: 30 * 60_000,
-  counts: 60_000, pages: 30_000,
+  counts: 60_000, pages: 30_000, customsTemplates: 300_000,
 }
 export type Scope = keyof typeof ttl
 type Entry = { scope: Scope; expires: number; promise: Promise<unknown> }

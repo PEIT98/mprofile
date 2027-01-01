@@ -1,3 +1,5 @@
+import { OrderDetail } from './OrderDetail'
+import type { ContactWrite } from '../lib/batchContacts'
 import { forAccounts, ProfileQueue } from '../lib/dxm/queue'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ProfileWithStatus } from '../types/profile'
@@ -37,7 +39,7 @@ export function ParcelIcon() {
 }
 
 // Older WebView2 builds need a fallback when the note or column width changes.
-function usePickingHeight(value: string) {
+function usePickingHeight(value: string, visible = true) {
   const ref = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
@@ -54,7 +56,7 @@ function usePickingHeight(value: string) {
     const observer = new ResizeObserver(fit)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [value])
+  }, [value,visible])
   return ref
 }
 
@@ -65,10 +67,13 @@ type CardProps = {
   onSingle: (key: string, row: Row) => void
   onSelect: (key: string, index: number, checked: boolean) => void
   onSaved: (key: string, items: PickingWrite[]) => void
+  onContact: (key: string, items: ContactWrite[]) => void
   onShipped: (key: string, packageId: string) => void
 }
-const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped }: CardProps) {
+const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, profileName, accountName, index, selected, singleAction, onSingle, onSelect, onSaved, onShipped, onContact }: CardProps) {
   const [draft, setDraft] = useState(() => readPicking(row))
+  const [details,setDetails] = useState(false)
+  const detailRef = usePickingHeight(draft.other,details)
   const pickingRef = usePickingHeight(draft.other)
   const saved = useRef(draft)
   const live = useRef(draft)
@@ -134,6 +139,51 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
   }
   const state = orderStateLabel(row)
   const original = row.comments.find(c => c.picking && c.packageId === row.packageId)
+  function renderProduct(i:number, notesOnly=false, inDialog=false) {
+    const p = row.products[i]
+    const tags = tagsFor(draft, p)
+    const update = (next: Tag[], commit = false) => edit(changeTags(live.current, p, next), commit)
+    const replace = (j: number, value: Tag) => update(tags.map((t, k) => k === j ? value : t))
+    const info = <>
+      <ProductImage key={p.original || p.image} src={p.image} original={p.original}/>
+      <div className="product-info">
+        {!inDialog && row.childCount > 0 && <b className="source-order" title={p.subNumber}>
+          {p.child ? '子单 ' + p.orderId : '主单'}{p.child && p.subNumber && ' · ' + p.subNumber}
+        </b>}
+        <h3 title={p.name}>{p.name || '未命名商品'}</h3>
+        <div><b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
+          {p.quantity && <em>× {p.quantity}</em>}
+          {p.sku && <small>SKU {p.sku}</small>}</div>
+        {p.attrs.length > 0 && <p>{p.attrs.join(' · ')}</p>}
+      </div>
+    </>
+    const notes = <div className="product-notes">
+        {tags.map((tag, j) => <div key={j} className="tag-editor" onBlur={e => { if (e.target instanceof HTMLInputElement) flush() }}>
+          {tag.name !== '产品备注' && <input aria-label="1688订单号" className="tag-id" value={tag.name}
+            placeholder="1688订单号" onChange={e => replace(j, { ...tag, name: e.target.value, state: '' })}/>}
+          <input aria-label="产品备注" placeholder="产品备注" value={tag.remark || ''}
+            onChange={e => replace(j, { ...tag, remark: e.target.value })}/>
+          <button type="button" title="移除此条备注" aria-label="移除此条备注" onClick={() => update(tags.filter((_, k) => k !== j), true)}>×</button>
+        </div>)}
+        <input className="tag-add" aria-label="输入1688订单或备注" placeholder="输入1688订单或备注"
+          disabled={!/^[1-9]\d*$/.test(p.packageId)}
+          value={inputs[i] || ''} onChange={e => { setError(''); setDone(false); setInputs({ ...inputs, [i]: e.target.value }) }}
+          onBlur={() => add(i)}
+          onKeyDown={e => { if (e.key === 'Enter' && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); add(i) } }}/>
+      </div>
+    return notesOnly ? notes : <section className="product-strip" key={i}>{info}{notes}</section>
+  }
+  function renderPicker(inDialog:boolean) {
+    return <div className="picker-editor">
+        <textarea ref={inDialog ? detailRef : pickingRef} rows={3} wrap="soft" onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
+          title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
+          value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
+        {error && !saving && <div className="save-row">
+          <button type="button" onClick={reset}>撤销</button>
+          <button type="button" className="save-picking" onClick={() => flush()}>重试保存</button>
+        </div>}
+      </div>
+  }
   return <article className="order-card compact-order" data-selected={selected || undefined} data-pending={dirty || saving || undefined} onKeyDown={e => {
     if (e.key === 'Enter' && e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault()
       if (e.target instanceof HTMLInputElement && e.target.classList.contains('tag-add')) e.target.blur()
@@ -166,49 +216,10 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
     <div className="package-grid">
       <fieldset disabled={!!draft.issue} className="package-editor">
       <div className="package-products">
-        {row.products.map((p, i) => {
-          const tags = tagsFor(draft, p)
-          const update = (next: Tag[], commit = false) => edit(changeTags(live.current, p, next), commit)
-          const replace = (j: number, value: Tag) => update(tags.map((t, k) => k === j ? value : t))
-          return <section className="product-strip" key={i}>
-            <ProductImage key={p.original || p.image} src={p.image} original={p.original}/>
-            <div className="product-info">
-              {row.childCount > 0 && <b className="source-order" title={p.subNumber}>
-                {p.child ? '子单 ' + p.orderId : '主单'}{p.child && p.subNumber && ' · ' + p.subNumber}
-              </b>}
-              <h3 title={p.name}>{p.name || '未命名商品'}</h3>
-              <div><b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
-                {p.quantity && <em>× {p.quantity}</em>}
-                {p.sku && <small>SKU {p.sku}</small>}</div>
-              {p.attrs.length > 0 && <p>{p.attrs.join(' · ')}</p>}
-            </div>
-            <div className="product-notes">
-              {tags.map((tag, j) => <div key={j} className="tag-editor" onBlur={e => { if (e.target instanceof HTMLInputElement) flush() }}>
-                {tag.name !== '产品备注' && <input aria-label="1688订单号" className="tag-id" value={tag.name}
-                  placeholder="1688订单号" onChange={e => replace(j, { ...tag, name: e.target.value, state: '' })}/>}
-                <input aria-label="产品备注" placeholder="产品备注" value={tag.remark || ''}
-                  onChange={e => replace(j, { ...tag, remark: e.target.value })}/>
-                <button type="button" title="移除此条备注" aria-label="移除此条备注" onClick={() => update(tags.filter((_, k) => k !== j), true)}>×</button>
-              </div>)}
-              <input className="tag-add" aria-label="输入1688订单或备注" placeholder="输入1688订单或备注"
-                disabled={!/^[1-9]\d*$/.test(p.packageId)}
-                value={inputs[i] || ''} onChange={e => { setError(''); setDone(false); setInputs({ ...inputs, [i]: e.target.value }) }}
-                onBlur={() => add(i)}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.ctrlKey && !e.nativeEvent.isComposing) { e.preventDefault(); add(i) } }}/>
-            </div>
-          </section>
-        })}
+        {row.products.map((_,i)=>renderProduct(i))}
         {!row.products.length && <p className="no-products">暂无商品明细</p>}
       </div>
-      <div className="picker-editor">
-        <textarea ref={pickingRef} rows={3} wrap="soft" onBlur={() => flush()} aria-label="配货员备注" placeholder="配货员备注"
-          title={original && !done ? [original.operator, original.time ? new Date(original.time).toLocaleString('zh-CN') : ''].join(' ') : '配货员备注'} style={{ borderLeftColor: '#' + draft.color }}
-          value={draft.other} onChange={e => edit({ ...draft, other: e.target.value })}/>
-        {error && !saving && <div className="save-row">
-          <button type="button" onClick={reset}>撤销</button>
-          <button type="button" className="save-picking" onClick={() => flush()}>重试保存</button>
-        </div>}
-      </div>
+      {renderPicker(false)}
       </fieldset>
       <div className="operation-columns">
         <div className="order-times" aria-label="操作时间">
@@ -223,18 +234,29 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, prof
             <path d="M3.5 14H14.5" strokeWidth="1.7"/>
           </svg>
         </div>
-        {singleAction && <div className="label-operation">
-          <button type="button" disabled={saving}
+        <div className="label-operation">
+          {singleAction && <button type="button" disabled={saving}
             aria-label={singleLabels[singleAction] + ' ' + (row.orderId || row.number || row.packageId)}
-            onClick={() => onSingle(profileKey(profile), row)}>{singleLabels[singleAction]}</button>
-        </div>}
+            onClick={() => onSingle(profileKey(profile), row)}>{singleLabels[singleAction]}</button>}
         {showOrderActions(row) && <PackageActions row={row} profile={profile} acquire={acquire}
           pending={pending} onShipped={() => onShipped(profileKey(profile), row.packageId)}/>}
+          <button type="button" aria-label={'详情 ' + (row.orderId || row.number || row.packageId)}
+            onClick={()=>setDetails(true)}>详情</button>
+        </div>
       </div>
     </div>
     {(error || draft.issue) && <p role="alert" className="save-error">{error || draft.issue}</p>}
     {row.comments.filter(c => !c.picking || (c.packageId !== row.packageId && !c.content.includes('[参数]'))).map((c,i) =>
       <div key={i} className="other-comment"><b>{c.picking ? '子单配货员备注' : '其他备注'} {c.operator}</b>　{c.content}</div>)}
+    {details && <OrderDetail profile={profile} account={accountName} row={row} acquire={acquire}
+      countries={countryOptions} applied={onContact} product={(i,parent)=><fieldset disabled={!!draft.issue}>{renderProduct(i,false,true)}
+        {parent!=null && (tagsFor(draft,row.products[parent]).length>0 || inputs[parent]) &&
+          <div className="detail-original"><span>主包裹备注</span>{renderProduct(parent,true,true)}</div>}
+      </fieldset>} notesSaving={saving} noteError={error || draft.issue}
+      picker={<fieldset disabled={!!draft.issue}>
+        <ColorPicker value={draft.color} mark={pickingMark(draft,row.products)} disabled={!!draft.issue}
+          choose={color=>edit({...live.current,color},true)}/>{renderPicker(true)}
+      </fieldset>} close={()=>setDetails(false)}/>}
   </article>
 })
 
@@ -532,6 +554,17 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       return next
     })
   }, [])
+  const contactSaved = useCallback((key:string, items:ContactWrite[]) => {
+    const updates = new Map(items.map(item => [item.id, item]))
+    setBatch(old => old && ({ ...old, hits: old.hits.map(hit => {
+      const item = hit.key === key && updates.get(hit.row.id)
+      if (!item || item.number !== hit.row.number) return hit
+      const { contact } = item
+      const countryCode = contact.country
+      const country = countryOptions.find(c => c.code === countryCode)?.label || countryCode
+      return { key, row: { ...hit.row, contact, countryCode, country } }
+    }) }))
+  }, [])
   const pickingSaved = useCallback((key: string, items: PickingWrite[]) => {
     const updates = new Map(items.map(item => [item.packageId, item]))
     setBatch(old => old && ({ ...old, hits: old.hits.map(hit => {
@@ -768,7 +801,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
           {hits.map(({key, row}, i) => {
             const profile = byKey.get(key)
             return profile && <OrderCard key={key + '/' + row.packageId + '/' + i} row={row} profile={profile}
-              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped}
+              profileName={name(profile)} accountName={title(key)} acquire={acquire} pending={pending.current} onSaved={pickingSaved} onShipped={shipped} onContact={contactSaved}
               singleAction={singleActionFor(filters, row)} onSingle={openSingle}
               index={i} selected={selected.has(i)} onSelect={selectOne}/>
           })}
@@ -808,17 +841,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       {batchAction === 'contacts' && <BatchContacts hits={hits.filter((_, i) => selected.has(i))}
         countries={countryOptions} title={title}
         submit={(key, state, items) => usingAccount(key, p => saveContactBatch(p, state, items))}
-        applied={(key, items) => {
-          const updates = new Map(items.map(item => [item.id, item]))
-          setBatch(old => old && ({ ...old, hits: old.hits.map(hit => {
-            const item = hit.key === key && updates.get(hit.row.id)
-            if (!item || item.number !== hit.row.number) return hit
-            const { contact } = item
-            const countryCode = contact.country
-            const country = countryOptions.find(c => c.code === countryCode)?.label || countryCode
-            return { key, row: { ...hit.row, contact, countryCode, country } }
-          }) }))
-        }} close={count => {
+        applied={contactSaved} close={count => {
           setBatchAction(undefined)
           if (count) setBatchNotice('已保存 ' + count + ' 个包裹的收件人信息')
         }}/>}

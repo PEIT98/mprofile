@@ -1145,3 +1145,195 @@ test('picking textarea fits long URLs and newlines, reflows on resize and shrink
       rmSync(folder,{recursive:true,force:true,maxRetries:3})
     }
   })
+
+import { detailContact, detailLines, customsChange } from '../src/lib/orderDetail.ts'
+
+async function detailRequest(data, action='detail', fields={}, code=0) {
+  let result, sent
+  const script=readFileSync('src-tauri/src/dianxiaomi_detail.js','utf8')
+  await vm.runInNewContext(script,{
+    __MPROFILE_QUERY__:{requestId:'xyz',accountKey:'edge:one',packageId:'123456789012345678',action,fields},
+    location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
+    window:{__TAURI__:{event:{emitTo(target,event,payload) {
+      assert.equal(event,'dxm-orders-xyz')
+      assert.equal(target,'main')
+      assert.equal(payload.accountKey,'edge:one')
+      result=payload
+    }}}},
+    fetch:async(url,{method,body,credentials})=>{
+      sent={url,method,body,credentials}
+      return {ok:true,text:async()=>JSON.stringify({code,data}).replace('"id":"123456789012345678"','"id":123456789012345678')}
+    },
+  })
+  return {result,sent}
+}
+
+test('detail checks identity, strips shop credentials and uses the contact route for the active account and state',async()=>{
+  const id='123456789012345678'
+  const address={...Object.fromEntries(Object.keys(contactLabels).map(k=>[k,''])),contactPerson:'Test',country:'GB',detailAddress:'Example'}
+  const data={parentOrder:{id,orderState:'approved',packageNumber:'XM1'},address,buyerEmail:'test@example.org',
+    wishShop:{name:'Example',token:'secret'},apAuth:{key:'secret'}}
+  const {result,sent}=await detailRequest(data)
+  assert.equal(sent.url,'/api/package/detail.json')
+  assert.equal(sent.body.toString(),'packageId='+id+'&history=')
+  assert.equal(sent.credentials,'include')
+  assert.equal(JSON.stringify(result).includes('secret'),false)
+  const d=result.detail
+  assert.equal(d.complete,true)
+  assert.equal(d.address.email,data.buyerEmail)
+  for(const state of ['paid','approved','allocated_has','processed','shipped']){
+    const row={state,packageId:id}
+    const entry=detailContact('edge:one',row,{...d,orderState:state})
+    assert.equal(entry.issue,'')
+    assert.equal(entry.route,['paid','approved'].includes(state)?state:'single')
+    assert.equal(detailContact('edge:one',row,{...d,orderState:state,submitted:true}).route,'single')
+    assert.equal(detailContact('edge:one',{...row,submitted:true},{...d,orderState:state}).route,'single')
+    assert.equal(detailContact('edge:one',row,{...d,orderState:state,voided:true}).route,'single')
+  }
+  assert.ok((await detailRequest({parentOrder:{id:'999'}})).result.error)
+  assert.equal((await detailRequest({...data,address:{...address,hasAsterisk:true}})).result.detail.complete,false)
+})
+
+test('merged detail reserves product ids before SKU matching and retains the mirrored parent note index',async()=>{
+  const p={productSku:'same',quantity:1,price:10}
+  const parent={id:'10',isMerge:1,orderId:'A',productList:[{...p,id:'101'}],subOrderList:[
+    {id:'11',orderId:'A',productList:[{...p,id:'102'}]},
+    {id:'12',orderId:'B',productList:[{...p,id:'103'}]}]}
+  const {rows:[row]}=await runSearch({code:0,data:{page:{list:[parent]}}})
+  const goods=[{id:'103',sku:'same',source:'12'},{id:'102',sku:'same',source:'11'}]
+  const lines=detailLines(row,goods)
+  assert.deepEqual(lines.map(l=>[l.order,l.index,l.mirror,l.good]),[['A',1,0,1],['B',2,undefined,0]])
+  assert.deepEqual(detailLines(row,goods.map(g=>({...g,id:''}))).map(l=>l.good),[1,0])
+  assert.equal(detailLines(row,[...goods,{id:'101',source:'10',sku:'same'}]).length,3)
+  assert.deepEqual(detailLines(row,[{sku:'same',source:'',id:''}]).map(l=>l.good),[-1,-1])
+})
+
+test('customs templates, per-SKU edits and whole-package declarations use distinct request bodies',async()=>{
+  const raw={nameCh:'棉衣',nameEn:"Men's shirt",weight:20,declaredValue:2,isBattery:2,token:'secret'}
+  const {result,sent}=await detailRequest([raw],'templates')
+  assert.equal(sent.method,'GET')
+  assert.equal(sent.url,'/api/package/getDefaultCFList.json')
+  const f=result.templates[0].form
+  const p={sku:'A & B',subSku:'S',displaySku:'D'}
+  for(const all of [false,true]){
+    const {action,fields}=customsChange(f,p,all)
+    const {result,sent}=await detailRequest(null,action,fields)
+    assert.equal(result.saved,true)
+    assert.equal(sent.method,'POST')
+    assert.equal(sent.url,'/api/customsForm/updateCustomForm.json')
+    assert.equal(sent.body.get('orderId'),'123456789012345678')
+    assert.equal(sent.body.get('isAddProduct'),all?'1':'0')
+    assert.equal(sent.body.get('sku'),p.sku)
+    assert.equal(sent.body.get('nameEn'),raw.nameEn)
+    assert.equal(sent.body.has('token'),false)
+    assert.equal(sent.body.has('declaredCurr'),false)
+  }
+  const manual=customsChange({...f,declaredCurr:'2'})
+  const m=await detailRequest(null,manual.action,manual.fields)
+  assert.equal(m.sent.url,'/api/customsForm/updatePackCustomForm.json')
+  assert.equal(m.sent.body.get('declaredCurr'),'2')
+  assert.equal(m.sent.body.has('sku'),false)
+  assert.equal((await detailRequest(null,'manual',manual.fields,1)).result.saved,undefined)
+  const cancel=await detailRequest(null,'cancel')
+  assert.equal(cancel.sent.url,'/api/customsForm/updatePackCfUsed.json')
+  assert.deepEqual([...cancel.sent.body.keys()],['orderId'])
+})
+
+test('detail dialog saves snapshots on blur, keeps errors open and waits on close', async t=>{
+  const {build}=await import('vite')
+  const {resolve,join}=await import('node:path')
+  const source=`
+    import React from 'react'
+    import {createRoot} from 'react-dom/client'
+    import {OrderDetail} from './src/components/OrderDetail'
+    import {contactLabels} from './src/lib/batchContacts'
+    const address=Object.fromEntries(Object.keys(contactLabels).map(k=>[k,'']))
+    Object.assign(address,{contactPerson:'Test',country:'GB',city:'Old',detailAddress:'Road'})
+    const root=createRoot(document.querySelector('main'))
+    const pause=()=>new Promise(r=>setTimeout(r,20))
+    const el=s=>document.querySelector(s)
+    const wait=async(s)=>{for(let i=0;i<60;i++){if(el(s))return el(s);await pause()}throw Error(s)}
+    const edit=(i,text)=>{
+      const field=document.querySelectorAll('.detail-fields input')[i]
+      field.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,text)
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+      field.blur()
+    }
+    const run=async()=>{
+      let state='approved',closed=false,fail=false,active=false,overlap=false
+      const calls=[]
+      window.mockRequest=async(profile,command,args)=>{
+        if(args.action==='detail') return {packageId:'11',detail:{packageNumber:'XM',orderState:state,
+          orderAmount:'12',orderUnit:'USD',address,complete:true,goods:[],commitPlatformStatus:'',progress:[]}}
+        if(active)overlap=true
+        active=true
+        calls.push(args)
+        await pause()
+        active=false
+        if(fail)throw Error('denied')
+        return {results:[{number:'XM',saved:true}]}
+      }
+      const open=async()=>{
+        closed=false
+        root.render(React.createElement(OrderDetail,{key:state,profile:{browser:'edge',id:'test'},
+          row:{number:'XM',packageId:'11',state,products:[]},acquire:async()=>()=>{},countries:[],
+          applied:()=>{},close:()=>{closed=true}}))
+        await pause()
+        await wait('dialog[open] .detail-fields')
+      }
+      const close=async()=>{
+        el('.detail-footer button').click()
+        for(let i=0;i<50&&!closed;i++)await pause()
+        if(!closed||active)throw Error('close')
+      }
+      await open()
+      edit(1,'111')
+      edit(2,'222')
+      el('.detail-tabs button:last-child').click()
+      await close()
+      if(overlap||calls.length!==2||calls[0].orderState!=='approved'||calls[0].items[0].contact.mobile||
+        calls[1].items[0].contact.mobile!=='222')throw Error('snapshots')
+      state='allocated_has'
+      await open()
+      fail=true
+      edit(1,'333')
+      el('.detail-footer button').click()
+      await wait('[role=alert] button')
+      if(closed||calls[2].orderState!=='single')throw Error('single')
+      fail=false
+      el('[role=alert] button').click()
+      await close()
+      if(calls.length!==4)throw Error('retry')
+      document.body.dataset.check='pass'
+    }
+    run().catch(e=>document.body.dataset.check=e.message)
+  `
+  const entry=resolve('detail-test.js').split((await import('node:path')).sep).join('/')
+  const bundle=await build({configFile:false,define:{'process.env.NODE_ENV':JSON.stringify('production')},logLevel:'error',esbuild:{jsx:'automatic'},
+    plugins:[{name:'mock-detail',resolveId(id){if(id===entry)return id},load(id){
+      if(id===entry)return source
+      if(id.replaceAll('\\\\','/').endsWith('/dxm/transport.ts'))return 'export const request=(...args)=>window.mockRequest(...args)'
+    }}],
+    build:{write:false,lib:{entry,formats:['iife'],name:'DialogTest'},minify:'esbuild'}})
+  const code=(Array.isArray(bundle)?bundle[0]:bundle).output[0].code
+  assert.ok(code.includes('window.mockRequest'))
+  if(process.platform!=='win32')return t.skip('Windows browser only')
+  const {existsSync,mkdtempSync,writeFileSync,rmSync}=await import('node:fs')
+  const {tmpdir}=await import('node:os')
+  const {pathToFileURL}=await import('node:url')
+  const {execFileSync}=await import('node:child_process')
+  const browser=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean)
+    .flatMap(dir=>['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe'].map(bin=>join(dir,bin)))
+    .find(file=>existsSync(file))
+  const dir=mkdtempSync(join(tmpdir(),'mprofile-detail-'))
+  try {
+    const file=join(dir,'detail.html')
+    writeFileSync(join(dir,'app.js'),code)
+    writeFileSync(file,'<!doctype html><meta charset="utf-8"><body><main></main><script src="app.js"></script>')
+    const html=execFileSync(browser,['--headless','--no-first-run','--no-default-browser-check','--disable-background-networking',
+      '--user-data-dir='+join(dir,'profile'),'--virtual-time-budget=6000','--dump-dom',pathToFileURL(file).href],
+      {encoding:'utf8',timeout:25000,stdio:['ignore','pipe','pipe']})
+    assert.equal(html.match(/data-check="([^"]+)"/)?.[1],'pass',html.slice(0,1200))
+  }finally{rmSync(dir,{recursive:true,force:true,maxRetries:3})}
+})

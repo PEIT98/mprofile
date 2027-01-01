@@ -62,6 +62,7 @@ pub fn run() {
             label::label_printer_paper,
             label::print_dianxiaomi_label,
             dianxiaomi::search_dianxiaomi_orders,
+            dianxiaomi::dianxiaomi_package_detail,
             dianxiaomi::save_dianxiaomi_picking,
             dianxiaomi::batch_dianxiaomi_picking,
             dianxiaomi::batch_dianxiaomi_contacts,

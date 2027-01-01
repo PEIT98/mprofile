@@ -538,3 +538,24 @@ pub fn verify_window_lifecycle(app: &AppHandle) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[tauri::command]
+pub async fn dianxiaomi_package_detail(
+    window: WebviewWindow, app: AppHandle, browser: String, profile_id: String,
+    request_id: String, package_id: String, action: String,
+    fields: std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+    if window.label() != "main" { return Err("仅允许从主窗口操作订单".into()); }
+    let (key, label) = identity(&browser, &profile_id)?;
+    if request_id.len() != 36 || !request_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        || package_id.is_empty() || package_id.len() > 32 || package_id.starts_with('0')
+        || !package_id.bytes().all(|b| b.is_ascii_digit())
+        || !matches!(action.as_str(), "detail" | "templates" | "product" | "manual" | "cancel")
+        || fields.len() > 32 || fields.iter().any(|(k,v)| k.len() > 32 || v.len() > 4096)
+    { return Err("包裹编号或报关参数无效".into()); }
+    let data = serde_json::json!({
+        "accountKey": key, "requestId": request_id, "packageId": package_id,
+        "action": action, "fields": fields,
+    });
+    run_order_action(&app, &label, include_str!("dianxiaomi_detail.js"), data)
+}

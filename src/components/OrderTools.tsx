@@ -92,7 +92,7 @@ export function ColorPicker({ value, choose, mark, disabled }: {
 export function ProductImage({ src, original }: { src: string; original: string }) {
   const [failed, setFailed] = useState(false)
   const [fullFailed, setFullFailed] = useState(false)
-  const [preview, setPreview] = useState<{ left: number; top: number; size: number }>()
+  const [preview, setPreview] = useState<{ left: number; top: number; size: number; host: HTMLElement }>()
   const full = !fullFailed && /^https:\/\//i.test(original) ? original : src
   function show(target: HTMLElement) {
     if (!/^https:\/\//i.test(full)) return
@@ -103,7 +103,7 @@ export function ProductImage({ src, original }: { src: string; original: string 
     if (size < 60) return
     const left = leftSpace > rightSpace ? rect.left - size - 10 : rect.right + 10
     const top = Math.max(8, Math.min(window.innerHeight - size - 8, rect.top + rect.height / 2 - size / 2))
-    setPreview({ left, top, size })
+    setPreview({ left, top, size, host: target.closest('dialog') || document.body })
   }
   useEffect(() => {
     if (!preview) return
@@ -128,6 +128,6 @@ export function ProductImage({ src, original }: { src: string; original: string 
         if (full !== src) setFullFailed(true)
         else setPreview(undefined)
       }}/>
-    </div>, document.body)}
+    </div>, preview.host)}
   </div>
 }

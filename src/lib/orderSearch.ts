@@ -34,7 +34,7 @@ export function orderStateLabel({ state, voided }: Pick<Row, 'state' | 'voided'>
 export type Product = {
   original: string; child: boolean; subNumber: string
   packageId: string; orderId: string; index: number
-  name: string; sku: string; image: string; price: string; unit: string; quantity: string; attrs: string[]
+  productRowId?: string; name: string; sku: string; image: string; price: string; unit: string; quantity: string; attrs: string[]
 }
 export type Remark = {
   packageId: string
@@ -47,7 +47,7 @@ export type Row = {
   countryCode: string; shopId: string
   orderAmount: string; orderUnit: string
   submitted: boolean; authId: string
-  childCount: number; times: { label: string; time: string }[]
+  merged?: boolean; childCount: number; times: { label: string; time: string }[]
   packageId: string; hasParent: boolean; state: string; voided: boolean; removed: boolean; country: string; shipping: string; tracking: string
   shop: string; orderId: string; number: string; products: Product[]; comments: Remark[]
 }
