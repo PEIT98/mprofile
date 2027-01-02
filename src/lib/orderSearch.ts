@@ -41,7 +41,7 @@ export type Remark = {
   content: string; color: string; operator: string; time: number; picking: boolean; orderId: string
 }
 export type Row = {
-  contact?: Contact; contactState?: string; commitStatus?: string
+  postal?:string; contact?: Contact; contactState?: string; commitStatus?: string
   id: string; shipped_time: number; refunded_time: number
   order_create_time: number; order_pay_time: number; order_timeout_time: number
   countryCode: string; shopId: string

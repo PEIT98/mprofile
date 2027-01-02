@@ -69,6 +69,10 @@ jobs:
       - if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
+      - name: Verify 1688 offer reference parsing
+        if: ${{ contains(github.event.head_commit.message || '', '[offer]') }}
+        working-directory: src-tauri
+        run: cargo test --release --locked --lib buyer::offer_tests
       - name: Verify Vika attachment transport
         if: ${{ contains(github.event.head_commit.message || '', '[vika]') }}
         working-directory: src-tauri
@@ -209,7 +213,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "运费管理与报价计算并列显示。手动建表复用报价计算的国家搜索列表。维格表密钥验证后保存，自动匹配空间站，常用同步操作一步直达。"
+          $notes = "产品来源支持通过共享 1688 环境查询参考价与重量。带入订单国家、邮编，使用本地运费表、汇率和利润率试算，报价仅供查看和复制。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

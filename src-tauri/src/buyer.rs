@@ -212,3 +212,139 @@ pub fn verify(app:&AppHandle)->Result<(),String>{
     if all.iter().filter(|c|c.name()=="keep").count()!=2 {return Err("unrelated cookie changed".into());}
     Ok(())
 }
+
+// Read-only offer lookup for the selected procurement environment. Never return
+// the session, signed URLs or unfiltered MTOP responses to the main webview.
+const SKU_API: &str = "https://h5api.m.1688.com/h5/mtop.1688.wosc.queryofferskuselectormodel/1.0/";
+const PRICE_API: &str = "https://h5api.m.1688.com/h5/mtop.1688.mmga.offerdetail.service/1.0/";
+
+fn offer_session(app:AppHandle,browser:String,profile:String)->Result<(String,String),String>{
+    let _lock=OPERATIONS.try_lock().map_err(|_|"1688 正在检查登录，请稍后再试")?;
+    let (_,host)=crate::dianxiaomi::identity(&browser,&profile)?;
+    let dir=app.path().app_local_data_dir().map_err(|_|"无法访问配置目录")?.join("dianxiaomi").join(&host);
+    let temp;
+    let view=if let Some(active)=app.get_webview_window(&format!("buyer-{host}")).or_else(||app.get_webview_window(&host)){
+        active
+    }else{
+        temp=blank(&app,dir)?;
+        temp.0.clone()
+    };
+    let list=view.cookies_for_url(Url::parse("https://h5api.m.1688.com/h5/").unwrap()).map_err(|_|"请先在设置登录 1688")?;
+    let token=list.iter().find(|c|c.name()=="_m_h5_tk").and_then(|c|c.value().split('_').next())
+        .filter(|v|!v.is_empty()).ok_or("请先在设置中打开 1688 并检查登录")?.to_string();
+    let header=list.iter().map(|c|format!("{}={}",c.name(),c.value())).collect::<Vec<_>>().join("; ");
+    Ok((token,header))
+}
+
+async fn offer_request(client:&reqwest::Client,session:&(String,String),id:&str,sku:bool)->Result<serde_json::Value,String>{
+    let (endpoint,jsv,data)=if sku{
+        (SKU_API,"2.7.2",serde_json::json!({"offerId":id,"useCase":"1688detail","bizScene":"pcod",
+            "urlParam":"actionType=dxOrder&sk=consign"}).to_string())
+    }else{
+        (PRICE_API,"2.7.4",serde_json::json!({"mmgaRequest":{"serviceName":"compareOfferSelectListService",
+            "offerId":id.parse::<u64>().map_err(|_|"商品编号无效")?,"queryType":"similar","querySource":"PC","needSort":true}}).to_string())
+    };
+    let time=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis().to_string();
+    let signature=format!("{:x}",md5::compute(format!("{}&{time}&12574478&{data}",session.0)));
+    let call=if sku{client.post(endpoint).form(&[("data",data.as_str())])}
+        else{client.get(endpoint).query(&[("data",data.as_str())])};
+    let response=call.query(&[("appKey","12574478"),("t",time.as_str()),("sign",signature.as_str()),("jsv",jsv)])
+        .header("Cookie",session.1.as_str()).header("Origin","https://detail.1688.com")
+        .header("Referer","https://detail.1688.com/").send().await.map_err(|_|"1688 请求超时或网络异常")?;
+    if !response.status().is_success(){return Err(format!("1688 请求失败（HTTP {}）",response.status().as_u16()));}
+    let body=response.json::<serde_json::Value>().await.map_err(|_|"请打开 1688 检查登录或验证提示")?;
+    let ret=body["ret"].to_string();
+    if !body["ret"].as_array().is_some_and(|v|v.iter().any(|r|r.as_str().is_some_and(|s|s.starts_with("SUCCESS")))){
+        if ["TOKEN","SESSION","LOGIN","VALIDATE","USER_VALIDATE","RGV587","ACCESS_DENIED"].iter().any(|s|ret.contains(*s)){
+            return Err("请打开 1688 完成登录或验证，再重试".into())
+        }
+        return Err("1688 暂未返回商品信息，请核对链接".into())
+    }
+    Ok(body["data"].clone())
+}
+
+#[tauri::command]
+pub async fn buyer_offer(window:WebviewWindow,app:AppHandle,browser:String,profile_id:String,offer_id:String)
+    ->Result<serde_json::Value,String>{
+    if window.label()!="main"||offer_id.len()>18||offer_id.starts_with('0')||offer_id.is_empty()||
+        !offer_id.bytes().all(|c|c.is_ascii_digit()){return Err("1688 商品编号无效".into())}
+    let worker=tauri::async_runtime::spawn_blocking(move||offer_session(app,browser,profile_id));
+    let session=tokio::time::timeout(Duration::from_secs(8),worker).await.map_err(|_|"1688 登录检查超时")?
+        .map_err(|_|"1688 登录检查被中断")??;
+    let client=reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12)).build().map_err(|_|"无法建立 1688 连接")?;
+    let mut result=serde_json::json!({"id":offer_id,"prices":[],"weights":[],"shipping":null});
+    let mut error=String::new();
+    if let Some(sku)=match offer_request(&client,&session,&offer_id,true).await{
+        Ok(v)=>Some(v),Err(e) if e.contains("验证")=>return Err(e),Err(e)=>{error=e;None}
+    }{
+        extract_offer(&sku,&offer_id,&mut result)?;
+    }
+    if result["prices"].as_array().is_some_and(Vec::is_empty){
+        match offer_request(&client,&session,&offer_id,false).await{
+            Ok(data)=>{
+                let offer=&data["currentOffer"];
+                let returned=offer["offerId"].as_str().map(str::to_owned).or_else(||offer["offerId"].as_u64().map(|v|v.to_string()))
+                    .or_else(||offer["offerUrl"].as_str()?.split("/offer/").nth(1)?.split('.').next().map(str::to_owned));
+                if returned.as_ref().is_some_and(|s|s!=&offer_id){return Err("备用报价商品不一致".into())}
+                let text=offer["priceText"].as_str().unwrap_or("");
+                let mut prices=text.split(|c:char|!c.is_ascii_digit()&&c!='.').filter_map(|s|s.parse::<f64>().ok())
+                    .filter(|p|p.is_finite()&&*p>=0.).collect::<Vec<_>>();
+                if prices.is_empty(){prices.extend(amount(&offer["price"]))}
+                result["prices"]=serde_json::json!(prices);
+                result["fallback"]=true.into();
+            }
+            Err(e)=>error=e
+        }
+    }
+    if result["prices"].as_array().is_some_and(Vec::is_empty)&&result["weights"].as_array().is_some_and(Vec::is_empty){
+        return Err(if error.is_empty(){"未获取价格和重量，请打开 1688 核对商品".into()}else{error})
+    }
+    Ok(result)
+}
+
+fn amount(v:&serde_json::Value)->Option<f64>{
+    v.as_f64().or_else(||v.as_str()?.trim().parse().ok()).filter(|n|n.is_finite()&&*n>=0.)
+}
+fn extract_offer(data:&serde_json::Value,id:&str,out:&mut serde_json::Value)->Result<(),String>{
+    let model=&data["skuSelectorBizModel"];
+    let selector=&model["skuSelectorModel"];
+    for v in [&model["offerId"],&selector["offerId"],&selector["tradeModel"]["offerId"]]{
+        if !v.is_null()&&v.as_str().unwrap_or("")!=id&&v.as_u64().map(|n|n.to_string()).as_deref()!=Some(id){
+            return Err("1688 返回的商品与来源不一致".into())
+        }
+    }
+    let values=|v:&serde_json::Value|match v{
+        serde_json::Value::Array(a)=>a.clone(),
+        serde_json::Value::Object(m)=>m.values().cloned().collect(),
+        _=>Vec::new()
+    };
+    let prices=values(&selector["tradeModel"]["skuMap"]).iter().filter_map(|s|amount(&s["price"])).collect::<Vec<_>>();
+    let mut weights=Vec::new();
+    for freight in [&selector["freightInfo"],&model["extraInfo"]["freightInfo"]]{
+        if out["shipping"].is_null(){out["shipping"]=serde_json::json!(amount(&freight["totalCost"]));}
+        weights.extend(values(&freight["skuWeight"]).iter().filter_map(amount).filter(|w|*w>0.));
+        weights.extend(amount(&freight["unitWeight"]).filter(|w|*w>0.));
+    }
+    out["prices"]=serde_json::json!(prices);
+    out["weights"]=serde_json::json!(weights);
+    Ok(())
+}
+
+#[cfg(test)]
+mod offer_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn extract_only_numbers_and_verify_id(){
+        let data=json!({"skuSelectorBizModel":{"offerId":"123",
+            "skuSelectorModel":{"tradeModel":{"skuMap":[{"price":"45.3"},{"price":62},{"price":null}]},
+                "freightInfo":{"totalCost":"0","skuWeight":{"a":"0.6","b":0.68}}},
+            "extraInfo":{"freightInfo":{"unitWeight":"0.45","totalCost":9}}
+        }});
+        let mut out=json!({});
+        extract_offer(&data,"123",&mut out).unwrap();
+        assert_eq!(out,json!({"weights":[0.6,0.68,0.45],"prices":[45.3,62.0],"shipping":0.0}));
+        assert!(extract_offer(&data,"321",&mut out).is_err());
+    }
+}

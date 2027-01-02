@@ -5,6 +5,8 @@ import type {ProfileWithStatus} from '../types/profile'
 import type {Organization} from '../lib/organization'
 import {profileKey} from '../lib/profileOrder'
 
+import type {OfferData} from '../lib/sourceQuote'
+export const BuyerOffer=createContext<(id:string)=>Promise<OfferData>>(async()=>{throw Error('请先在设置中选择 1688 共享环境')})
 const storage='mprofile.buyer.v1'
 type Options={host:string; auto:boolean; recover:boolean}
 type Report={state:'unchecked'|'online'|'offline'|'unknown'|'cleared';count:number;found:number;missing:string[]}
@@ -74,5 +76,15 @@ export function useBuyer(profiles:ProfileWithStatus[],org:Organization){
     }).then(fn=>{if(disposed)fn();else cancel=fn}).catch(()=>{})
     return ()=>{disposed=true;cancel?.();clearTimeout(start);clearTimeout(delayed);clearInterval(timer)}
   },[key,options.auto])
-  return {choices,host,key,options,configure,act,open:(link:string)=>run('open',link),busy,error,last:last?.key===key?last:undefined}
+  async function offer(offerId:string){
+    if(!host||key!==current.current)throw Error('请先在设置中选择 1688 共享环境')
+    if(lock.current)throw Error('正在处理 1688，请稍后再试')
+    lock.current=true
+    try{
+      const result=await invoke<OfferData>('buyer_offer',{browser:host.browser,profileId:host.id,offerId})
+      if(current.current!==key)throw Error('采购环境已切换，请重新获取')
+      return result
+    }finally{lock.current=false}
+  }
+  return {offer,choices,host,key,options,configure,act,open:(link:string)=>run('open',link),busy,error,last:last?.key===key?last:undefined}
 }

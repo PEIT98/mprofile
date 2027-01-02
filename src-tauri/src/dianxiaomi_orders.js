@@ -124,6 +124,8 @@
     else if (group === 'voided' || group === 'risk_control' || group === 'refound') state = group;
     const authId = [row.authIdStr, row.authId].map(str).find(id => /^[1-9]\d*$/.test(id)) || '';
     return { childCount: children.size, times, submitted: times.some(t => t.label === '提交'),
+      postal: row.dxmPackageAddr && (row.dxmPackageAddr.id == null || idOf(row.dxmPackageAddr) === packageId)
+        ? str(row.dxmPackageAddr.zip) : '',
       contact: contactOf(row, packageId), contactState: str(row.orderState),
       commitStatus: str(row.commitPlatformStatus).trim().toLowerCase(),
       isPrintMd: row.isPrintMd === true || String(row.isPrintMd) === '1' || row.isPrintMd === 'true',

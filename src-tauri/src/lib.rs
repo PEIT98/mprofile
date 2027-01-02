@@ -66,6 +66,7 @@ pub fn run() {
             label::label_printer_paper,
             label::print_dianxiaomi_label,
             buyer::buyer_session,
+            buyer::buyer_offer,
             dianxiaomi::product_source,
             dianxiaomi::search_dianxiaomi_orders,
             dianxiaomi::dianxiaomi_package_detail,

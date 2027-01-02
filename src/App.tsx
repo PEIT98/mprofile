@@ -1,5 +1,5 @@
 import {FreightTabs} from './components/FreightTabs'
-import {BuyerLink,useBuyer} from './hooks/useBuyer'
+import {BuyerLink,BuyerOffer,useBuyer} from './hooks/useBuyer'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Freight } from './components/Freight'
@@ -246,7 +246,7 @@ function App() {
 
       <div hidden={!freightOpen}>{ordersOpen && <Freight visible={freightOpen} calculator={currentPage==='calculator'}/>}</div>
       <div hidden={currentPage !== 'orders'}>
-        <BuyerLink.Provider value={buyer.open}><Orders active={currentPage === 'orders'} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/></BuyerLink.Provider>
+        <BuyerOffer.Provider value={buyer.offer}><BuyerLink.Provider value={buyer.open}><Orders active={currentPage === 'orders'} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/></BuyerLink.Provider></BuyerOffer.Provider>
       </div>
       {currentPage === 'home' && <main className="profile-area space-y-3">
         <div className="profile-title">

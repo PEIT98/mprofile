@@ -670,3 +670,37 @@ test('manual: zones, first and subsequent weights, validation and duplicate rows
   for(const bad of [{area:'1区'},{increment:'0'},{country:'unknown'},{price:'-1'},{fee:''},{from:'2200'},{from:'3.5'}])
     assert.throws(()=>buildManual({...form,rows:[form.rows[0],{...form.rows[1],...bad}]},[]))
 })
+
+import {offerId,reference,inputs,orderCountry} from '../src/lib/sourceQuote.ts'
+test('source: 1688 reference, zero freight, incomplete results and distinct SKU ranges',()=>{
+  assert.equal(offerId('https://detail.1688.com/offer/112233.html?sku=x'),'112233')
+  for(const link of ['23.4','https://example.com/offer/112233.html','https://detail.1688.com.evil.example/offer/1.html'])
+    assert.equal(offerId(link),'')
+  const value={id:'112233',prices:[31,62],weights:[0.48,0.68],shipping:0}
+  assert.throws(()=>reference(value,'33'))
+  const item=reference(value,'112233')
+  assert.equal(item.purchase,'62.00')
+  assert.equal(item.weight,0.68)
+  assert.equal(item.multiple,true)
+  assert.equal(reference({...value,shipping:3.25},value.id).purchase,'65.25')
+  assert.equal(reference({...value,prices:[],shipping:null},value.id).purchase,'')
+  assert.equal(orderCountry('AU'),'澳大利亚')
+  assert.equal(inputs('0.68','62.00','7.2','20').grams,680)
+  assert.equal(inputs('0.68','','','').purchase,undefined)
+})
+test('source: Australian and Argentinian postcodes filter only zoned rates; no remote fee elsewhere',()=>{
+  for(const [code,postcode,key] of [['AU','0800',800],['AR','C1001ABC',1001]]){
+    const form=draft('云途')
+    form.name='测试专线'
+    form.rows=['1区','2区',''].map(area=>({...newEntry(false),country:code,area,to:'2000',price:'100',fee:'10'}))
+    const c=buildManual(form,[])
+    const map='0'.repeat(10000).split('')
+    map[key]='2'
+    const channels=attachZones([c],[{code,keys:[form.name],zones:2,map:map.join('')}])
+    const v=inputs('0.68','62','7','20')
+    const match=postal=>compare(channels,code,'',v.grams,v.purchase,{postal,zone:''}).results
+    assert.deepEqual(match(postcode).map(m=>m.r.area).sort(),['','2区'])
+    assert.deepEqual(match('9999').map(m=>m.r.area),[''])
+    assert.equal(pricing(match(postcode)[0].total,v.fx,v.pct).selling,24)
+  }
+})

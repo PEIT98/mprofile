@@ -156,7 +156,7 @@ const OrderCard = memo(function OrderCard({ row, profile, acquire, pending, sour
         {!inDialog && row.childCount > 0 && <b className="source-order" title={p.subNumber}>
           {p.child ? <>子单 <CopyNumber label="子订单号" value={p.orderId}/></> : '主单'}{p.child && p.subNumber && <> · <CopyNumber label="子包裹号" value={p.subNumber}/></>}
         </b>}
-        <ProductSource key={(p.productRowId || i)+'/'+p.packageId} owner={sourceOwner} item={p} profile={profile} acquire={acquire} pending={pending}>
+        <ProductSource key={(p.productRowId || i)+'/'+p.packageId} owner={sourceOwner} order={row} item={p} profile={profile} acquire={acquire} pending={pending}>
           <b>{p.price ? [p.unit, p.price].filter(Boolean).join(' ') : '—'}</b>
           {p.quantity && <em>× {p.quantity}</em>}
           {p.sku && <small>SKU {p.sku}</small>}

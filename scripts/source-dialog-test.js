@@ -1,3 +1,4 @@
+import {BuyerOffer} from '../src/hooks/useBuyer'
 import React from 'react'
 import {ProductSource} from '../src/components/ProductSource'
 import {EnvironmentSettings} from '../src/components/EnvironmentSettings'
@@ -15,15 +16,16 @@ export async function testSources(root,wait,pause){
   if(selected!=='edge:s2')throw Error('wrong account toggle')
   const pending=new Set()
   const calls=[]
-  let raw='{"price":"3","weight":"40"}|https://example.com/'
+  let raw='{"price":"3","weight":"40"}|https://example.com/|https://detail.1688.com/offer/123.html|23.4'
   window.mockRequest=async(profile,cmd,{source})=>{
     if(profile.id!=='s1'||cmd!=='product_source'||source.orderProductId!=='81'||source.owner!=='11'||source.platform!=='shopify')throw Error('source context')
     calls.push(source)
     if(source.change)raw=source.change.sourceUrl
     return {id:'91',orderProductId:'81',saved:!!source.change,raw}
   }
-  root.render(React.createElement(ProductSource,{profile:profiles[0],owner:'11',pending,acquire:async()=>()=>{},
-    item:{name:'Product',sku:'test',productRowId:'81',platform:'shopify'}}))
+  root.render(React.createElement(BuyerOffer.Provider,{value:async id=>({id,prices:[10,15],shipping:2,weights:[0.6,0.68]})},
+    React.createElement(ProductSource,{order:{countryCode:'AU',postal:'0800'},profile:profiles[0],owner:'11',pending,acquire:async()=>()=>{},
+    item:{name:'Product',sku:'test',productRowId:'81',platform:'shopify'}})))
   const button=await wait('.source-button')
   if(calls.length)throw Error('eager source reads')
   Object.assign(button.style,{position:'fixed',top:'16px',right:'30px',width:'62px'})
@@ -46,13 +48,20 @@ export async function testSources(root,wait,pause){
   edit.click()
   const price=await wait('.source-editor[open] .source-meta input')
   if(price.value!=='3')throw Error('incorrect source')
+  if(!document.querySelector('.sq-order').textContent.includes('0800'))throw Error('source postcode')
+  ;(await wait('.sq-query')).click()
+  ;(await wait('.sq-ref button')).click()
+  await pause()
+  const amounts=document.querySelectorAll('.sq-fields input')
+  if(amounts[0].value!=='澳大利亚'||amounts[1].value!=='0800'||amounts[2].value!=='0.68'||amounts[3].value!=='17.00')throw Error('source quote input')
+  if(price.value!=='3'||calls.length!==1||pending.size)throw Error('quote wrote source')
   price.focus()
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(price,'8')
   price.dispatchEvent(new Event('input',{bubbles:true}))
   await pause()
   price.blur()
   await pause()
-  if(!raw.includes('"price":"8"')||pending.size||calls.length!==2)throw Error('source save')
+  if(!raw.endsWith('|23.4')||!raw.includes('"price":"8"')||pending.size||calls.length!==2)throw Error('source save')
   ;(await wait('.source-editor footer .primary-button')).click()
   await pause()
   if(document.querySelector('.source-editor[open]'))throw Error('source close')
