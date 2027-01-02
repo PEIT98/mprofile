@@ -698,7 +698,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
         {key === 'ship_failed' && <h3>已交运</h3>}
         {key === 'risk_control' && <h3>其他</h3>}
         <button aria-pressed={!searching && filters.state === key} disabled={!enabled.length || busy}
-          onClick={() => group(key)} title={field ? '已启用账号的分组总数，不受店铺和日期筛选影响' : '最近 90 天'}>
+          onClick={() => group(key)} title={field ? '已启用账号的分组总数，不受店铺和日期筛选影响' : '不限时间'}>
           {label}{field && <span>{count(field)}</span>}
         </button>
       </div>)}

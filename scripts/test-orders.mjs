@@ -267,13 +267,29 @@ import { dateRange, defaults, mergePage, groupFilters, compareRows, locatePage }
 test('desk list forwards group, country, sort, shop and inclusive date boundaries', async () => {
   const today = new Date(2026, 11, 28)
   const dates = { startTime: '2026-09-30', endTime: '2026-12-28' }
-  assert.deepEqual(dateRange('-1', today), dates)
+  assert.deepEqual(dateRange('-1', today), { startTime: '', endTime: '' })
   assert.deepEqual(dateRange('shipped', today), dates)
   assert.deepEqual(dateRange('paid', today), { startTime: '', endTime: '' })
   const filters = { ...defaults, ...dates, state:'shipped', country:'CA', shopId:'111', ascending:true, orderField:'order_timeout_time' }
   const result = await runSearch({ code: 0, data: {page:{list:[{id: '100', orderTimeoutTime:12345}]}} }, { filters, content:'' },
     { ...dates, country:'CA', state:'shipped', commitPlatform:'success', shopId:'111', isSearch:'1', orderField:'order_timeout_time', orderId:'', authId:'-1' })
   assert.equal(result.rows[0].order_timeout_time, 12345)
+})
+
+test('all orders clears the shipping window and never sends date parameters', async () => {
+  const shipped = { ...defaults, ...groupFilters('shipped'), shopId: '111', country: 'CA' }
+  const all = { ...shipped, ...groupFilters('-1') }
+  assert.equal(all.startTime, '')
+  assert.equal(all.endTime, '')
+  const page = { code: 0, data: { page: { list: [{ id: '123' }] } } }
+  for (const pageNo of [1, 2]) {
+    const result = await runSearch(page, { filters: all, content: '', pageNo },
+      { pageNo: String(pageNo), startTime: null, endTime: null, state: '', shopId: '111', country: 'CA' })
+    assert.equal(result.rows.length, 1)
+  }
+  const search = await runSearch(page, { filters: { ...all, mode: 'search' } },
+    { pageSize: '100', shopId: '111', startTime: null, endTime: null })
+  assert.equal(search.rows.length, 1)
 })
 
 test('desk merges three independent cursors across pages and retains each account', async () => {

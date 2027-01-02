@@ -33,7 +33,7 @@ export const defaults: Filters = {
   startTime: '', endTime: '',
 }
 export function dateRange(state: State, today = new Date()) {
-  if (state !== '-1' && state !== 'shipped') return { startTime: '', endTime: '' }
+  if (state !== 'shipped') return { startTime: '', endTime: '' }
   const end = new Date(Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()))
   const start = new Date(end.getTime() - 89 * 86400000)
   return { startTime: start.toISOString().slice(0, 10), endTime: end.toISOString().slice(0, 10) }
