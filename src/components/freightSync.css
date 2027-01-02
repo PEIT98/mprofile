@@ -17,3 +17,7 @@
   .fr-sync fieldset label { grid-template-columns:80px minmax(120px,1fr); }
   .fr-sync fieldset label>:last-child { grid-column:2; justify-self:start; }
 }
+.fr-sync-names { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+.fr-sync-names span { padding:4px 8px; background:var(--surface-2, #edf3fb); color:var(--blue); border-radius:5px; overflow-wrap:anywhere; }
+.fr-sync details { margin:10px 0; }
+.fr-sync summary { cursor:pointer; color:var(--blue); }

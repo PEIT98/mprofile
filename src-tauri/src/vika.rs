@@ -71,7 +71,7 @@ pub async fn vika_request(
     window: tauri::WebviewWindow, action: String, id: String, payload: Value,
 ) -> Result<Value, String> {
     if window.label() != "main" { return Err("仅限主窗口使用".into()); }
-    if action != "spaces" && !valid(&id, if action == "create" { "spc" } else { "dst" }) {
+    if action != "spaces" && !valid(&id, if matches!(action.as_str(), "create" | "nodes") { "spc" } else { "dst" }) {
         return Err("请检查空间站或维格表 ID".into());
     }
     let secret = vault::read()?.ok_or("请先保存维格表 API Token")?;
@@ -82,6 +82,7 @@ pub async fn vika_request(
     let sheet = format!("{root}/datasheets/{id}");
     let records = format!("{sheet}/records");
     let request = match action.as_str() {
+        "nodes" => client.get(format!("{root}/spaces/{id}/nodes")),
         "spaces" => client.get(format!("{root}/spaces")),
         "addField" => {
             let space = payload["space"].as_str().unwrap_or("");
@@ -118,7 +119,7 @@ pub async fn vika_request(
         return Ok(result["data"].clone());
     }
     let step = match action.as_str() {
-        "spaces" => "获取空间站", "create" => "新建专用表", "fields" => "读取列",
+        "spaces" => "获取空间站", "nodes" => "查找报价表", "create" => "新建专用表", "fields" => "读取列",
         "addField" => "添加列", "list" => "读取记录", "add" => "写入记录",
         "update" => "更新记录", "remove" => "清理旧记录", _ => "请求",
     };

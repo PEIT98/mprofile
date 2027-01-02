@@ -1,11 +1,12 @@
 import {useEffect,useRef,useState} from 'react'
 import {invoke,isTauri} from '@tauri-apps/api/core'
 import {initializeEmpty,sheetId,listSpaces,type Space,createSheet,decode,head,publish,readSheet,revision,summary,verifySheet,type RequestVika,type Snapshot} from '../lib/freight/vika'
+import {connectGroup,defaultPrefix,publishGroup,readGroup,tableNames,type Group} from '../lib/freight/vikaGroup'
 import {replaceLocal,type Saved} from '../lib/freight/storage'
 import './freightSync.css'
 
 const key='mprofile.vika.freight.v1'
-const initial={sheet:'',auto:false,version:'',time:'',local:''}
+const initial={group:null as Group|null,sheet:'',auto:false,version:'',time:'',local:''}
 function config(){
   try{return {...initial,...JSON.parse(localStorage.getItem(key)||'{}')} as typeof initial}
   catch{return initial}
@@ -39,7 +40,8 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
   const [open,setOpen]=useState(false)
   const [edit,setEdit]=useState(!options.sheet)
   const [sheet,setSheet]=useState(options.sheet)
-  const [space,setSpace]=useState('')
+  const [space,setSpace]=useState(options.group?.space||'')
+  const [prefix,setPrefix]=useState(options.group?.prefix||defaultPrefix)
   const [spaces,setSpaces]=useState<Space[]>([])
   const [token,setToken]=useState('')
   const [exists,setExists]=useState(false)
@@ -76,6 +78,19 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     setProgress(selected?'已选择空间站「'+found.find(s=>s.id===selected)?.name+'」':'请选择要使用的空间站')
     return selected
   }
+  async function bindGroup(){
+    if(space.trim())await saveToken()
+    const selected=space.trim()||await detect()
+    if(!selected)return
+    const group=await connectGroup(api,selected,prefix,t=>confirm(t),setProgress)
+    if(!group){setProgress('已取消建表');return}
+    const same=options.group?.ids.join()===group.ids.join()
+    remember({...(same?options:initial),sheet:group.ids[0],group})
+    setPrefix(group.prefix)
+    setSheet('')
+    setEdit(false)
+    setProgress('已连接目录和五张明细表。首次发布请用有报价的电脑上传，其他电脑点「同步到本地」。')
+  }
   async function bind(mode:'connect'|'create'|'init'){
     let id=sheetId(sheet)
     if(mode!=='create'&&!id)throw Error('请粘贴维格表链接或 dst 开头的表 ID')
@@ -94,23 +109,24 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     }
     setSheet(id)
     const editable=await verifySheet(api(id))
-    remember({...(options.sheet===id?options:initial),sheet:id})
+    remember({...(options.sheet===id?options:initial),sheet:id,group:null})
     setEdit(false)
     setProgress(!editable?'已连接旧版表，仅支持下载。请创建新版专用表以便在线改价。':mode==='connect'?'已连接专用表':'专用表已就绪，请点击「上传并替换云端」')
   }
   async function disconnect(){
     if(!confirm('移除本机保存的维格表 Token 和连接设置？云端和本地报价都会保留。')){setProgress('');return}
     await credential('')
-    setExists(false);setSheet('');setToken('');setSpace('');setSpaces([]);remember(initial);setEdit(true);setProgress('已断开连接')
+    setExists(false);setSheet('');setToken('');setSpace('');setPrefix(defaultPrefix);setSpaces([]);remember(initial);setEdit(true);setProgress('已断开连接')
   }
   async function upload(){
-    const result=await publish(api(options.sheet),data,text=>confirm('维格表 '+options.sheet+'\n'+text),setProgress)
+    const result=options.group?await publishGroup(api,options.group,data,t=>confirm(t),setProgress):
+      await publish(api(options.sheet),data,text=>confirm('维格表 '+options.sheet+'\n'+text),setProgress)
     if(!result){setProgress('已取消上传');return}
     remember({...options,version:result.revision,time:result.fields.发布时间,local:await fingerprint(data)})
     setProgress('已用本地数据替换云端 · '+summary(data))
   }
   async function download(auto=false){
-    const rows=await readSheet(api(options.sheet))
+    const rows=options.group?await readGroup(api,options.group,setProgress):await readSheet(api(options.sheet))
     const info=head(rows)?.fields
     if(!info?.发布版本)throw Error('专用表尚未发布报价')
     const online=await revision(rows)
@@ -141,7 +157,7 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     {(open||progress||error)&&<section className="fr-sync" aria-label="维格表同步">
       {open&&<>
         <div className="fr-tools"><h3>维格表同步</h3>
-          {options.sheet&&<button disabled={disabled} onClick={()=>{setEdit(!edit);setSheet(options.sheet);setToken('')}}>{edit?'返回':'连接设置'}</button>}
+          {options.sheet&&<button disabled={disabled} onClick={()=>{setEdit(!edit);setSheet(options.group?'':options.sheet);setToken('');setPrefix(options.group?.prefix||defaultPrefix);setSpace(options.group?.space||'');setSpaces([])}}>{edit?'返回':'连接设置'}</button>}
           <button disabled={disabled} onClick={()=>{setToken('');setOpen(false)}}>收起</button>
         </div>
         {edit?<fieldset disabled={disabled}>
@@ -149,16 +165,24 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
             <button onClick={()=>void run(detect)}>获取空间站</button></label>
           <label>空间站{spaces.length?<select value={space} onChange={e=>setSpace(e.target.value)}>
             <option value="">请选择空间站</option>{spaces.map(s=><option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}</select>:
-            <input value={space} placeholder="点上方获取，或粘贴 spc 开头的 ID" onChange={e=>setSpace(e.target.value)}/>}
-            <button onClick={()=>void run(()=>bind('create'))}>创建专用表</button></label>
-          <label>已有表格<input value={sheet} placeholder="粘贴表格链接或 dst 开头的 ID" onChange={e=>setSheet(e.target.value)}/>
-            <div className="fr-tools"><button onClick={()=>void run(()=>bind('init'))}>初始化空表</button>
-            <button className="fr-primary" onClick={()=>void run(()=>bind('connect'))}>保存并连接</button></div></label>
-          <p>首次使用可新建专用表，或初始化现有空白表。其他电脑只需填写 Token 和表 ID，点「保存并连接」。</p>
+            <input value={space} placeholder="自动获取，也可填写空间站 ID" onChange={e=>setSpace(e.target.value)}/>}
+          </label>
+          <label>表名前缀<input maxLength={30} value={prefix} placeholder={defaultPrefix} onChange={e=>setPrefix(e.target.value)}/>
+            <button className="fr-primary" onClick={()=>void run(bindGroup)}>连接或创建报价表</button></label>
+          <p>同一空间站使用相同前缀即可连接。首次只创建缺少的表，请将这六张表保留在空间站最外层。</p>
+          <div className="fr-sync-names">{tableNames(prefix.trim()||defaultPrefix).map(t=><span key={t}>{t}</span>)}</div>
+          <details><summary>旧版单表连接</summary>
+            <label>已有表格<input value={sheet} placeholder="粘贴表格链接或 dst 开头的 ID" onChange={e=>setSheet(e.target.value)}/>
+              <div className="fr-tools"><button onClick={()=>void run(()=>bind('init'))}>初始化空表</button>
+              <button onClick={()=>void run(()=>bind('connect'))}>保存并连接</button>
+              <button onClick={()=>void run(()=>bind('create'))}>创建单表</button></div></label>
+            <p>切换到多表前，如单表中有更新的报价，请先同步到本地。</p>
+          </details>
           {exists&&<button onClick={()=>void run(disconnect)}>移除本机凭据</button>}
         </fieldset>:<>
-          <div className="fr-tools"><span>专用表</span><b>{options.sheet}</b>
-            <button disabled={disabled} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(options.sheet);setProgress('已复制表 ID')})}>复制表 ID</button>
+          <div className="fr-tools">{options.group?<><b>{options.group.prefix}-00-目录</b>
+            <span>云途 · 急速 · YWD · 顺丰 · 4PX</span></>:<><span>专用表</span><b>{options.sheet}</b>
+            <button disabled={disabled} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(options.sheet);setProgress('已复制表 ID')})}>复制表 ID</button></>}
             <span>云端发布时间　{options.time?new Date(options.time).toLocaleString():'尚未同步'}</span>
           </div>
           <p>本机　{summary(data)}</p>
@@ -168,7 +192,8 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
             <label><input type="checkbox" disabled={disabled} checked={options.auto} onChange={e=>remember({...options,auto:e.target.checked})}/> 进入物流报价时自动下载新版</label>
           </div>
           <details><summary>如何在维格表里查看目录和改价？</summary>
-            <p>按「记录类型」筛选。渠道目录可按物流商分组，查看渠道、货物标签和报价条数。</p>
+            {options.group?<p>打开「{options.group.prefix}-00-目录」可修改汇率和利润率，也可查看每个渠道的报价条数和明细表名。按物流商打开相应的明细表即可改价。</p>:
+              <p>按「记录类型」筛选。渠道目录可按物流商分组，查看渠道、货物标签和报价条数。</p>}
             <p>报价明细按国家和重量段列出。只修改已有金额的格子，公斤价和每票费或首重费和续重费均可填 0。</p>
             <p>计算设置可改汇率和利润率百分比，20 表示 20%。请勿修改同步数据或删除行。在线改完，其他电脑点「同步到本地」。</p>
           </details>

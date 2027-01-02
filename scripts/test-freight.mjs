@@ -447,3 +447,86 @@ test('Vika: resume the final multiline column after Text not support set propert
   await initializeEmpty(request,'spcExample',()=>assert.fail('already initialized'),()=>{})
   assert.equal(added.length,1)
 })
+
+import {connectGroup,tableNames,publishGroup,readGroup} from '../src/lib/freight/vikaGroup.ts'
+function mockGroup(){
+  const nodes=[],db=new Map()
+  const api=id=>async(action,payload={})=>{
+    if(action==='nodes')return {nodes}
+    if(action==='create'){
+      const {name,fields}=payload
+      assert.equal(id,'spcTest')
+      assert.ok(!nodes.some(n=>n.name===name))
+      for(const f of fields)if(f.type==='Text')assert.ok(!Object.hasOwn(f,'property'))
+      const sheet='dst'+db.size
+      db.set(sheet,{fields,request:vikaMock()})
+      nodes.unshift({id:sheet,type:'Datasheet',name})
+      return {id:sheet}
+    }
+    const {fields,request}=db.get(id)
+    if(action==='fields')return {fields}
+    for(const r of payload.records||[])assert.ok(Object.keys(r.fields).every(key=>fields.some(f=>f.name===key)))
+    return request(action,payload)
+  }
+  return {nodes,db,api}
+}
+const connect=(api,approve=()=>true)=>connectGroup(api,'spcTest','物流报价',approve,()=>{})
+test('Vika: create only missing sheets, resume, reuse, reject ambiguous names and mismatched schemas',async()=>{
+  const {nodes,api,db}=mockGroup()
+  assert.equal(await connect(api,()=>false),undefined)
+  assert.equal(nodes.length,0)
+  await assert.rejects(connect(id=>(action,p)=>{
+    if(action==='create'&&db.size===3)throw Error('offline')
+    return api(id)(action,p)
+  }),/offline/)
+  assert.equal(nodes.length,3)
+  const group=await connect(api)
+  assert.deepEqual(nodes.map(n=>n.name),tableNames('物流报价'))
+  assert.deepEqual(await connect(api,()=>assert.fail('duplicate creation')),group)
+  nodes.push(nodes[0])
+  await assert.rejects(connect(api),/重名/)
+  nodes.pop()
+  db.get(group.ids[0]).fields.pop()
+  nodes.pop()
+  await assert.rejects(readGroup(api,group,()=>{}),/列结构/)
+  await assert.rejects(connect(api),/列结构/)
+  assert.equal(nodes.length,5)
+})
+test('Vika: editable directory + five carrier tables, interrupted replacement, cleanup and online edits',async()=>{
+  const {api}=mockGroup()
+  const group=await connect(api)
+  const {channels,tables}=await parseBook(book)
+  const quotes=['云途','急速','YWD','顺丰','4PX'].map((carrier,i)=>
+    revised({...channels[0],carrier,key:'test'+i},'file.xlsx').active)
+  const data={quotes,zones:tables,defaults:{exchange:'7.12',margin:'20'}}
+  const send=(d,request=api)=>publishGroup(request,group,d,()=>true,()=>{})
+  const read=()=>readGroup(api,group,()=>{})
+  const result=await send(data)
+  assert.deepEqual(await decode(await read()),JSON.parse(JSON.stringify(data)))
+  const [dir,first,...others]=group.ids.map(api)
+  const catalog=await readSheet(dir)
+  assert.equal(catalog.length,6)
+  assert.equal(catalog.find(r=>r.fields.物流商==='云途').fields.明细表,'物流报价-01-云途')
+  const rates=await readSheet(first)
+  assert.equal(rates.length,2)
+  await first('update',{records:[{recordId:rates.find(r=>r.fields.分片==='R0.1').recordId,fields:{公斤价:'0.12',每票费:'0'}}]})
+  await dir('update',{records:[{recordId:head(catalog).recordId,fields:{汇率:'7.25',利润率百分比:'0'}}]})
+  const edited=await read()
+  assert.notEqual(result.revision,await revision(edited))
+  const online=await decode(edited)
+  assert.equal(online.quotes[0].rates[1].adjusted,0.12)
+  assert.equal(online.quotes[0].rates[1].adjustedFee,0)
+  assert.deepEqual(online.defaults,{exchange:'7.25',margin:'0'})
+  const reduced={...data,quotes:quotes.slice(0,1),defaults:{exchange:'',margin:''}}
+  await assert.rejects(send(reduced,id=>(action,p)=>{
+    if(action==='remove')throw Error('offline')
+    return api(id)(action,p)
+  }),/offline/)
+  await assert.rejects(read(),/版本不一致/)
+  await send(reduced)
+  for(const request of others)assert.equal((await readSheet(request)).length,0)
+  assert.deepEqual(await decode(await read()),JSON.parse(JSON.stringify(reduced)))
+  await others[0]('add',{records:[{fields:{物流项目:'手动备注'}}]})
+  await assert.rejects(send(data),/其他用途/)
+  assert.equal((await readSheet(dir)).length,2)
+})

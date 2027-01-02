@@ -5,9 +5,9 @@ import type {Table} from './zones.ts'
 import {acceptable, type Defaults, type Quote} from './storage.ts'
 
 export type Snapshot={quotes:Quote[];zones:Table[];defaults:Defaults}
-export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create'|'spaces'|'addField',payload?:unknown)=>Promise<unknown>
-type Fields=Record<string,string>
-type Row={recordId:string;fields:Fields}
+export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create'|'spaces'|'nodes'|'addField',payload?:unknown)=>Promise<unknown>
+export type Fields=Record<string,string>
+export type Row={recordId:string;fields:Fields}
 const legacyColumns=['物流项目','发布版本','发布时间','渠道数','报价条数','汇率','利润率百分比','分片','校验值','报价数据']
 export const columns=['物流项目','记录类型','物流商','渠道代码','报价条数','国家地区','国家码','分区末端','重量区间',
   '公斤价','每票费','首重费','续重费','汇率','利润率百分比','货物标签','参考时效','生效日期','渠道数','发布时间','发布版本','分片','校验值','报价数据']
@@ -19,7 +19,7 @@ const maxRows=1000
 const maxSize=32*1024*1024
 const encoder=new TextEncoder()
 const validId=(s:string)=>/^rec[a-zA-Z0-9]+$/.test(s)
-function check(condition:unknown,reason='报价不完整或格式不正确，请重新上传'):asserts condition{
+export function check(condition:unknown,reason='报价不完整或格式不正确，请重新上传'):asserts condition{
   if(!condition)throw Error(reason)
 }
 type Field={name:string;type:string;isPrimary?:boolean}
@@ -34,7 +34,7 @@ export async function listSpaces(request:RequestVika){
   check(spaces.length,'当前账号没有可用的空间站，请核对 Token')
   return spaces
 }
-function fieldFor(name:string){
+export function fieldFor(name:string){
   // Vika rejects even an empty property object on multiline Text fields.
   if(name===columns[0]||name==='报价数据')return {name,type:'Text'}
   return {name,type:'SingleText',property:{}}
@@ -83,7 +83,7 @@ export async function initializeEmpty(request:RequestVika,space:string,approve:(
   }
   return true
 }
-function emptyCell(value:unknown){
+export function emptyCell(value:unknown){
   return value==null||value===''||Array.isArray(value)&&!value.length
 }
 // Keep the original primary column of a user-created blank table. Never delete
@@ -128,7 +128,7 @@ export function head(rows:Row[]){
   check(found.length<=1,'云端存在多个版本标记，请检查专用表')
   return found[0]
 }
-function owned({fields:f}:Row){
+export function owned({fields:f}:Row){
   return Object.values(f).every(emptyCell)||f.物流项目===manifest&&f.记录类型===settings||
     (/^[0-9a-f-]{36}$/.test(f.发布版本)&&(
       (/^MP · /.test(f.物流项目)&&/^\d+\.\d+$/.test(f.分片))||
@@ -239,7 +239,7 @@ export async function decode(rows:Row[],f=head(rows)?.fields):Promise<Snapshot>{
 // Visible cells are the price source. The compressed base preserves original rates,
 // weight rules, import metadata and postcode maps even after a manual price change.
 const money=['公斤价','每票费','首重费','续重费']
-function sheetRows(data:Snapshot,version:string){
+export function sheetRows(data:Snapshot,version:string){
   const list:Fields[]=[],rates:Fields[]=[]
   const sorted=data.quotes.map((c,i)=>({c,i})).sort((a,b)=>
     carriers.indexOf(a.c.carrier)-carriers.indexOf(b.c.carrier)||a.c.name.localeCompare(b.c.name,'zh-CN'))
@@ -294,7 +294,7 @@ export async function revision(rows:Row[]){
   return digest(JSON.stringify(rows.filter(r=>r.fields.发布版本===f.发布版本)
     .map(r=>[r.recordId,...columns.map(c=>r.fields[c]||'')]).sort((a,b)=>a[0].localeCompare(b[0]))))
 }
-function sameRows(rows:Row[],wanted:Fields[]){
+export function sameRows(rows:Row[],wanted:Fields[]){
   const found=new Map(rows.map(r=>[r.fields.分片,r.fields]))
   return found.size===wanted.length&&rows.length===wanted.length&&wanted.every(f=>{
     const actual=found.get(f.分片)
