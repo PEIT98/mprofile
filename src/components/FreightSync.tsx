@@ -16,13 +16,13 @@ const credential=(token?:string)=>invoke<boolean>('vika_credentials',{token:toke
 const delay=(n:number)=>new Promise(resolve=>setTimeout(resolve,n))
 let syncing=false
 let available=0
-function api(id:string):RequestVika{
+function api(id:string,token:string|null=null):RequestVika{
   return async(action,payload={})=>{
-    if(action==='download')return invoke('vika_request',{id,action,payload})
+    if(action==='download')return invoke('vika_request',{id,action,payload,token})
     for(let i=0;i<4;i++){
       await delay(Math.max(0,available-Date.now()))
       available=Date.now()+560
-      try{return await invoke('vika_request',{id,action,payload})}
+      try{return await invoke('vika_request',{id,action,payload,token})}
       catch(e){
         if(String(e)!=='VIKA_429')throw e
         await delay(1000*2**i+Math.random()*900)
@@ -57,39 +57,41 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
   }
   async function run(job:()=>Promise<unknown>){
     if(busy||running)return
-    if(syncing){setError('上次同步仍在进行，请稍后重新打开物流报价');return}
+    if(syncing){setError('上次同步仍在进行，请稍后重试');return}
     syncing=true;setRunning(true);lock(true);setProgress('正在连接维格表…');setError('')
     try{await job()}
     catch(e){setError(e instanceof Error?e.message:String(e));setProgress('')}
     finally{syncing=false;lock(false);setRunning(false)}
   }
-  async function saveToken(){
-    if(!exists&&!token.trim())throw Error('请填写维格表 API Token')
-    if(token.trim()){
-      setExists(await credential(token.trim().replace(/^Bearer\s+/i,'')))
-      setToken('')
+  const empty=!saved.length&&!data.companies?.length&&!data.zones.length&&!data.defaults.exchange&&!data.defaults.margin
+  async function bind(chosen?:string){
+    const key=token.trim().replace(/^Bearer\s+/i,'').trim()
+    if(!exists&&!key)throw Error('请粘贴维格表 API 密钥')
+    const client=(id:string)=>api(id,key||null)
+    let selected=chosen
+    if(!selected){
+      const found=await listSpaces(client(''))
+      setSpaces(found)
+      selected=found.length===1?found[0].id:found.find(s=>s.id===space)?.id
+      if(!selected){setProgress('请选择存放运费的空间站');return}
     }
-  }
-  async function detect(){
-    await saveToken()
-    const found=await listSpaces(api(''))
-    setSpaces(found)
-    const selected=found.length===1?found[0].id:found.find(s=>s.id===space.trim())?.id||''
-    setSpace(selected)
-    setProgress(selected?'已选择空间站「'+found.find(s=>s.id===selected)?.name+'」':'请选择要使用的空间站')
-    return selected
-  }
-  async function bind(){
-    if(space.trim())await saveToken()
-    const selected=space.trim()||await detect()
-    if(!selected)return
-    const file=await connectFile(api,selected,prefix,t=>confirm(t))
+    const file=await connectFile(client,selected,prefix.trim()||defaultPrefix,t=>confirm(t))
     if(!file){setProgress('已取消建表');return}
-    const same=options.file?.id===file.id
-    remember({...(same?options:initial),file})
-    setPrefix(file.prefix)
-    setEdit(false)
-    setProgress('已连接「'+fileName(file.prefix)+'」。首次由有报价的电脑上传，其他电脑点「同步到本地」。')
+    const entry=await latest(client(file.id))
+    const next={...(options.file?.id===file.id?options:initial),file}
+    if(key)setExists(await credential(key))
+    setToken('');setSpaces([]);setSpace(selected);setPrefix(file.prefix)
+    remember(next);setEdit(false)
+    if(!entry){
+      setProgress(saved.length?'连接成功，请点「上传报价」发布本机数据。':'连接成功，云端暂无附件。请先在有报价的电脑上传。')
+    }else if(empty){
+      setProgress('已连接，正在下载最新报价…')
+      const remote=await loadFile(api(file.id),entry)
+      if(await restore(remote,true)){
+        remember({...next,version:entry.fields.校验值,time:entry.fields.发布时间,local:await fingerprint(remote)})
+        setOpen(false)
+      }
+    }else setProgress('已连接，云端有 '+entry.fields.渠道数+' 个渠道。本机已有数据，请选择同步方向。')
   }
   async function disconnect(){
     if(!confirm('移除本机保存的维格表 Token 和连接设置？云端和本地报价都会保留。')){setProgress('');return}
@@ -133,7 +135,7 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     }
     setProgress('正在下载并校验报价附件…')
     const remote=await loadFile(request,entry)
-    if(await restore(remote,auto))remember({...options,version:info.校验值,time:info.发布时间,local:await fingerprint(remote)})
+    if(await restore(remote,auto||empty||sameLocal))remember({...options,version:info.校验值,time:info.发布时间,local:await fingerprint(remote)})
   }
   function resetEdit(){
     setToken('')
@@ -145,28 +147,34 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     if(!visible){once.current=false;return}
     if(busy||running||once.current)return
     once.current=true
-    if(options.file&&options.auto)void run(()=>download(true))
+    if(options.file&&options.auto&&!open)void run(()=>download(true))
   },[visible,busy,running,options])
   const disabled=busy||running
   return <>
+    {options.file&&<button className="fr-sync-now" disabled={disabled||open&&edit} onClick={()=>void run(()=>download())}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-15-3m-1 5a8 8 0 0 0 15 3"/></svg>
+      {running?'同步中…':'同步到本地'}</button>}
     <button disabled={disabled} className="fr-sync-button" aria-expanded={open}
-      onClick={()=>{setOpen(!open);resetEdit();setEdit(!options.file)}}>{running?'同步中…':'维格表同步'}</button>
+      onClick={()=>{setOpen(!open);resetEdit();setEdit(!options.file);setProgress('');setError('')}}>{options.file?'同步设置':'连接维格表'}</button>
     {(open||progress||error)&&<section className="fr-sync" aria-label="维格表同步">
       {open&&<>
         <div className="fr-tools"><h3>维格表同步</h3>
-          {options.file&&<button disabled={disabled} onClick={()=>{setEdit(!edit);resetEdit()}}>{edit?'返回':'连接设置'}</button>}
+          {options.file&&<button disabled={disabled} onClick={()=>{setEdit(!edit);resetEdit();setSpace('');setProgress('');setError('')}}>{edit?'返回':'更换密钥或空间站'}</button>}
           <button disabled={disabled} onClick={()=>{setToken('');setOpen(false)}}>收起</button>
         </div>
         {edit?<fieldset disabled={disabled}>
-          <label>API Token<input type="password" autoComplete="off" value={token} placeholder={exists?'已保存，留空沿用':'用户中心 → 开发者配置'} onChange={e=>{setToken(e.target.value);setSpaces([]);setSpace('')}}/>
-            <button onClick={()=>void run(detect)}>获取空间站</button></label>
-          <label>空间站{spaces.length?<select value={space} onChange={e=>setSpace(e.target.value)}>
-            <option value="">请选择空间站</option>{spaces.map(s=><option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}</select>:
-            <input value={space} placeholder="自动获取，也可填写空间站 ID" onChange={e=>setSpace(e.target.value)}/>}
-          </label>
-          <label>表名前缀<input maxLength={30} value={prefix} placeholder={defaultPrefix} onChange={e=>setPrefix(e.target.value)}/>
-            <button className="fr-primary" onClick={()=>void run(bind)}>连接附件表</button></label>
-          <p>同一空间站、同一前缀共用一份报价。首次连接可自动创建「{fileName(prefix.trim()||defaultPrefix)}」。</p>
+          <label>API 密钥<input type="password" autoComplete="off" value={token}
+            placeholder={exists?'已安全保存，留空沿用':'粘贴维格表 API Token'}
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)void run(()=>bind())}}
+            onChange={e=>{setToken(e.target.value);setSpaces([]);setSpace('');setError('')}}/>
+            <button className="fr-primary" onClick={()=>void run(()=>bind())}>连接并同步</button></label>
+          <p>在维格表「用户中心 → 开发者配置」复制密钥。连接成功后保存在本机 Windows 凭据管理器。</p>
+          {spaces.length>1&&<div className="fr-tools"><b>选择空间站</b>{spaces.map(s=>
+            <button key={s.id} title={s.id} aria-pressed={space===s.id} onClick={()=>void run(()=>bind(s.id))}>{s.name}</button>)}</div>}
+          <details><summary>高级设置 · {fileName(prefix.trim()||defaultPrefix)}</summary>
+            <label>表名前缀<input maxLength={30} value={prefix} placeholder={defaultPrefix} onChange={e=>setPrefix(e.target.value)}/></label>
+            <p>使用其他前缀时，所有电脑都要填相同的值。</p>
+          </details>
           {options.sheet&&<div className="fr-tools"><span>旧版表格已保留。若有在线修改，请在切换前下载。</span>
             <button onClick={()=>void run(legacyDownload)}>下载旧表报价</button></div>}
           {exists&&<button onClick={()=>void run(disconnect)}>移除本机凭据</button>}
@@ -176,9 +184,8 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
           </div>
           <p>本机　{summary(data)}</p>
           <div className="fr-tools">
-            <button className="fr-primary" disabled={disabled} onClick={()=>void run(()=>download())}>同步到本地</button>
-            <button disabled={disabled||!saved.length} onClick={()=>void run(upload)}>上传报价附件</button>
-            <label><input type="checkbox" disabled={disabled} checked={options.auto} onChange={e=>remember({...options,auto:e.target.checked})}/> 进入物流报价时自动下载新版</label>
+            <button disabled={disabled||!saved.length} onClick={()=>void run(upload)}>上传报价</button>
+            <label><input type="checkbox" disabled={disabled} checked={options.auto} onChange={e=>remember({...options,auto:e.target.checked})}/> 进入运费管理或报价计算时自动下载新版</label>
           </div>
           <p>请在本地改价。上传会用一份新附件替换云端报价，包含分区、货物标签、汇率和利润率。</p>
         </>}

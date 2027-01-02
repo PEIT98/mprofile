@@ -120,13 +120,18 @@ async fn download_file(client:&reqwest::Client,payload:&Value) -> Result<Value,S
 
 #[tauri::command]
 pub async fn vika_request(
-    window: tauri::WebviewWindow, action: String, id: String, payload: Value,
+    window: tauri::WebviewWindow, action: String, id: String, payload: Value, token: Option<String>,
 ) -> Result<Value, String> {
     if window.label() != "main" { return Err("仅限主窗口使用".into()); }
     if action != "spaces" && !valid(&id, if matches!(action.as_str(), "create" | "nodes") { "spc" } else { "dst" }) {
         return Err("请检查空间站或维格表 ID".into());
     }
-    let secret = vault::read()?.ok_or("请先保存维格表 API Token")?;
+    // A proposed key is transient until the selected attachment table is verified.
+    let secret = match token {
+        Some(key) if !key.is_empty() && key.len() <= 2048 && key.bytes().all(|b| b.is_ascii_graphic()) => key,
+        Some(_) => return Err("API 密钥格式不正确".into()),
+        None => vault::read()?.ok_or("请先填写维格表 API 密钥")?,
+    };
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(30))
         .build().map_err(|_| "无法建立维格表连接")?;

@@ -21,7 +21,7 @@ const valid=(c:Channel)=>!!c.rates.length&&!c.issues.length
 type Preview={name:string;items:Channel[];tables:Table[]}
 type Method='set'|'add'|'percent'|'reset'
 
-export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
+export function Freight({visible:pageVisible=true,calculator=false}:{visible?:boolean;calculator?:boolean}={}){
   const [syncing,lockSync]=useState(false)
   const [defaults,setDefaults]=useState<Defaults>({exchange:'',margin:''})
   const [preferenceError,setPreferenceError]=useState('')
@@ -29,7 +29,6 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
     setDefaults(previous=>({...previous,[key]:value}))
     saveDefault(key,value).then(()=>setPreferenceError('')).catch(()=>setPreferenceError('汇率或利润保存失败，请检查本机存储。'))
   }
-  const [calculator,setCalculator]=useState(false)
   const [tag,setTag]=useState('')
   const [testWeight,setTestWeight]=useState('')
   const [tables,setTables]=useState<Table[]>([])
@@ -110,7 +109,7 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
     table.current?.scrollTo(0,0)
   }
   function mode(next?:Preview,key=''){
-    setCalculator(false);setTag('');setFile(next);setSelected([]);setCarrier('');setQuery('');setStatus('');setError('');reset(key)
+    setTag('');setFile(next);setSelected([]);setCarrier('');setQuery('');setStatus('');setError('');reset(key)
   }
   function read(input:File){
     if(busy)return
@@ -214,20 +213,16 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
   const enabled=visible.filter(valid).map(c=>c.key)
   const allVisible=!!enabled.length&&enabled.every(k=>selected.includes(k))
   return <main className="freight">
-    <header><div><h2>物流报价</h2><span>本机报价库　{saved.length} 个渠道 · 原始报价与调价分开保存</span></div>
+    <header><div><h2>{calculator?'报价计算':'运费管理'}</h2><span>本机报价库　{saved.length} 个渠道 · 原始报价与调价分开保存</span></div>
       <div className="fr-tools">
         {!file&&<FreightSync busy={busy||!!manual||!!preferenceError} visible={pageVisible} saved={saved} lock={lockSync}
           data={{quotes:saved.map(s=>s.active),zones:tables,defaults,companies}} apply={(items,remote)=>{
             setSaved(items);if(remote.companies)setCompanies(remote.companies);setTables(remote.zones);setDefaults(remote.defaults);mode()
           }}/>}
-        {!manual&&<>
+        {!manual&&!calculator&&<>
         {!file&&!calculator&&<>
           <button disabled={busy} onClick={()=>beginManual(true)}>新建物流商</button>
           <button disabled={busy} onClick={()=>beginManual()}>手动建表</button>
-        </>}
-        {!file&&saved.length>0&&<>
-          <button aria-pressed={!calculator} onClick={()=>setCalculator(false)}>报价管理</button>
-          <button aria-pressed={calculator} onClick={()=>setCalculator(true)}>报价计算</button>
         </>}
         {file&&<button disabled={busy} onClick={()=>mode()}>返回报价库</button>}
         <label className={'fr-file'+(busy?' busy':'')}>{file?'更换文件':'导入报价表'}
@@ -238,9 +233,13 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
       </div>
     </header>
     <div className="fr-notice">{pending>0?<p role="status">正在保存价格…</p>:status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}{preferenceError&&<p role="alert">{preferenceError}</p>}</div>
-    <fieldset disabled={syncing||!!manual&&busy}>
+    {calculator&&<fieldset disabled={syncing}>
+      {saved.length?<FreightCalculator channels={attachZones(saved.map(v=>v.active),tables)} defaults={defaults} changeDefault={changeDefault}/>:
+        <section className="fr-empty"><h3>{busy?'正在读取报价…':'暂无可用报价'}</h3><p>请先同步到本地，或在「运费管理」导入或手动创建报价表。</p></section>}
+    </fieldset>}
+    <fieldset hidden={calculator} disabled={syncing||!!manual&&busy}>
     {manual?<FreightManual mode={manual} companies={companies} saved={saved} options={options}
-      busy={busy} cancel={()=>setManual(undefined)} register={register} save={saveManual}/>:calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)} defaults={defaults} changeDefault={changeDefault}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
+      busy={busy} cancel={()=>setManual(undefined)} register={register} save={saveManual}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
       <h3>新建或导入报价表</h3>
       <p>没有 Excel 时，先新建物流商，再手动建表。同一家物流商可以保存多个渠道。已有 .xlsx 文件可直接导入。</p>
       <div>{[...companies,...carriers].map(v=><b key={v}>{v}</b>)}</div>

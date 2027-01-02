@@ -1,30 +1,62 @@
-import {useEffect,useId,useRef,useState} from 'react'
+import {useLayoutEffect,useId,useRef,useState} from 'react'
 import {countryKey,destination,type Country} from '../lib/freight/countries'
 import {labelsOf} from '../lib/freight/quote'
 import type {Channel} from '../lib/freight/rates'
 
-export function CountryField({places,value,onChange}:{places:Country[];value:string;onChange:(v:string)=>void}){
+export function CountryField({places,value,onChange,row}:{row?:number;places:Country[];value:string;onChange:(v:string)=>void}){
   const [open,setOpen]=useState(false)
   const [index,setIndex]=useState(0)
   const id=useId()
+  const input=useRef<HTMLInputElement>(null)
   const list=useRef<HTMLDivElement>(null)
   const q=countryKey(value),exact=destination(value)
-  const options=places.filter(p=>!q||p.code===exact?.code||[p.countryCh,p.countryEn,p.code].some(t=>countryKey(t).includes(q)))
+  const options=!open?[]:places.filter(p=>!q||p.code===exact?.code||[p.countryCh,p.countryEn,p.code].some(t=>countryKey(t).includes(q)))
   if(exact)options.sort((a,b)=>Number(b.code===exact.code)-Number(a.code===exact.code))
-  if(!q)options.unshift({code:'',countryCh:'全部目的地',countryEn:''})
+  if(open&&!q&&!row)options.unshift({code:'',countryCh:'全部目的地',countryEn:''})
   function select(i:number){
     const p=options[i]
     if(p)onChange(p.code?p.countryCh:'')
     setOpen(false)
   }
-  useEffect(()=>{
-    if(open)list.current?.children[index]?.scrollIntoView({block:'nearest'})
+  useLayoutEffect(()=>{
+    if(!open||!row)return
+    const el=input.current!,panel=list.current!
+    // Anchor to the cell outside the table's scroll clipping area.
+    function position(){
+      const rect=el.getBoundingClientRect()
+      const table=el.closest('.fr-table')?.getBoundingClientRect()
+      if(!rect.width||table&&(rect.bottom<table.top||rect.top>table.bottom||rect.right<table.left||rect.left>table.right)){
+        setOpen(false);return
+      }
+      const below=innerHeight-rect.bottom-12,above=rect.top-12
+      const up=below<155&&above>below
+      Object.assign(panel.style,{position:'fixed',zIndex:'80',
+        left:Math.max(6,Math.min(rect.left,innerWidth-panel.offsetWidth-8))+'px',
+        top:up?'auto':rect.bottom+5+'px',bottom:up?innerHeight-rect.top+5+'px':'auto',
+        maxHeight:Math.max(60,Math.min(275,up?above:below))+'px'})
+    }
+    position()
+    window.addEventListener('scroll',position,true)
+    window.addEventListener('resize',position)
+    return ()=>{window.removeEventListener('scroll',position,true);window.removeEventListener('resize',position)}
+  },[open,row])
+  useLayoutEffect(()=>{
+    const panel=list.current,el=panel?.children[index] as HTMLElement|undefined
+    if(!panel||!el)return
+    if(!index)panel.scrollTop=0
+    else if(el.offsetTop<panel.scrollTop)panel.scrollTop=el.offsetTop
+    else if(el.offsetTop+el.offsetHeight>panel.scrollTop+panel.clientHeight)
+      panel.scrollTop=el.offsetTop+el.offsetHeight-panel.clientHeight
   },[open,index,value])
-  return <div className="fr-country" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setOpen(false)}}>
-    <label htmlFor={id}>目的国家 / 地区</label>
-    <input id={id} type="search" role="combobox" autoComplete="off" aria-label="目的地" aria-expanded={open}
+  return <div className="fr-country" onBlur={e=>{
+    if(e.currentTarget.contains(e.relatedTarget))return
+    if(row&&exact&&value!==exact.countryCh)onChange(exact.countryCh)
+    setOpen(false)
+  }}>
+    {!row&&<label htmlFor={id}>目的国家 / 地区</label>}
+    <input ref={input} id={id} type="search" role="combobox" autoComplete="off" aria-label={row?'第 '+row+' 行国家':'目的地'} aria-expanded={open}
       aria-controls={id+'-list'} aria-autocomplete="list" aria-activedescendant={open&&options[index]?id+'-'+index:undefined}
-      value={value} placeholder="中文、英文或国家代码"
+      value={value} placeholder={row?'中文 / 英文 / 代码':'中文、英文或国家代码'}
       onFocus={e=>{e.target.select();setOpen(true);setIndex(0)}} onClick={()=>setOpen(true)}
       onChange={e=>{onChange(e.target.value);setOpen(true);setIndex(0)}}
       onKeyDown={e=>{
@@ -40,7 +72,7 @@ export function CountryField({places,value,onChange}:{places:Country[];value:str
       {options.map((p,i)=><div role="option" aria-selected={index===i} id={id+'-'+i} key={p.code} onClick={()=>select(i)}>
         <b>{p.countryCh}</b><small>{p.countryEn}</small><strong>{p.code}</strong>
       </div>)}
-      {!options.length&&<p>已导入的渠道中没有此目的地</p>}
+      {!options.length&&<p>{row?'未找到国家或地区':'已导入的渠道中没有此目的地'}</p>}
     </div>}
   </div>
 }

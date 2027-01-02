@@ -1,5 +1,6 @@
 import {useState} from 'react'
-import {countryList,destination} from '../lib/freight/countries'
+import {countryList} from '../lib/freight/countries'
+import {CountryField} from './FreightFields'
 import {buildManual,companyName,draft,newEntry,type Entry,type ManualDraft} from '../lib/freight/manual'
 import {carriers,type Channel} from '../lib/freight/rates'
 import type {Saved} from '../lib/freight/storage'
@@ -59,14 +60,8 @@ export function FreightManual({mode,companies,saved,options,busy,cancel,register
   }
   function input(row:Entry,i:number,key:Exclude<keyof Entry,'original'>,label:string,placeholder='',numeric=false){
     return <input value={row[key]} aria-label={'第 '+(i+1)+' 行'+label} placeholder={placeholder}
-      inputMode={numeric?'decimal':undefined} list={key==='country'?'fr-destinations':undefined}
-      onChange={e=>update(i,{[key]:e.target.value})} maxLength={key==='note'?300:80}
-      onBlur={e=>{
-        if(key==='country'){
-          const dest=destination(e.target.value)
-          if(dest&&dest.countryCh!==row.country)update(i,{country:dest.countryCh})
-        }
-      }}/>
+      inputMode={numeric?'decimal':undefined} autoComplete="off"
+      onChange={e=>update(i,{[key]:e.target.value})} maxLength={key==='note'?300:80}/>
   }
   return <section className="fr-detail fr-manual">
     <div className="fr-tools"><h3>{creating?'新建物流商':mode.original?'编辑手工报价表':'手动建表'}</h3>
@@ -103,13 +98,13 @@ export function FreightManual({mode,companies,saved,options,busy,cancel,register
         <span>{stepped?'超出首重的部分按续重单位向上取整。':'按计费重计算公斤运费，再加每票费。固定票价可把公斤价填 0。'}</span>
       </div>
       <p>重量单位为克，区间含两端。例如 1–500、501–1000。分区可留空，澳大利亚和阿根廷可填 1区、2区。费用单位为元。</p>
-      <datalist id="fr-destinations">{countryList.map(c=><option key={c.code} value={c.countryCh}>{c.code} · {c.countryEn}</option>)}</datalist>
       <div className="fr-table"><table><thead><tr>
         <th>行</th><th>国家 / 地区</th><th>分区</th><th>从 (g)</th><th>至 (g)</th>
         <th>{stepped?'首重 (g)':'起重 (g)'}</th><th>{stepped?'续重 (g)':'进位 (g)'}</th>
         <th>{stepped?'首重费':'公斤价'}</th><th>{stepped?'续重费':'每票费'}</th><th>时效</th><th>备注</th><th>操作</th>
       </tr></thead><tbody>{form.rows.map((r,i)=><tr key={i}>
-        <td>{i+1}</td><td>{input(r,i,'country','国家','中文 / 代码')}</td><td>{input(r,i,'area','分区','选填')}</td>
+        <td>{i+1}</td><td><CountryField row={i+1} places={countryList} value={r.country}
+          onChange={country=>update(i,{country})}/></td><td>{input(r,i,'area','分区','选填')}</td>
         <td>{input(r,i,'from','起始重量','1',true)}</td><td>{input(r,i,'to','结束重量','500',true)}</td>
         <td>{input(r,i,'minimum',stepped?'首重':'起重','',true)}</td><td>{input(r,i,'increment',stepped?'续重':'进位','',true)}</td>
         <td>{input(r,i,'price',stepped?'首重费':'公斤价','0.00',true)}</td><td>{input(r,i,'fee',stepped?'续重费':'每票费','0.00',true)}</td>

@@ -1,3 +1,10 @@
+import {FreightTabs} from '../src/components/FreightTabs'
+function Workspace(){
+  const [page,select]=React.useState('freight')
+  return React.createElement(React.Fragment,null,
+    React.createElement('header',null,React.createElement(FreightTabs,{current:page,select})),
+    React.createElement(Freight,{calculator:page==='calculator'}))
+}
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {Freight} from '../src/components/Freight'
@@ -21,7 +28,7 @@ async function run(){
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
     el.dispatchEvent(new Event('input',{bubbles:true}))
   }
-  root.render(React.createElement(Freight))
+  root.render(React.createElement(Workspace))
   if(location.search==='?manual'){
     await wait('input[type=file]:enabled')
     const click=async name=>{
@@ -39,10 +46,23 @@ async function run(){
     await fill('.fr-company input','样例快运')
     await click('保存并建表')
     await fill('.fr-manual-meta input','普货快线')
-    await fill('[aria-label="第 1 行国家"]','US')
+    const place=await wait('[aria-label="第 1 行国家"]')
+    if(place.hasAttribute('list'))throw Error('native country suggestions are active')
+    place.focus()
+    await fill('[aria-label="第 1 行国家"]','GB')
+    const suggestion=await wait('.fr-manual .fr-options [role=option]')
+    if(suggestion.querySelector('strong').textContent!=='GB'||!suggestion.textContent.includes('英国'))throw Error('country results')
+    if(suggestion.getBoundingClientRect().top<place.getBoundingClientRect().bottom)throw Error('country list not below input')
+    suggestion.click()
+    await new Promise(resolve=>setTimeout(resolve,40))
+    if(place.value!=='英国')throw Error('country code was not resolved')
     await fill('[aria-label="第 1 行结束重量"]','500')
     await fill('[aria-label="第 1 行公斤价"]','80')
     await fill('[aria-label="第 1 行每票费"]','15')
+    await click('报价计算')
+    await wait('.fr-calc')
+    await click('运费管理')
+    if(find('[aria-label="第 1 行每票费"]').value!=='15')throw Error('lost manual draft')
     await click('下一段')
     await fill('[aria-label="第 2 行结束重量"]','2000')
     await fill('[aria-label="第 2 行公斤价"]','65')
@@ -56,6 +76,22 @@ async function run(){
     const c=(await loadQuotes()).find(s=>s.active.manual)?.active
     if((await loadCompanies())[0]!=='样例快运'||c?.carrier!=='样例快运'||c.rates[1]?.fromG!==501||
       c.rates[1]?.fee!==19)throw Error('manual table persistence')
+    let schema,stored
+    window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+      if(cmd==='vika_credentials'){stored=args.token;return true}
+      if(cmd!=='vika_request'||args.token!=='sample-key')throw Error('transient key missing')
+      if(args.action==='spaces')return {spaces:[{id:'spcSample',name:'测试'}]}
+      if(args.action==='nodes')return {nodes:[]}
+      if(args.action==='create'){schema=args.payload.fields;return {id:'dstSample'}}
+      if(args.action==='fields')return {fields:schema}
+      if(args.action==='list')return {total:0,records:[]}
+      throw Error('unexpected action')
+    }}
+    await click('连接维格表')
+    await fill('.fr-sync input[type=password]','Bearer sample-key')
+    await click('连接并同步')
+    await wait('.fr-sync-now:enabled')
+    if(stored!=='sample-key'||JSON.stringify(localStorage).includes('sample-key'))throw Error('credential persistence')
     document.body.dataset.check='pass'
     return
   }
@@ -117,7 +153,7 @@ async function run(){
     throw Error('incorrect adjustment')
   root.render(null)
   await new Promise(r=>setTimeout(r,40))
-  root.render(React.createElement(Freight))
+  root.render(React.createElement(Workspace))
   await wait('.fr-table del')
   if(!find('tbody').textContent.includes('1–500 g')||!find('tbody').textContent.includes('ITALY'))throw Error('country or band')
   find('[aria-label="渠道货物标签"]').click()
@@ -158,10 +194,10 @@ async function run(){
     }
     throw Error('manual edit timed out')
   }
-  Array.from(document.querySelectorAll('header button')).find(b=>b.textContent==='报价管理').click()
+  Array.from(document.querySelectorAll('header button')).find(b=>b.textContent==='运费管理').click()
   const kg='.fr-price[aria-label="第 5 行公斤价"]'
   const fee='.fr-price[aria-label="第 5 行每票费"]'
-  await wait(kg)
+  await wait('fieldset:not([hidden]) .fr-grid '+kg)
   if(find(kg).value!=='21'||find(fee).value!=='7')throw Error('management price sync')
   find(kg).focus()
   setInput(kg,'19.5')

@@ -7,9 +7,11 @@
 .fr-manual .fr-table td { padding:6px 4px; }
 .fr-manual .fr-table th { z-index:2; }
 .fr-manual .fr-table input:not([type=checkbox]) { width:75px; padding:7px 5px; font-size:13px; }
-.fr-manual .fr-table td:nth-child(2) input:not([type=checkbox]) { width:132px; }
+.fr-manual .fr-table td:nth-child(2) input:not([type=checkbox]) { width:138px; }
 .fr-manual .fr-table td:nth-child(11) input:not([type=checkbox]) { width:110px; }
 .fr-manual .fr-table td:last-child { position:sticky; right:0; background:var(--surface); }
 .fr-manual .fr-table button { padding:5px; color:var(--blue); }
 .fr-manual .fr-table button:last-child,.fr-manual p[role=alert] { color:#c24131; }
 .fr-grid aside select { max-width:50%; }
+
+ .fr-manual .fr-options { white-space:normal; text-align:left; font-size:13px; }
