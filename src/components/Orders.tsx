@@ -294,6 +294,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const [shopText, setShopText] = useState('')
   const [batch, setBatch] = useState<Batch>()
   const [pageNo, setPageNo] = useState(1)
+  const otherPageSize = useRef(defaults.pageSize)
   const [jump, setJump] = useState<string>()
   const bookmarks = useRef(new Map<number, Cursor[]>())
   const [batchAction, setBatchAction] = useState<BatchAction>()
@@ -588,7 +589,9 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     void run({ owner: '', combo, request: { ...view.request, filters: { ...filters, shopId: '-1' } } })
   }
   function group(state: State) {
-    change(groupFilters(state))
+    // Keep the all-orders preset separate from the page size used for other groups.
+    if (filters.state !== '-1') otherPageSize.current = filters.pageSize
+    change({ pageSize: otherPageSize.current, ...groupFilters(state) })
   }
   function submit() {
     if (busy || !enabled.length) return

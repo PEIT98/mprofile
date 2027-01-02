@@ -41,14 +41,18 @@ export function dateRange(state: State, today = new Date()) {
 
 // The UI group is not always the value submitted as state.
 export function groupFilters(state: State, today = new Date()) {
+  const base = { mode: 'list' as const, applyStatus: 'success' as const, state, ...dateRange(state, today) }
+  if (state === '-1') {
+    return { ...base, orderField: 'order_create_time' as const, ascending: true, pageSize: 300 }
+  }
   const [orderField, ascending]: [Sort, boolean] =
     state === 'allocated_has' || state === 'allocated_out' ? ['order_timeout_time', true] :
     state === 'shipped' ? ['shipped_time', true] :
     state === 'refound' ? ['refunded_time', true] :
     state === 'voided' ? ['id', true] :
-    state === '-1' || state === 'risk_control' ? ['order_create_time', state === '-1'] :
+    state === 'risk_control' ? ['order_create_time', false] :
     ['order_pay_time', false]
-  return { mode: 'list' as const, applyStatus: 'success' as const, state, orderField, ascending, ...dateRange(state, today) }
+  return { ...base, orderField, ascending }
 }
 
 export function sortFields(filters: Filters): Sort[] {

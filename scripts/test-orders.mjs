@@ -15,7 +15,7 @@ test('order limits and free text', () => {
   }
 })
 
-export async function runSearch(json, options = {}, expected = {}) {
+export async function runSearch(json, options = {}, expected = {}, exact = false) {
   const script = readFileSync('src-tauri/src/dianxiaomi_orders.js', 'utf8')
   const query = { accountKey: 'test', searchType: 'orderId', orderSearchType: '1', content: 'A,B', pageNo: 2, requestId: 'xyz', ...options }
   let result
@@ -33,6 +33,7 @@ export async function runSearch(json, options = {}, expected = {}) {
       assert.equal(url, browsing ? '/api/package/list.json' : '/api/package/searchPackage.json')
       assert.equal(method, 'POST')
       assert.equal(credentials, 'include')
+      if (exact) assert.deepEqual([...body], Object.entries(expected))
       for (const [key, value] of Object.entries({pageSize:browsing?'100':'300',pageNo:'2',...(!browsing && {content:'A,B',searchType:'orderId',orderSearchType:'1',shopId:'-1'}), ...expected})) {
         assert.equal(body.get(key), value)
       }
@@ -276,20 +277,35 @@ test('desk list forwards group, country, sort, shop and inclusive date boundarie
   assert.equal(result.rows[0].order_timeout_time, 12345)
 })
 
-test('all orders clears the shipping window and never sends date parameters', async () => {
-  const shipped = { ...defaults, ...groupFilters('shipped'), shopId: '111', country: 'CA' }
+test('all orders matches the browser form after switching groups, paging and returning from search', async () => {
+  const shipped = { ...defaults, ...groupFilters('shipped'), shopId: '111' }
   const all = { ...shipped, ...groupFilters('-1') }
   assert.equal(all.startTime, '')
   assert.equal(all.endTime, '')
+  assert.equal(all.pageSize, 300)
   const page = { code: 0, data: { page: { list: [{ id: '123' }] } } }
-  for (const pageNo of [1, 2]) {
-    const result = await runSearch(page, { filters: all, content: '', pageNo },
-      { pageNo: String(pageNo), startTime: null, endTime: null, state: '', shopId: '111', country: 'CA' })
-    assert.equal(result.rows.length, 1)
+  const browser = {
+    pageNo:'1', pageSize:'300', shopId:'111', state:'', platform:'', isSearch:'1', searchType:'orderId',
+    authId:'-1', startTime:'', endTime:'', country:'', orderField:'order_create_time',
+    isVoided:'-1', isRemoved:'-1', ruleId:'-1', sysRule:'', applyType:'', applyStatus:'',
+    printJh:'-1', printMd:'-1', commitPlatform:'', productStatus:'', jhComment:'-1', storageId:'0',
+    isOversea:'-1', isFree:'-1', isBatch:'-1', history:'', custom:'-1', timeOut:'0',
+    refundStatus:'0', buyerAccount:'', forbiddenStatus:'-1', forbiddenReason:'0', behindTrack:'-1',
+    orderId:'', axios_cancelToken:'true',
   }
-  const search = await runSearch(page, { filters: { ...all, mode: 'search' } },
-    { pageSize: '100', shopId: '111', startTime: null, endTime: null })
-  assert.equal(search.rows.length, 1)
+  const search = { ...all, mode:'search', pageSize:100, ascending:false, orderField:'order_pay_time' }
+  const searched = await runSearch(page, { filters:search }, { pageSize:'100', shopId:'111', startTime:null, endTime:null })
+  assert.ok(searched.rows, searched.error)
+  for (const [filters, pageNo] of [[all,1],[all,2],[{...all,shopId:'222'},1],[{...search,...groupFilters('-1')},1]]) {
+    const result = await runSearch(page, { filters, content:'', pageNo },
+      { ...browser, pageNo:String(pageNo), shopId:filters.shopId }, true)
+    assert.ok(result.rows, result.error)
+    assert.equal(result.pageSize, 300)
+  }
+  const manual = { ...all, country:'CA', pageSize:50, orderField:'sku', ascending:false }
+  const result = await runSearch(page, { filters:manual, pageNo:1, content:'' },
+    { ...browser, country:'CA', pageSize:'50', orderField:'sku', isSearch:'0' }, true)
+  assert.ok(result.rows, result.error)
 })
 
 test('desk merges three independent cursors across pages and retains each account', async () => {
@@ -350,7 +366,7 @@ test('desk catalog projects only shop labels and order counts', async () => {
 
 test('desk list group presets keep distinct shipping outcomes and platform flags', async () => {
   for (const [key, expected, label] of [
-    ['-1', { state:'', isVoided:'-1', isRemoved:'-1', isFree:'-1', isBatch:'-1', orderField:'order_create_time', isSearch:'1' }],
+    ['-1', { pageSize:'300', startTime:'', endTime:'', state:'', isVoided:'-1', isRemoved:'-1', isFree:'-1', isBatch:'-1', orderField:'order_create_time', isSearch:'1' }],
     ['processed', { state:'processed', applyStatus:'success', isOversea:'0' }],
     ['allocated_has', { state:'allocated_has', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'1' }],
     ['allocated_out', { state:'allocated_out', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'1' }],

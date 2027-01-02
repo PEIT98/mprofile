@@ -205,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "全部订单取消近 90 天限制，列表和翻页不再传起止日期。发货成功分组仍保留近 90 天范围。"
+          $notes = "全部订单对齐店小秘网页版，默认每页 300 条，按下单时间升序查询，起止日期传空字符串。保留手动排序和分页，发货成功仍查近 90 天。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

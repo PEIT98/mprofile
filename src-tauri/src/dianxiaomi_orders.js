@@ -19,7 +19,7 @@
   const body = new URLSearchParams(browsing ? {
     pageNo: String(pageNo), pageSize: String(pageSize), shopId: filters.shopId, state: filters.state,
     platform: '', isSearch: filters.ascending ? '1' : '0', searchType: 'orderId', authId: '-1',
-    ...(group === '-1' ? {} : { startTime: filters.startTime, endTime: filters.endTime }),
+    startTime: group === '-1' ? '' : filters.startTime, endTime: group === '-1' ? '' : filters.endTime,
     country: filters.country, orderField: filters.orderField,
     isVoided: '0', isRemoved: '0', ruleId: '-1', sysRule: '', applyType: '', applyStatus: '',
     printJh: '-1', printMd: '-1', commitPlatform: '', productStatus: '', jhComment: '-1',
