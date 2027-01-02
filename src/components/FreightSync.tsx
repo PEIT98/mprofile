@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {invoke,isTauri} from '@tauri-apps/api/core'
-import {createSheet,decode,head,publish,readSheet,summary,verifySheet,type RequestVika,type Snapshot} from '../lib/freight/vika'
+import {createSheet,decode,head,publish,readSheet,revision,summary,verifySheet,type RequestVika,type Snapshot} from '../lib/freight/vika'
 import {replaceLocal,type Saved} from '../lib/freight/storage'
 import './freightSync.css'
 
@@ -15,6 +15,7 @@ function sheetId(input:string){
 }
 const credential=(token?:string)=>invoke<boolean>('vika_credentials',{token:token??null})
 const delay=(n:number)=>new Promise(resolve=>setTimeout(resolve,n))
+let syncing=false
 let available=0
 function api(id:string):RequestVika{
   return async(action,payload={})=>{
@@ -31,7 +32,7 @@ function api(id:string):RequestVika{
   }
 }
 async function fingerprint(data:Snapshot){
-  const raw=JSON.stringify([data.quotes.map(q=>[q.key,q.version]).sort(),data.defaults.exchange,data.defaults.margin,data.zones])
+  const raw=JSON.stringify([data.quotes.map(q=>[q.key,q.version,q.rates.map(r=>[r.adjusted,r.adjustedFee])]).sort(),data.defaults.exchange,data.defaults.margin,data.zones])
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
   return Array.from(new Uint8Array(bytes)).join('-')
 }
@@ -55,10 +56,11 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
   }
   async function run(job:()=>Promise<void>){
     if(busy||running)return
-    setRunning(true);lock(true);setProgress('正在连接维格表…');setError('')
+    if(syncing){setError('上次同步仍在进行，请稍后重新打开物流报价');return}
+    syncing=true;setRunning(true);lock(true);setProgress('正在连接维格表…');setError('')
     try{await job()}
     catch(e){setError(e instanceof Error?e.message:String(e));setProgress('')}
-    finally{lock(false);setRunning(false)}
+    finally{syncing=false;lock(false);setRunning(false)}
   }
   async function bind(create:boolean){
     let id=sheetId(sheet)
@@ -76,9 +78,9 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
       setSpace('')
     }
     setSheet(id)
-    await verifySheet(api(id))
+    const editable=await verifySheet(api(id))
     remember({...(options.sheet===id?options:initial),sheet:id})
-    setEdit(false);setProgress(create?'专用表已创建，请点击「上传并替换云端」':'已连接专用表')
+    setEdit(false);setProgress(create?'专用表已创建，请点击「上传并替换云端」':editable?'已连接专用表':'已连接旧版表，仅支持下载。请创建新版专用表以便在线改价。')
   }
   async function disconnect(){
     if(!confirm('移除本机保存的维格表 Token 和连接设置？云端和本地报价都会保留。')){setProgress('');return}
@@ -88,14 +90,15 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
   async function upload(){
     const result=await publish(api(options.sheet),data,text=>confirm('维格表 '+options.sheet+'\n'+text),setProgress)
     if(!result){setProgress('已取消上传');return}
-    remember({...options,version:result.发布版本,time:result.发布时间,local:await fingerprint(data)})
+    remember({...options,version:result.revision,time:result.fields.发布时间,local:await fingerprint(data)})
     setProgress('已用本地数据替换云端 · '+summary(data))
   }
   async function download(auto=false){
     const rows=await readSheet(api(options.sheet))
     const info=head(rows)?.fields
-    if(!info)throw Error('专用表尚未发布报价')
-    if(auto&&info.发布版本===options.version){setProgress('');return}
+    if(!info?.发布版本)throw Error('专用表尚未发布报价')
+    const online=await revision(rows)
+    if(auto&&online===options.version){setProgress('');return}
     if(auto&&(saved.length||data.zones.length||data.defaults.exchange||data.defaults.margin)&&await fingerprint(data)!==options.local){
       setError('云端有新版，本地有未同步的修改。请手动选择上传或下载。');setProgress('');return
     }
@@ -106,7 +109,7 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     }
     const next=await replaceLocal(remote.quotes,remote.zones,remote.defaults,saved,data.zones,data.defaults)
     apply(next,remote)
-    remember({...options,version:info.发布版本,time:info.发布时间,local:await fingerprint(remote)})
+    remember({...options,version:online,time:info.发布时间,local:await fingerprint(remote)})
     setProgress('已下载并保存到本机 · '+summary(remote))
   }
   useEffect(()=>{
@@ -136,15 +139,20 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
         </fieldset>:<>
           <div className="fr-tools"><span>专用表</span><b>{options.sheet}</b>
             <button disabled={disabled} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(options.sheet);setProgress('已复制表 ID')})}>复制表 ID</button>
-            <span>上次同步的版本　{options.time?new Date(options.time).toLocaleString():'尚未同步'}</span>
+            <span>云端发布时间　{options.time?new Date(options.time).toLocaleString():'尚未同步'}</span>
           </div>
           <p>本机　{summary(data)}</p>
           <div className="fr-tools">
-            <button className="fr-primary" disabled={disabled} onClick={()=>void run(()=>download())}>下载到本地</button>
+            <button className="fr-primary" disabled={disabled} onClick={()=>void run(()=>download())}>同步到本地</button>
             <button disabled={disabled||!saved.length} onClick={()=>void run(upload)}>上传并替换云端</button>
             <label><input type="checkbox" disabled={disabled} checked={options.auto} onChange={e=>remember({...options,auto:e.target.checked})}/> 进入物流报价时自动下载新版</label>
           </div>
-          <p>上传会清除云端旧报价，仅保留本机所有已保存渠道、调价、标签、邮编分区、汇率与利润率。请勿同时上传。</p>
+          <details><summary>如何在维格表里查看目录和改价？</summary>
+            <p>按「记录类型」筛选。渠道目录可按物流商分组，查看渠道、货物标签和报价条数。</p>
+            <p>报价明细按国家和重量段列出。只修改已有金额的格子，公斤价和每票费或首重费和续重费均可填 0。</p>
+            <p>计算设置可改汇率和利润率百分比，20 表示 20%。请勿修改同步数据或删除行。在线改完，其他电脑点「同步到本地」。</p>
+          </details>
+          <p>上传会清除云端旧数据，含未下载的在线修改。请勿同时上传或编辑。</p>
         </>}
       </>}
       {progress&&<p role="status">{progress}</p>}

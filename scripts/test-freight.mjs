@@ -301,7 +301,7 @@ test('freight price editor: first and additional units remain separate',()=>{
   assert.equal(cost(next.active.rates[0],501).shipping,37)
 })
 
-import {columns,createSheet,publish,decode,head,readSheet} from '../src/lib/freight/vika.ts'
+import {columns,createSheet,publish,decode,head,readSheet,revision} from '../src/lib/freight/vika.ts'
 function vikaMock(){
   let seq=0,rows=[]
   const fields=columns.map(name=>({name,type:name==='报价数据'?'Text':'SingleText'}))
@@ -347,8 +347,25 @@ test('Vika: checked whole-library replacement, interrupted upload, cleanup and b
   assert.deepEqual(await read(),JSON.parse(JSON.stringify(next)))
   await send(request,next)
   const rows=await readSheet(request)
-  assert.equal(rows.length,3)
+  assert.equal(rows.length,6)
   assert.equal(head(rows).fields.渠道数,'1')
+  const rate=rows.find(r=>r.fields.分片==='R0.1')
+  const dir=rows.filter(r=>r.fields.记录类型==='渠道目录')
+  assert.equal(dir.length,1)
+  assert.equal(dir[0].fields.报价条数,'2')
+  assert.equal(dir[0].fields.物流商,quotes[0].carrier)
+  const updates=[{recordId:rate.recordId,fields:{公斤价:'33.5',每票费:'0'}},
+    {recordId:head(rows).recordId,fields:{汇率:'7.17',利润率百分比:'0'}}]
+  await request('update',{records:updates})
+  assert.notEqual(await revision(rows),await revision(await readSheet(request)))
+  const online=await read()
+  assert.equal(online.quotes[0].rates[1].adjusted,33.5)
+  assert.equal(online.quotes[0].rates[1].adjustedFee,0)
+  assert.deepEqual(online.defaults,{exchange:'7.17',margin:'0'})
+  await request('update',{records:[{recordId:rate.recordId,fields:{公斤价:'-5'}}]})
+  await assert.rejects(read(),/公斤价/)
+  await send(request,next)
+  assert.deepEqual(await read(),JSON.parse(JSON.stringify(next)))
   await assert.rejects(send(request,{...data,quotes:[]}))
   await publish(request,data,()=>false,()=>{})
   assert.equal((await read()).quotes.length,1)

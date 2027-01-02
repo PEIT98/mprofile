@@ -1,4 +1,5 @@
-import {normalize} from './quote.ts'
+import {readPrice} from './prices.ts'
+import {normalize,labelsOf,grams} from './quote.ts'
 import {carriers} from './rates.ts'
 import type {Table} from './zones.ts'
 import {acceptable, type Defaults, type Quote} from './storage.ts'
@@ -7,8 +8,12 @@ export type Snapshot={quotes:Quote[];zones:Table[];defaults:Defaults}
 export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create',payload?:unknown)=>Promise<unknown>
 type Fields=Record<string,string>
 type Row={recordId:string;fields:Fields}
-export const columns=['物流项目','发布版本','发布时间','渠道数','报价条数','汇率','利润率百分比','分片','校验值','报价数据']
-const manifest='mprofile 物流报价 v1'
+const legacyColumns=['物流项目','发布版本','发布时间','渠道数','报价条数','汇率','利润率百分比','分片','校验值','报价数据']
+export const columns=['物流项目','记录类型','物流商','渠道代码','报价条数','国家地区','国家码','分区末端','重量区间',
+  '公斤价','每票费','首重费','续重费','汇率','利润率百分比','货物标签','参考时效','生效日期','渠道数','发布时间','发布版本','分片','校验值','报价数据']
+const legacyManifest='mprofile 物流报价 v1'
+const manifest='汇率和利润率'
+const detail='报价明细',catalog='渠道目录',settings='计算设置'
 const chunk=6000
 const maxRows=1000
 const maxSize=32*1024*1024
@@ -18,38 +23,42 @@ function check(condition:unknown,reason='报价不完整或格式不正确，请
   if(!condition)throw Error(reason)
 }
 export async function createSheet(request:RequestVika){
-  const result=await request('create',{name:'mprofile 物流报价',description:'专用同步表。上传时全量替换，请勿添加其他数据。',
+  const result=await request('create',{name:'mprofile 物流报价',description:'按记录类型筛选渠道目录、报价明细或计算设置。可改各项单价、汇率和利润率。软件上传会替换整张表，请勿增删行或改动同步数据。',
     fields:columns.map(name=>({name,type:name==='报价数据'?'Text':'SingleText'}))}) as {id:string}
   check(/^dst[a-zA-Z0-9]+$/.test(result?.id),'建表结果异常，请在维格表确认是否已创建')
   return result.id
 }
 export async function verifySheet(request:RequestVika){
   const {fields}=await request('fields') as {fields:{name:string;type:string}[]}
-  check(Array.isArray(fields)&&fields.length===columns.length&&columns.every(name=>
-    fields.some(f=>f.name===name&&f.type===(name==='报价数据'?'Text':'SingleText'))),
+  const match=(names:string[])=>Array.isArray(fields)&&fields.length===names.length&&names.every(name=>
+    fields.some(f=>f.name===name&&f.type===(name==='报价数据'?'Text':'SingleText')))
+  check(match(columns)||match(legacyColumns),
     '表结构不匹配，请使用软件创建的物流报价专用表')
+  return match(columns)
 }
 export async function readSheet(request:RequestVika){
   const rows:Row[]=[]
-  for(let page=1;page<=4;page++){
+  for(let page=1;page<=20;page++){
     const {records,total}=await request('list',{page}) as {records:Row[];total:number}
     check(Array.isArray(records)&&Number.isSafeInteger(total)&&total>=0,'维格表记录响应异常')
     rows.push(...records)
     if(rows.length===total)break
-    check(records.length&&rows.length<total&&page<4,'表格读取不完整或记录过多')
+    check(records.length&&rows.length<total&&page<20,'表格读取不完整或记录过多')
   }
   check(new Set(rows.map(r=>r.recordId)).size===rows.length&&rows.every(r=>validId(r.recordId)&&r.fields),
     '表格在读取期间发生变化，请重试')
   return rows
 }
 export function head(rows:Row[]){
-  const found=rows.filter(r=>r.fields.物流项目===manifest)
+  const found=rows.filter(r=>r.fields.物流项目===legacyManifest||r.fields.物流项目===manifest&&r.fields.记录类型===settings)
   check(found.length<=1,'云端存在多个版本标记，请检查专用表')
   return found[0]
 }
 function owned({fields:f}:Row){
-  return Object.values(f).every(v=>!v)||f.物流项目===manifest||
-    (/^MP · /.test(f.物流项目)&&/^[0-9a-f-]{36}$/.test(f.发布版本)&&/^\d+\.\d+$/.test(f.分片))
+  return Object.values(f).every(v=>!v)||f.物流项目===manifest&&f.记录类型===settings||
+    (/^[0-9a-f-]{36}$/.test(f.发布版本)&&(
+      (/^MP · /.test(f.物流项目)&&/^\d+\.\d+$/.test(f.分片))||
+      ([detail,catalog].includes(f.记录类型)&&/^[CR]\d+(?:\.\d+)?$/.test(f.分片))))
 }
 function validate(data:Snapshot){
   const {quotes,zones,defaults}=data
@@ -98,24 +107,24 @@ export async function encode(data:Snapshot){
   for(const [i,g] of groups.entries()){
     const encoded=await pack(g.value)
     for(let offset=0;offset<encoded.length;offset+=chunk){
-      parts.push({物流项目:'MP · '+g.label,发布版本:version,分片:i+'.'+offset/chunk,
-        报价条数:String(g.size),报价数据:encoded.slice(offset,offset+chunk)})
+      parts.push({物流项目:'MP · '+g.label,记录类型:'同步数据',发布版本:version,分片:i+'.'+offset/chunk,
+        报价数据:encoded.slice(offset,offset+chunk)})
     }
   }
   check(parts.length<maxRows,'报价分片过多，暂不支持上传')
-  const fields:Fields={物流项目:manifest,发布版本:version,发布时间:new Date().toISOString(),
+  const fields:Fields={物流项目:manifest,记录类型:settings,发布版本:version,发布时间:new Date().toISOString(),
     渠道数:String(data.quotes.length),报价条数:String(count(data)),汇率:data.defaults.exchange,
     利润率百分比:data.defaults.margin,分片:String(parts.length)}
   fields.校验值=await checksum(fields,parts)
   return {fields,parts}
 }
 function checksum(f:Fields,parts:Fields[]){
-  return digest(JSON.stringify([f.发布版本,f.发布时间,f.渠道数,f.报价条数,f.汇率||'',f.利润率百分比||'',
+  return digest(JSON.stringify([f.发布版本,f.发布时间,f.渠道数,f.报价条数,...(f.记录类型===settings?[]:[f.汇率||'',f.利润率百分比||'']),
     parts.map(p=>[p.分片,p.报价数据])]))
 }
 export async function decode(rows:Row[],f=head(rows)?.fields):Promise<Snapshot>{
   check(f&&f.发布版本,'云端尚未发布报价')
-  const parts=rows.map(r=>r.fields).filter(p=>p.发布版本===f.发布版本&&p.物流项目!==manifest)
+  const parts=rows.map(r=>r.fields).filter(p=>p.发布版本===f.发布版本&&p.物流项目!==manifest&&p.物流项目!==legacyManifest&&!/^[CR]/.test(p.分片))
     .sort((a,b)=>{
       const [i,j]=a.分片.split('.').map(Number),[x,y]=b.分片.split('.').map(Number)
       return i-x||j-y
@@ -147,45 +156,132 @@ export async function decode(rows:Row[],f=head(rows)?.fields):Promise<Snapshot>{
   }
   const data:Snapshot={zones:await unpack(groups[0]),quotes:[],defaults:{exchange:f.汇率||'',margin:f.利润率百分比||''}}
   for(const group of groups.slice(1))data.quotes.push(await unpack(group))
+  if(f.记录类型===settings)applyOnline(data,rows,f.发布版本)
   validate(data)
   check(String(count(data))===f.报价条数)
   return data
 }
 
-// Stage an immutable set, verify it, switch the one live marker, then purge
-// ONLY the IDs seen before upload. Incomplete uploads never become current.
+// Visible cells are the price source. The compressed base preserves original rates,
+// weight rules, import metadata and postcode maps even after a manual price change.
+const money=['公斤价','每票费','首重费','续重费']
+function sheetRows(data:Snapshot,version:string){
+  const list:Fields[]=[],rates:Fields[]=[]
+  const sorted=data.quotes.map((c,i)=>({c,i})).sort((a,b)=>
+    carriers.indexOf(a.c.carrier)-carriers.indexOf(b.c.carrier)||a.c.name.localeCompare(b.c.name,'zh-CN'))
+  for(const {c,i} of sorted){
+    const shared={物流项目:c.name,物流商:c.carrier,渠道代码:c.code,发布版本:version,生效日期:c.date}
+    list.push({...shared,记录类型:catalog,分片:'C'+i,报价条数:String(c.rates.length),货物标签:labelsOf(c).join('、')})
+    c.rates.forEach((r,j)=>{
+      const n=r.stepped?2:0
+      rates.push({...shared,记录类型:detail,分片:'R'+i+'.'+j,国家地区:r.countryCh,国家码:r.code,分区末端:r.area,
+        重量区间:grams(r),参考时效:r.eta,[money[n]]:String(r.adjusted??r.price),[money[n+1]]:String(r.adjustedFee??r.fee)})
+    })
+  }
+  return [...list,...rates]
+}
+function applyOnline(data:Snapshot,rows:Row[],version:string){
+  const list=rows.filter(r=>r.fields.发布版本===version&&/^[CR]/.test(r.fields.分片))
+  const expected=sheetRows(data,version)
+  const byIndex=new Map(list.map(r=>[r.fields.分片,r.fields]))
+  check(list.length===expected.length&&list.length===byIndex.size,'目录或报价明细缺失、重复或正在更新，请稍后重试')
+  for(const base of expected){
+    const f=byIndex.get(base.分片)
+    check(f,'云端缺少 '+base.物流项目+' 的报价行')
+    const [i,j]=base.分片.slice(1).split('.').map(Number)
+    const channel=data.quotes[i]
+    const label=base.物流商+' · '+base.物流项目+' '+(base.国家地区||'')+' '+(base.重量区间||'')
+    for(const key of Object.keys(base)){
+      if(money.includes(key))continue
+      check((f[key]??'')===base[key],label+' 的「'+key+'」已变化，请仅修改价格、汇率和利润率')
+    }
+    if(base.记录类型===catalog)continue
+    const rate=channel.rates[j]
+    const n=rate.stepped?2:0
+    for(const [k,name] of money.entries()){
+      if(k!==n&&k!==n+1){
+        check(!f[name],label+' 的「'+name+'」应留空')
+        continue
+      }
+      const value=readPrice(String(f[name]??''))
+      check(value!==undefined,label+' 的「'+name+'」无效，请填写非负金额，最多 6 位小数')
+      const field=k===n?'adjusted':'adjustedFee'
+      if(value!==(rate[field]??(k===n?rate.price:rate.fee))){
+        if(value===(k===n?rate.price:rate.fee))delete rate[field]
+        else rate[field]=value
+      }
+    }
+  }
+}
+export async function revision(rows:Row[]){
+  const f=head(rows)?.fields
+  check(f,'云端尚未发布报价')
+  // Direct edits do not bump the software's publish version.
+  return digest(JSON.stringify(rows.filter(r=>r.fields.发布版本===f.发布版本)
+    .map(r=>[r.recordId,...columns.map(c=>r.fields[c]||'')]).sort((a,b)=>a[0].localeCompare(b[0]))))
+}
+function sameRows(rows:Row[],wanted:Fields[]){
+  const found=new Map(rows.map(r=>[r.fields.分片,r.fields]))
+  return found.size===wanted.length&&rows.length===wanted.length&&wanted.every(f=>{
+    const actual=found.get(f.分片)
+    return actual&&columns.every(k=>(actual[k]??'')===(f[k]??''))
+  })
+}
+
+// Reuse old detail slots so a full replacement does not need twice the row
+// quota. Only publish the new marker after all edited cells have been verified.
+// A partially written version is rejected at download, never merged locally.
 export async function publish(request:RequestVika,data:Snapshot,confirm:(text:string)=>boolean,notice:(text:string)=>void){
   const {fields,parts}=await encode(data)
-  await verifySheet(request)
-  const before=await readSheet(request),current=head(before)
+  check(await verifySheet(request),'这是旧版压缩表，请在连接设置中新建支持在线改价的专用表')
+  const before=await readSheet(request)
+  let current=head(before)
   check(before.every(owned),'发现非报价记录，已停止覆盖，请重新创建专用表')
+  const wanted=[...sheetRows(data,fields.发布版本),...parts]
+  check(wanted.length<20000,'本地明细过多，已停止上传')
   if(!confirm('确认清空专用表的旧数据，完全替换为本地报价？\n云端 '+(current?.fields.发布时间||'尚未发布')+
-    ' · '+(current?.fields.渠道数||0)+' 个渠道\n本地 '+summary(data)+'\n本地没有的渠道、调价和分区将从云端移除。'))return
-  for(let i=0;i<parts.length;i+=10){
-    notice('上传报价 '+Math.min(i+10,parts.length)+' / '+parts.length)
-    await request('add',{records:parts.slice(i,i+10).map(fields=>({fields}))})
+    ' · '+(current?.fields.渠道数||0)+' 个渠道\n本地 '+summary(data)+'\n在线改价也会被覆盖。上传期间请勿关闭软件或同时编辑。'))return
+  if(!current){
+    await request('add',{records:[{fields:{物流项目:manifest,记录类型:settings}}]})
+    current=head(await readSheet(request))
+    check(current&&!current.fields.发布版本,'无法确认专用表的计算设置行，请检查其他设备是否正在上传')
   }
-  notice('正在回读并校验报价…')
-  const staged=await readSheet(request)
-  await decode(staged,fields)
-  const identity=(rows:Row[])=>rows.map(r=>r.recordId+':'+r.fields.发布版本).sort().join('|')
-  check(identity(staged.filter(r=>r.fields.发布版本!==fields.发布版本))===identity(before)&&staged.every(owned),
-    '其他电脑正在修改云端，请稍后重试')
-  await request(current?'update':'add',{records:[current?{recordId:current.recordId,fields}:{fields}]})
+  const old=before.filter(r=>r.recordId!==current?.recordId)
+  const slots=old.slice(0,wanted.length)
+  const batches=async (action:'add'|'update',records:unknown[],start:number)=>{
+    for(let i=0;i<records.length;i+=10){
+      notice('上传目录和报价 '+(start+Math.min(i+10,records.length))+' / '+wanted.length)
+      await request(action,{records:records.slice(i,i+10)})
+    }
+  }
+  try{
+    // Grow before overwriting so an insufficient row quota leaves live cells alone.
+    await batches('add',wanted.slice(slots.length).map(fields=>({fields})),0)
+    await batches('update',slots.map(({recordId,fields:previous},i)=>{
+      const row:Record<string,string|null>={...wanted[i]}
+      for(const k of columns)if(previous[k]&&!row[k])row[k]=null
+      return {recordId,fields:row}
+    }),wanted.length-slots.length)
+    notice('正在回读并校验报价…')
+    const staged=await readSheet(request)
+    check(head(staged)?.recordId===current.recordId&&head(staged)?.fields.发布版本===current.fields.发布版本&&
+      sameRows(staged.filter(r=>r.fields.发布版本===fields.发布版本),wanted),'云端发生变化或写入不完整')
+    await decode(staged,fields)
+    await request('update',{records:[{recordId:current.recordId,fields:{...fields,
+      汇率:fields.汇率||null,利润率百分比:fields.利润率百分比||null}}]})
+  }catch(e){throw Error((e instanceof Error?e.message:String(e))+'。本机报价保留，请检查后重新全量上传，完成前请勿下载。')}
   const live=await readSheet(request)
   check(head(live)?.fields.发布版本===fields.发布版本,'云端版本已变化，请刷新核对')
   await decode(live)
-  const old=before.filter(r=>r.recordId!==current?.recordId)
+  const extra=old.slice(slots.length)
   try{
-    for(let i=0;i<old.length;i+=10){
-      notice('正在清理云端旧数据 '+Math.min(i+10,old.length)+' / '+old.length)
-      await request('remove',{ids:old.slice(i,i+10).map(r=>r.recordId).join(',')})
+    for(let i=0;i<extra.length;i+=10){
+      notice('正在清理云端旧数据 '+Math.min(i+10,extra.length)+' / '+extra.length)
+      await request('remove',{ids:extra.slice(i,i+10).map(r=>r.recordId).join(',')})
     }
-    if(old.length){
-      const final=await readSheet(request)
-      check(final.length===parts.length+1&&head(final)?.fields.发布版本===fields.发布版本)
-      await decode(final)
-    }
+    const final=extra.length?await readSheet(request):live
+    check(final.length===wanted.length+1&&head(final)?.fields.发布版本===fields.发布版本)
+    await decode(final)
+    return {fields,revision:await revision(final)}
   }catch{throw Error('新版已发布，但旧数据清理未确认完成，请检查网络后重新上传')}
-  return fields
 }
