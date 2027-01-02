@@ -301,10 +301,10 @@ test('freight price editor: first and additional units remain separate',()=>{
   assert.equal(cost(next.active.rates[0],501).shipping,37)
 })
 
-import {columns,createSheet,publish,decode,head,readSheet,revision} from '../src/lib/freight/vika.ts'
+import {initializeEmpty,verifySheet,listSpaces,sheetId,columns,createSheet,publish,decode,head,readSheet,revision} from '../src/lib/freight/vika.ts'
 function vikaMock(){
   let seq=0,rows=[]
-  const fields=columns.map(name=>({name,type:name==='报价数据'?'Text':'SingleText'}))
+  const fields=columns.map((name,i)=>({name,type:!i||name==='报价数据'?'Text':'SingleText',property:{}}))
   const request=async(action,payload={})=>{
     if(action==='create'){assert.deepEqual(payload.fields,fields);return {id:'dstTest'}}
     if(action==='fields')return {fields}
@@ -373,4 +373,55 @@ test('Vika: checked whole-library replacement, interrupted upload, cleanup and b
   await assert.rejects(decode(rows),/校验/)
   await request('add',{records:[{fields:{物流项目:'other'}}]})
   await assert.rejects(send(request,data),/非报价/)
+})
+test('Vika: identify target, initialize a default blank sheet, resume after 400 and sync using original title',async()=>{
+  assert.equal(sheetId('https://api.vika.cn/fusion/v1/datasheets/dstTest/records?viewId=viwAny'),'dstTest')
+  assert.equal(sheetId('spcExample'),'')
+  const space={id:'spcDemo',name:'样例空间站'}
+  assert.deepEqual(await listSpaces(async()=>({spaces:[space]})),[space])
+  const fields=[{name:'标题',type:'Text',isPrimary:true},{name:'选项',type:'SingleSelect'},{name:'附件',type:'Attachment'}]
+  const storage=vikaMock()
+  let stop=true
+  const request=async(action,payload)=>{
+    if(action==='fields')return {fields}
+    if(action==='addField'){
+      assert.equal(payload.space,space.id)
+      assert.ok(payload.field.property)
+      if(stop&&fields.length===6)throw Error('400 invalid field')
+      assert.ok(!fields.some(f=>f.name===payload.field.name))
+      fields.push(payload.field)
+      return {}
+    }
+    if(action==='update'||action==='add')for(const r of payload.records){
+      assert.ok(!Object.hasOwn(r.fields,'物流项目'))
+      assert.ok(r.fields.标题)
+    }
+    return storage(action,payload)
+  }
+  await storage('add',{records:[{fields:{附件:[]}}, {fields:{}},{fields:{标题:null}}]})
+  await assert.rejects(verifySheet(request),/初始化空表/)
+  assert.equal(await initializeEmpty(request,space.id,()=>false,()=>{}),false)
+  assert.equal(fields.length,3)
+  await assert.rejects(initializeEmpty(request,space.id,()=>true,()=>{}),/400 invalid field/)
+  stop=false
+  await initializeEmpty(request,space.id,()=>true,()=>{})
+  assert.equal(fields.length,26)
+  assert.equal(await verifySheet(request),true)
+  const {channels,tables}=await parseBook(book)
+  const local={quotes:channels.map(c=>revised(c,'mock.xlsx').active),zones:tables,defaults:{margin:'0',exchange:'7.25'}}
+  for(let i=0;i<2;i++){
+    await publish(request,local,()=>true,()=>{})
+    assert.deepEqual(await decode(await readSheet(request)),JSON.parse(JSON.stringify(local)))
+  }
+})
+test('Vika: ordinary data or extra fields must never be initialized or cleared',async()=>{
+  for(const cells of [{标题:'现有资料'},{附件:[{name:'keep.pdf'}]},{选项:'保留'},{标题:0}]){
+    const req=async(action)=>{
+      if(action==='fields')return {fields:[{name:'标题',type:'Text'}]}
+      if(action==='list')return {total:1,records:[{recordId:'recTest',fields:cells}]}
+      assert.fail('write attempted')
+    }
+    await assert.rejects(initializeEmpty(req,'spcDemo',()=>true,()=>{}),/已有内容|存在数据/)
+  }
+  await assert.rejects(verifySheet(async()=>({fields:[{name:'客户资料',type:'Text'}]})),/其他用途/)
 })

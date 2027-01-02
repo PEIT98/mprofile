@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import {invoke,isTauri} from '@tauri-apps/api/core'
-import {createSheet,decode,head,publish,readSheet,revision,summary,verifySheet,type RequestVika,type Snapshot} from '../lib/freight/vika'
+import {initializeEmpty,sheetId,listSpaces,type Space,createSheet,decode,head,publish,readSheet,revision,summary,verifySheet,type RequestVika,type Snapshot} from '../lib/freight/vika'
 import {replaceLocal,type Saved} from '../lib/freight/storage'
 import './freightSync.css'
 
@@ -9,9 +9,6 @@ const initial={sheet:'',auto:false,version:'',time:'',local:''}
 function config(){
   try{return {...initial,...JSON.parse(localStorage.getItem(key)||'{}')} as typeof initial}
   catch{return initial}
-}
-function sheetId(input:string){
-  return input.trim().match(/(?:^|\/)(dst[A-Za-z0-9]+)(?:$|[/?#])/)?.[1]||''
 }
 const credential=(token?:string)=>invoke<boolean>('vika_credentials',{token:token??null})
 const delay=(n:number)=>new Promise(resolve=>setTimeout(resolve,n))
@@ -43,6 +40,7 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
   const [edit,setEdit]=useState(!options.sheet)
   const [sheet,setSheet]=useState(options.sheet)
   const [space,setSpace]=useState('')
+  const [spaces,setSpaces]=useState<Space[]>([])
   const [token,setToken]=useState('')
   const [exists,setExists]=useState(false)
   const [progress,setProgress]=useState('')
@@ -54,7 +52,7 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     localStorage.setItem(key,JSON.stringify(next))
     setOptions(next)
   }
-  async function run(job:()=>Promise<void>){
+  async function run(job:()=>Promise<unknown>){
     if(busy||running)return
     if(syncing){setError('上次同步仍在进行，请稍后重新打开物流报价');return}
     syncing=true;setRunning(true);lock(true);setProgress('正在连接维格表…');setError('')
@@ -62,30 +60,48 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     catch(e){setError(e instanceof Error?e.message:String(e));setProgress('')}
     finally{syncing=false;lock(false);setRunning(false)}
   }
-  async function bind(create:boolean){
-    let id=sheetId(sheet)
-    if(create){
-      if(!/^spc[A-Za-z0-9]+$/.test(space.trim()))throw Error('请填写 spc 开头的空间站 ID')
-      if(!confirm('在 '+space.trim()+' 新建「mprofile 物流报价」专用表？')){setProgress('');return}
-    }else if(!id)throw Error('请粘贴软件创建的专用表链接或 dst 开头的 ID')
+  async function saveToken(){
     if(!exists&&!token.trim())throw Error('请填写维格表 API Token')
     if(token.trim()){
-      setExists(await credential(token.trim()))
+      setExists(await credential(token.trim().replace(/^Bearer\s+/i,'')))
       setToken('')
     }
-    if(create){
-      id=await createSheet(api(space.trim()))
-      setSpace('')
+  }
+  async function detect(){
+    await saveToken()
+    const found=await listSpaces(api(''))
+    setSpaces(found)
+    const selected=found.length===1?found[0].id:found.find(s=>s.id===space.trim())?.id||''
+    setSpace(selected)
+    setProgress(selected?'已选择空间站「'+found.find(s=>s.id===selected)?.name+'」':'请选择要使用的空间站')
+    return selected
+  }
+  async function bind(mode:'connect'|'create'|'init'){
+    let id=sheetId(sheet)
+    if(mode!=='create'&&!id)throw Error('请粘贴维格表链接或 dst 开头的表 ID')
+    if(mode==='connect'||space.trim())await saveToken()
+    if(mode!=='connect'){
+      const selected=space.trim()||await detect()
+      if(!selected)return
+      if(!/^spc[A-Za-z0-9]+$/.test(selected))throw Error('请选择空间站或填写 spc 开头的空间站 ID')
+      if(mode==='create'){
+        if(!confirm('在 '+selected+' 新建「mprofile 物流报价」专用表？')){setProgress('');return}
+        id=await createSheet(api(selected))
+        setSheet(id)
+      }else if(!await initializeEmpty(api(id),selected,t=>confirm('表 '+id+'\n'+t),setProgress)){
+        setProgress('已取消初始化');return
+      }
     }
     setSheet(id)
     const editable=await verifySheet(api(id))
     remember({...(options.sheet===id?options:initial),sheet:id})
-    setEdit(false);setProgress(create?'专用表已创建，请点击「上传并替换云端」':editable?'已连接专用表':'已连接旧版表，仅支持下载。请创建新版专用表以便在线改价。')
+    setEdit(false)
+    setProgress(!editable?'已连接旧版表，仅支持下载。请创建新版专用表以便在线改价。':mode==='connect'?'已连接专用表':'专用表已就绪，请点击「上传并替换云端」')
   }
   async function disconnect(){
     if(!confirm('移除本机保存的维格表 Token 和连接设置？云端和本地报价都会保留。')){setProgress('');return}
     await credential('')
-    setExists(false);setSheet('');setToken('');setSpace('');remember(initial);setEdit(true);setProgress('已断开连接')
+    setExists(false);setSheet('');setToken('');setSpace('');setSpaces([]);remember(initial);setEdit(true);setProgress('已断开连接')
   }
   async function upload(){
     const result=await publish(api(options.sheet),data,text=>confirm('维格表 '+options.sheet+'\n'+text),setProgress)
@@ -129,12 +145,16 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
           <button disabled={disabled} onClick={()=>{setToken('');setOpen(false)}}>收起</button>
         </div>
         {edit?<fieldset disabled={disabled}>
-          <label>API Token<input type="password" autoComplete="off" value={token} placeholder={exists?'已保存，留空沿用':'个人设置 → 开发者配置'} onChange={e=>setToken(e.target.value)}/></label>
-          <label>连接专用表<input value={sheet} placeholder="粘贴维格表网址或 dst 开头的 ID" onChange={e=>setSheet(e.target.value)}/>
-            <button className="fr-primary" onClick={()=>void run(()=>bind(false))}>保存并连接</button></label>
-          <label>首次建表<input value={space} placeholder="空间站 ID（spc 开头）" onChange={e=>setSpace(e.target.value)}/>
-            <button onClick={()=>void run(()=>bind(true))}>创建专用表</button></label>
-          <p>首次在一台电脑创建专用表，其余电脑连接同一个表 ID。Token 保存在本机 Windows 凭据管理器中。</p>
+          <label>API Token<input type="password" autoComplete="off" value={token} placeholder={exists?'已保存，留空沿用':'用户中心 → 开发者配置'} onChange={e=>{setToken(e.target.value);setSpaces([]);setSpace('')}}/>
+            <button onClick={()=>void run(detect)}>获取空间站</button></label>
+          <label>空间站{spaces.length?<select value={space} onChange={e=>setSpace(e.target.value)}>
+            <option value="">请选择空间站</option>{spaces.map(s=><option key={s.id} value={s.id}>{s.name} · {s.id}</option>)}</select>:
+            <input value={space} placeholder="点上方获取，或粘贴 spc 开头的 ID" onChange={e=>setSpace(e.target.value)}/>}
+            <button onClick={()=>void run(()=>bind('create'))}>创建专用表</button></label>
+          <label>已有表格<input value={sheet} placeholder="粘贴表格链接或 dst 开头的 ID" onChange={e=>setSheet(e.target.value)}/>
+            <div className="fr-tools"><button onClick={()=>void run(()=>bind('init'))}>初始化空表</button>
+            <button className="fr-primary" onClick={()=>void run(()=>bind('connect'))}>保存并连接</button></div></label>
+          <p>首次使用可新建专用表，或初始化现有空白表。其他电脑只需填写 Token 和表 ID，点「保存并连接」。</p>
           {exists&&<button onClick={()=>void run(disconnect)}>移除本机凭据</button>}
         </fieldset>:<>
           <div className="fr-tools"><span>专用表</span><b>{options.sheet}</b>

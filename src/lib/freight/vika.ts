@@ -5,7 +5,7 @@ import type {Table} from './zones.ts'
 import {acceptable, type Defaults, type Quote} from './storage.ts'
 
 export type Snapshot={quotes:Quote[];zones:Table[];defaults:Defaults}
-export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create',payload?:unknown)=>Promise<unknown>
+export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create'|'spaces'|'addField',payload?:unknown)=>Promise<unknown>
 type Fields=Record<string,string>
 type Row={recordId:string;fields:Fields}
 const legacyColumns=['物流项目','发布版本','发布时间','渠道数','报价条数','汇率','利润率百分比','分片','校验值','报价数据']
@@ -22,19 +22,82 @@ const validId=(s:string)=>/^rec[a-zA-Z0-9]+$/.test(s)
 function check(condition:unknown,reason='报价不完整或格式不正确，请重新上传'):asserts condition{
   if(!condition)throw Error(reason)
 }
+type Field={name:string;type:string;isPrimary?:boolean}
+export type Space={id:string;name:string}
+export function sheetId(input:string){
+  return input.trim().match(/(?:^|\/)(dst[A-Za-z0-9]+)(?:$|[/?#])/)?.[1]||''
+}
+export async function listSpaces(request:RequestVika){
+  const response=await request('spaces') as {spaces:Space[]}
+  check(Array.isArray(response?.spaces),'空间站列表响应异常')
+  const spaces=response.spaces.filter(s=>/^spc[A-Za-z0-9]+$/.test(s.id))
+  check(spaces.length,'当前账号没有可用的空间站，请核对 Token')
+  return spaces
+}
+function fieldFor(name:string){
+  // The primary column and long payload use the documented multiline type.
+  // SingleText needs a property object even when there is no default.
+  return {name,type:name===columns[0]||name==='报价数据'?'Text':'SingleText',property:{}}
+}
 export async function createSheet(request:RequestVika){
-  const result=await request('create',{name:'mprofile 物流报价',description:'按记录类型筛选渠道目录、报价明细或计算设置。可改各项单价、汇率和利润率。软件上传会替换整张表，请勿增删行或改动同步数据。',
-    fields:columns.map(name=>({name,type:name==='报价数据'?'Text':'SingleText'}))}) as {id:string}
+  const result=await request('create',{name:'mprofile 物流报价',fields:columns.map(fieldFor)}) as {id:string}
   check(/^dst[a-zA-Z0-9]+$/.test(result?.id),'建表结果异常，请在维格表确认是否已创建')
   return result.id
 }
+const defaultColumns=['选项','附件']
+async function schema(request:RequestVika){
+  const {fields}=await request('fields') as {fields:Field[]}
+  check(Array.isArray(fields)&&fields.length,'维格表未返回字段，请检查权限和表 ID')
+  const primary=fields.find(f=>f.isPrimary)??fields[0]
+  const alias=primary.name==='标题'&&!fields.some(f=>f.name===columns[0])
+  const mapped=fields.map(f=>alias&&f.name==='标题'?{...f,name:columns[0]}:f)
+  const extra=mapped.find(f=>!columns.includes(f.name)&&!(alias&&defaultColumns.includes(f.name)))
+  check(!extra,'发现其他用途的列「'+extra?.name+'」，请使用新的空白表')
+  for(const f of mapped){
+    if(!columns.includes(f.name))continue
+    check(f.type==='Text'||(f.name!=='报价数据'&&f.type==='SingleText'),
+      '「'+f.name+'」列类型不匹配，需要'+(f.name==='报价数据'?'多行文本':'文本'))
+  }
+  const names=new Set(mapped.map(f=>f.name))
+  const missing=columns.filter(k=>!names.has(k))
+  const legacy=!alias&&names.size===legacyColumns.length&&legacyColumns.every(k=>names.has(k))
+  return {missing,legacy,alias}
+}
 export async function verifySheet(request:RequestVika){
-  const {fields}=await request('fields') as {fields:{name:string;type:string}[]}
-  const match=(names:string[])=>Array.isArray(fields)&&fields.length===names.length&&names.every(name=>
-    fields.some(f=>f.name===name&&f.type===(name==='报价数据'?'Text':'SingleText')))
-  check(match(columns)||match(legacyColumns),
-    '表结构不匹配，请使用软件创建的物流报价专用表')
-  return match(columns)
+  const {missing,legacy}=await schema(request)
+  check(legacy||!missing.length,'缺少 '+missing.length+' 个报价字段。若这是新建的空表，请选择空间站后点「初始化空表」')
+  return !legacy
+}
+export async function initializeEmpty(request:RequestVika,space:string,approve:(text:string)=>boolean,notice:(text:string)=>void){
+  check(/^spc[A-Za-z0-9]+$/.test(space),'请先选择空间站')
+  const {missing,legacy}=await schema(request)
+  check(!legacy,'旧版报价表请保留，请新建一张空表')
+  if(!missing.length)return true
+  const rows=await readSheet(request)
+  check(rows.every(r=>Object.values(r.fields).every(emptyCell)),'该表已有内容，已停止初始化。请使用空白表')
+  if(!approve('将为这张空表补齐 '+missing.length+' 个报价字段，保留原有列和视图。确认初始化？'))return false
+  for(const [i,name] of missing.entries()){
+    notice('正在添加「'+name+'」 '+(i+1)+' / '+missing.length)
+    try{await request('addField',{space,field:fieldFor(name)})}
+    catch(e){throw Error('添加「'+name+'」失败，可再次初始化续建。'+(e instanceof Error?e.message:String(e)))}
+  }
+  return true
+}
+function emptyCell(value:unknown){
+  return value==null||value===''||Array.isArray(value)&&!value.length
+}
+// Keep the original primary column of a user-created blank table. Never delete
+// default fields or silently replace values someone has since entered there.
+function writable(request:RequestVika,alias:boolean):RequestVika{
+  if(!alias)return request
+  return (action,body)=>{
+    if(action!=='add'&&action!=='update')return request(action,body)
+    const {records}=body as {records:Row[]}
+    return request(action,{records:records.map(({fields,...rest})=>{
+      const {物流项目,...others}=fields
+      return {...rest,fields:{...others,标题:物流项目}}
+    })})
+  }
 }
 export async function readSheet(request:RequestVika){
   const rows:Row[]=[]
@@ -47,6 +110,17 @@ export async function readSheet(request:RequestVika){
   }
   check(new Set(rows.map(r=>r.recordId)).size===rows.length&&rows.every(r=>validId(r.recordId)&&r.fields),
     '表格在读取期间发生变化，请重试')
+  for(const r of rows){
+    const f=r.fields
+    if(Object.hasOwn(f,'标题')&&!Object.hasOwn(f,'物流项目')){
+      f.物流项目=f.标题
+      delete f.标题
+    }
+    for(const k of defaultColumns){
+      check(emptyCell(f[k]),'默认列「'+k+'」存在数据，已停止同步以避免误删')
+      delete f[k]
+    }
+  }
   return rows
 }
 export function head(rows:Row[]){
@@ -55,7 +129,7 @@ export function head(rows:Row[]){
   return found[0]
 }
 function owned({fields:f}:Row){
-  return Object.values(f).every(v=>!v)||f.物流项目===manifest&&f.记录类型===settings||
+  return Object.values(f).every(emptyCell)||f.物流项目===manifest&&f.记录类型===settings||
     (/^[0-9a-f-]{36}$/.test(f.发布版本)&&(
       (/^MP · /.test(f.物流项目)&&/^\d+\.\d+$/.test(f.分片))||
       ([detail,catalog].includes(f.记录类型)&&/^[CR]\d+(?:\.\d+)?$/.test(f.分片))))
@@ -233,7 +307,9 @@ function sameRows(rows:Row[],wanted:Fields[]){
 // A partially written version is rejected at download, never merged locally.
 export async function publish(request:RequestVika,data:Snapshot,confirm:(text:string)=>boolean,notice:(text:string)=>void){
   const {fields,parts}=await encode(data)
-  check(await verifySheet(request),'这是旧版压缩表，请在连接设置中新建支持在线改价的专用表')
+  const layout=await schema(request)
+  check(!layout.missing.length,'缺少报价字段，请在连接设置中初始化空表，或创建新版专用表')
+  request=writable(request,layout.alias)
   const before=await readSheet(request)
   let current=head(before)
   check(before.every(owned),'发现非报价记录，已停止覆盖，请重新创建专用表')

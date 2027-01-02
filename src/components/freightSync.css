@@ -10,3 +10,10 @@
 .fr-sync p[role=alert] { color:#c24131; }
 .fr-sync b { user-select:text; }
 .freight>fieldset { border:0; margin:0; padding:0; min-width:0; }
+
+.fr-sync fieldset label { grid-template-columns:90px minmax(150px,500px) max-content; }
+.fr-sync fieldset label select { min-width:0; width:100%; }
+@media(max-width:760px){
+  .fr-sync fieldset label { grid-template-columns:80px minmax(120px,1fr); }
+  .fr-sync fieldset label>:last-child { grid-column:2; justify-self:start; }
+}

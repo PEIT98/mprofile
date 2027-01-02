@@ -205,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "维格表新增渠道目录、可编辑报价明细和计算设置。支持在云端修改公斤价、每票费、首续重费、汇率与利润率，其他电脑同步到本地。上传按本地全量替换，保留视图。首次使用请创建新版专用表。"
+          $notes = "优化维格表建表字段参数，支持获取空间站和初始化已有空表。保留原有视图和默认列，补列中断后可续建。显示维格表具体错误原因。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

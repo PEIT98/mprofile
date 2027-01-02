@@ -71,8 +71,7 @@ pub async fn vika_request(
     window: tauri::WebviewWindow, action: String, id: String, payload: Value,
 ) -> Result<Value, String> {
     if window.label() != "main" { return Err("仅限主窗口使用".into()); }
-    let create = action == "create";
-    if !valid(&id, if create { "spc" } else { "dst" }) {
+    if action != "spaces" && !valid(&id, if action == "create" { "spc" } else { "dst" }) {
         return Err("请检查空间站或维格表 ID".into());
     }
     let secret = vault::read()?.ok_or("请先保存维格表 API Token")?;
@@ -83,6 +82,15 @@ pub async fn vika_request(
     let sheet = format!("{root}/datasheets/{id}");
     let records = format!("{sheet}/records");
     let request = match action.as_str() {
+        "spaces" => client.get(format!("{root}/spaces")),
+        "addField" => {
+            let space = payload["space"].as_str().unwrap_or("");
+            let field = &payload["field"];
+            if !valid(space,"spc") || !matches!(field["type"].as_str(), Some("Text" | "SingleText")) {
+                return Err("请检查空间站 ID 和列类型".into());
+            }
+            client.post(format!("{root}/spaces/{space}/datasheets/{id}/fields")).json(field)
+        }
         "create" => client.post(format!("{root}/spaces/{id}/datasheets")).json(&payload),
         "fields" => client.get(format!("{sheet}/fields")),
         "list" => client.get(records.as_str()).query(&[
@@ -99,20 +107,33 @@ pub async fn vika_request(
         }
         _ => return Err("不支持的维格表操作".into()),
     };
-    let response = request.bearer_auth(secret).send().await
+    let response = request.bearer_auth(&secret).send().await
         .map_err(|_| "连接维格表失败或超时，请检查网络后重试")?;
     let status = response.status().as_u16();
     if status == 429 { return Err("VIKA_429".into()); }
     let result = response.json::<Value>().await.unwrap_or(Value::Null);
-    let code = result["code"].as_u64().unwrap_or(status as u64);
+    let code = result["code"].as_i64()
+        .or_else(|| result["code"].as_str()?.parse().ok()).unwrap_or(status as i64);
     if (200..300).contains(&status) && result["success"] == true && (200..300).contains(&code) {
         return Ok(result["data"].clone());
     }
-    Err(match if status >= 400 { status as u64 } else { code } {
-        401 => "Token 无效，请重新配置".into(),
-        403 | 602 => "维格表权限不足或已超出 API 配额".into(),
-        404 | 301 => "未找到维格表，请检查 ID 和权限".into(),
-        429 => "VIKA_429".into(),
-        _ => format!("维格表请求失败（HTTP {status}，业务码 {code}），请检查表结构、空间用量与连接"),
-    })
+    let step = match action.as_str() {
+        "spaces" => "获取空间站", "create" => "新建专用表", "fields" => "读取列",
+        "addField" => "添加列", "list" => "读取记录", "add" => "写入记录",
+        "update" => "更新记录", "remove" => "清理旧记录", _ => "请求",
+    };
+    let hint = match if status >= 400 { status as i64 } else { code } {
+        401 => "Token 无效，请重新配置",
+        403 | 602 => "请检查操作权限和 API 配额",
+        404 | 301 => "请检查表格或空间站 ID 和权限",
+        429 => return Err("VIKA_429".into()),
+        _ => "请核对请求参数和操作权限",
+    };
+    // Never show raw request/response bodies or credentials in the UI.
+    let detail = ["message", "msg", "error"].iter()
+        .filter_map(|&k| result[k].as_str()).map(str::trim)
+        .find(|v| !v.is_empty() && !v.eq_ignore_ascii_case("success"))
+        .unwrap_or(hint).replace(secret.as_str(), "[已隐藏]");
+    let safe: String = detail.chars().filter(|c| !c.is_control()).take(220).collect();
+    Err(format!("维格表{step}失败（HTTP {status}，业务码 {code}）{safe}"))
 }
