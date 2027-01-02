@@ -53,7 +53,7 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - name: Verify order search and remarks
         if: ${{ contains(github.event.head_commit.message || '', '[orders-only]') }}
-        run: node --test scripts/test-orders.mjs
+        run: node --test scripts/test-orders.mjs scripts/test-freight.mjs
       - name: Verify Edge display names and account isolation
         if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (contains(github.event.head_commit.message || '', '[edge-name-only]') || !contains(github.event.head_commit.message || '', '[dxm-only]'))) }}
         run: node --test scripts/test-edge-display-name.mjs
@@ -205,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "订单列表和详情的产品来源浮窗改为向左下方展开，编辑按钮靠近来源入口，窗口边缘自动避让。"
+          $notes = "订单查询新增物流报价。支持本机读取云途、急速、YWD、顺丰、4PX 的指定 Excel 模板，预览并按渠道选择导入，筛选调价、恢复原价和回退上一版。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

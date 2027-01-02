@@ -1,6 +1,7 @@
 import {BuyerLink,useBuyer} from './hooks/useBuyer'
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { Freight } from './components/Freight'
 import { Orders, ParcelIcon } from './components/Orders'
 import { ProfileList } from './components/ProfileList'
 import { BrowserTabs } from './components/BrowserTabs'
@@ -16,7 +17,7 @@ import { importProfile, exportAllProfiles, createProfile, createMultipleProfiles
 import { open } from '@tauri-apps/plugin-dialog'
 import type { BrowserType } from './types/profile'
 
-type Page = 'home' | 'orders' | 'settings'
+type Page = 'home' | 'orders' | 'settings' | 'freight'
 
 function App() {
   const profileState = useProfiles()
@@ -30,7 +31,7 @@ function App() {
   const [selectedBrowser, setSelectedBrowser] = useState<BrowserType | 'all'>('all')
   const [operationStatus, setOperationStatus] = useState<string | null>(null)
   const resize = useRef(Promise.resolve())
-  const ordersOpen = currentPage === 'orders'
+  const ordersOpen = currentPage === 'orders' || currentPage === 'freight'
   useEffect(() => {
     if (!isTauri()) return
     resize.current = resize.current.then(() => invoke<void>('set_order_workspace', { orders: ordersOpen }))
@@ -217,6 +218,11 @@ function App() {
               </svg>浏览器配置
             </button>
             <button aria-pressed={currentPage === 'orders'} onClick={() => setCurrentPage('orders')}><ParcelIcon/>订单查询</button>
+            {ordersOpen && <button aria-pressed={currentPage === 'freight'} onClick={()=>setCurrentPage('freight')}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <path d="M2 5h12v12H8m-5 0H2V5m12 4h5l3 4v4h-2m-6 0h2"/><circle cx="6" cy="17" r="2"/><circle cx="18" cy="17" r="2"/>
+              </svg>物流报价
+            </button>}
           </nav>
           <div className="workspace-actions">
             {dock.enabled && dock.attached && (
@@ -240,8 +246,9 @@ function App() {
 
       {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
 
+      <div hidden={currentPage !== 'freight'}>{ordersOpen && <Freight/>}</div>
       <div hidden={currentPage !== 'orders'}>
-        <BuyerLink.Provider value={buyer.open}><Orders active={ordersOpen} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/></BuyerLink.Provider>
+        <BuyerLink.Provider value={buyer.open}><Orders active={currentPage === 'orders'} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/></BuyerLink.Provider>
       </div>
       {currentPage === 'home' && <main className="profile-area space-y-3">
         <div className="profile-title">
