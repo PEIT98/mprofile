@@ -39,7 +39,7 @@ export async function testSources(root,wait,pause){
   window.dispatchEvent(new Event('resize'))
   const flipped=preview.getBoundingClientRect()
   if(flipped.left<0||flipped.bottom>button.getBoundingClientRect().top||
-      flipped.bottom-edit.getBoundingClientRect().bottom>18)throw Error('source edge placement')
+      flipped.bottom-edit.getBoundingClientRect().bottom>18)throw Error('source edge placement '+[flipped.left,flipped.bottom,button.getBoundingClientRect().top,edit.getBoundingClientRect().bottom,preview.className].join('/'))
   button.dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:preview}))
   preview.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))
   await new Promise(resolve=>setTimeout(resolve,250))

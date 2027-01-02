@@ -55,13 +55,16 @@ export function ProductSource({item,owner,profile,acquire,children,pending}:Prop
       el.showPopover?.()
       const place=()=>{
         const rect=trigger.getBoundingClientRect()
-        const width=el.offsetWidth, height=el.offsetHeight
+        const width=el.offsetWidth
         const left=Math.max(6,Math.min(rect.right-width,document.documentElement.clientWidth-width-6))
-        const above=rect.bottom+height+10>innerHeight && rect.top>innerHeight-rect.bottom
+        // Measure the normal layout before choosing a side. The bottom header
+        // changes spacing, so measure again after moving it.
+        el.classList.remove('source-above')
+        const above=rect.bottom+el.offsetHeight+10>innerHeight && rect.top>innerHeight-rect.bottom
         el.style.left=left+'px'
-        el.style.top=Math.max(6,above?rect.top-height-4:rect.bottom+4)+'px'
         el.classList.toggle('source-above',above)
         el.style.setProperty('--edit-inset',Math.max(0,left+width-rect.right)+'px')
+        el.style.top=Math.max(6,above?rect.top-el.offsetHeight-4:rect.bottom+4)+'px'
       }
       place()
       const hide=()=>{if(!editing.current)setMode(undefined)}
