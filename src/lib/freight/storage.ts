@@ -1,3 +1,4 @@
+import type {Table} from './zones.ts'
 import {normalize} from './quote.ts'
 import type {Channel} from './rates.ts'
 export type Quote=Channel & {version:string;updated:number;source:string}
@@ -5,8 +6,11 @@ export type Saved={key:string;active:Quote;previous?:Quote}
 
 function open(){
   return new Promise<IDBDatabase>((resolve,reject)=>{
-    const request=indexedDB.open('mprofile-freight',1)
-    request.onupgradeneeded=()=>request.result.createObjectStore('channels',{keyPath:'key'})
+    const request=indexedDB.open('mprofile-freight',2)
+    request.onupgradeneeded=e=>{
+      if(e.oldVersion<1)request.result.createObjectStore('channels',{keyPath:'key'})
+      request.result.createObjectStore('zones')
+    }
     request.onerror=()=>reject(Error('无法打开本地报价库'))
     request.onsuccess=()=>resolve(request.result)
   })
@@ -30,12 +34,23 @@ export function revised(active:Channel,source:string,previous?:Quote):Saved{
   const key=active.key
   return {key,active:{...active,version:crypto.randomUUID(),updated:Date.now(),source},previous}
 }
+export async function loadZones():Promise<Table[]>{
+  const db=await open()
+  try{
+    return await new Promise<Table[]>((resolve,reject)=>{
+      const request=db.transaction('zones').objectStore('zones').get('yuntu')
+      request.onsuccess=()=>resolve(request.result??[])
+      request.onerror=()=>reject(Error('邮编分区读取失败'))
+    })
+  }finally{db.close()}
+}
 // One atomic transaction per selection. A stale preview cannot overwrite a newer edit.
-export async function commit(changes:Saved[],snapshot:Saved[],remove=false){
+export async function commit(changes:Saved[],snapshot:Saved[],remove=false,zones?:Table[]){
   const db=await open()
   try{
     await new Promise<void>((resolve,reject)=>{
-      const transaction=db.transaction('channels','readwrite')
+      const transaction=db.transaction(zones?['channels','zones']:['channels'],'readwrite')
+      if(zones)transaction.objectStore('zones').put(zones,'yuntu')
       const table=transaction.objectStore('channels')
       let message='本地空间不足或写入失败，未保存本次修改'
       transaction.oncomplete=()=>resolve()

@@ -1,3 +1,4 @@
+import {annexNames} from './zones.ts'
 // Read the tabular subset of Excel OOXML used by freight rate cards. Never open
 // external relationships or evaluate formula text. Only use Excel's cached values.
 type Member = {offset:number; packed:number; size:number; method:number; crc:number}
@@ -110,6 +111,10 @@ export async function* sheets(bytes:ArrayBuffer){
   for(const [tag] of (await xml('xl/workbook.xml')).matchAll(/<sheet\s[^>]+>/g)){
     const name=attr(tag,'name'),path=paths.get(attr(tag,'r:id'))
     if(!path||!name||/hidden/i.test(attr(tag,'state')))continue
+    if(annexNames.includes(name)){
+      yield {name,rows:cells(await xml(path),strings)}
+      continue
+    }
     // Exclude large postcode and tariff annexes before decompression.
     if(/目录|邮编|禁运|税率|示例图|说明|不可到|对应表|产品品牌表|注意事项|包装要求|区域表/.test(name))continue
     if((members.get(path)?.size??0)>3_000_000)continue

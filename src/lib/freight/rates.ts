@@ -1,3 +1,4 @@
+import {zoneTables,annexNames,type ZoneMaps} from './zones.ts'
 import {normalize,interval,pxRules,type Tag,type Details} from './quote.ts'
 import {sheets,type Cells,type Sheet} from './workbook.ts'
 
@@ -9,7 +10,7 @@ export type RawRate={
   stepped:boolean; row:number; country:string; region:string; band:string; low:number; high:number; eta:string
   price:number; fee:number; note:string; adjusted?:number; adjustedFee?:number
 }
-export type Channel=Omit<Draft,"rates"> & {tag:Tag;customTag?:boolean;rates:Rate[]}
+export type Channel=Omit<Draft,"rates"> & {tag:Tag;customTag?:boolean;labels?:string[];maps?:ZoneMaps;rates:Rate[]}
 type Draft={
   key:string;carrier:Carrier;name:string;sheet:string;date:string;code:string
   stepped:boolean;rates:RawRate[];issues:string[]
@@ -142,12 +143,19 @@ export function convert(sheet:Sheet):Channel[]{
   }
   return [normalize(out)]
 }
-export async function parseRates(bytes:ArrayBuffer){
+export async function parseBook(bytes:ArrayBuffer){
   const found:Channel[]=[]
-  for await(const sheet of sheets(bytes))found.push(...convert(sheet))
+  const tables:ReturnType<typeof zoneTables>=[]
+  for await(const sheet of sheets(bytes)){
+    if(annexNames.includes(sheet.name))tables.push(...zoneTables(sheet))
+    else found.push(...convert(sheet))
+  }
   if(!found.length)throw Error('未找到支持的报价表，请检查文件和表头')
   if(new Set(found.map(c=>c.key)).size!==found.length)throw Error('渠道代码重复，请检查同一文件的多版本报价')
-  return found
+  return {channels:found,tables}
+}
+export async function parseRates(bytes:ArrayBuffer){
+  return (await parseBook(bytes)).channels
 }
 
 export function adjust(rate:Rate,field:'adjusted'|'adjustedFee',method:'set'|'add'|'percent'|'reset',value:number){

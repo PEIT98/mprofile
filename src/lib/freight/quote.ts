@@ -1,8 +1,23 @@
+import {zoneMatches,type ZoneChoice} from './zones.ts'
 import {countryKey,destination,type Country} from './countries.ts'
 import type {Channel,RawRate,Rate} from './rates.ts'
 
 export const tags=['普货','服装','带电','特货','化妆品','待确认'] as const
-export type Tag=typeof tags[number]
+export type Tag=string
+export const labelsOf=(c:Channel)=>c.labels?.length?c.labels:[c.tag]
+export const allLabels=(list:Channel[])=>Array.from(new Set<string>([...tags,...list.flatMap(labelsOf)]))
+export function withLabels(c:Channel,labels:string[]){
+  const next=Array.from(new Set(labels.map(v=>v.trim()).filter(Boolean)))
+  if(!next.length)next.push('待确认')
+  return {...c,tag:next[0],labels:next,customTag:true}
+}
+export function pricing(total:number,exchange:number,percent:number){
+  if(![total,exchange,percent].every(Number.isFinite)||exchange<=0||percent<0||total<0)return
+  const cost=total/exchange
+  const profit=cost*percent/100
+  if(!Number.isFinite(cost+profit))return
+  return {cost,profit,selling:cost+profit}
+}
 export function category(name:string):Tag{
   if(/化妆品|美妆/.test(name))return '化妆品'
   if(/服装|衣服|服饰/.test(name))return '服装'
@@ -129,14 +144,14 @@ export function cost(r:Rate,weight:number,purchase?:number){
     (r.handling?' + 处理费 '+r.handling:'')
   return {billed,detail,shipping:cents/100,total:purchase==null?undefined:(cents+Math.round(purchase*100+1e-7))/100}
 }
-export function compare(channels:Channel[],query:string,tag:string,weight:number,purchase?:number){
+export function compare(channels:Channel[],query:string,tag:string,weight:number,purchase?:number,choice?:ZoneChoice){
   type Result={c:Channel;r:Rate} & NonNullable<ReturnType<typeof cost>>
   const conflicts:string[]=[],results:Result[]=[]
   for(const c of channels){
-    if(tag&&c.tag!==tag)continue
+    if(tag&&!labelsOf(c).includes(tag))continue
     const groups=new Map<string,Result[]>()
     for(const r of c.rates){
-      if(!countryMatches(r,query))continue
+      if(!countryMatches(r,query)||!zoneMatches(c,r,choice))continue
       const quote=cost(r,weight,purchase)
       if(!quote)continue
       const key=JSON.stringify([r.code,r.area])

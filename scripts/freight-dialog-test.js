@@ -1,7 +1,7 @@
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {Freight} from '../src/components/Freight'
-import {loadQuotes} from '../src/lib/freight/storage'
+import {loadZones,loadQuotes} from '../src/lib/freight/storage'
 
 async function run(){
   const root=createRoot(document.querySelector('main'))
@@ -25,9 +25,10 @@ async function run(){
   const first=await wait('.fr-item input')
   if(first.checked||document.querySelectorAll('.fr-item').length!==2)throw Error('selection defaults')
   first.click()
-  ;(await wait('.fr-import button:enabled')).click()
+  ;(await wait('.fr-import .fr-primary:enabled')).click()
   const row=await wait('tbody input')
   const initial=await loadQuotes()
+  if((await loadZones()).length!==1)throw Error('postal persistence')
   if(initial.length!==1||initial[0].active.code!=='sheet4')throw Error('unselected rates imported')
   row.click()
   const value=await wait('.fr-bulk input')
@@ -48,13 +49,23 @@ async function run(){
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
     el.dispatchEvent(new Event('input',{bubbles:true}))
   }
-  const tag=find('[aria-label="渠道货物标签"]')
-  tag.value='服装'
-  tag.dispatchEvent(new Event('change',{bubbles:true}))
-  await wait('.fr-tag[data-tag="服装"]')
+  find('[aria-label="渠道货物标签"]').click()
+  const panel=await wait('.fr-tag-panel')
+  Array.from(panel.querySelectorAll('button')).find(el=>el.textContent==='服装').click()
+  await wait('.fr-tag-panel button[aria-pressed=true]')
+  setInput('[aria-label="自定义标签"]','测试专线')
+  ;(await wait('.fr-tag-panel .fr-primary:enabled')).click()
+  await wait('.fr-item .fr-tag[data-tag="测试专线"]')
+  await wait('.fr-item .fr-tag[data-tag="服装"]')
+  const saved=await loadQuotes()
+  if(saved[0].active.labels.join(',')!=='服装,测试专线')throw Error('custom labels')
   Array.from(document.querySelectorAll('header button')).find(b=>b.textContent==='报价计算').click()
   await wait('.fr-calc')
   setInput('[aria-label="目的地"]','IT')
+  find('[aria-label="目的地"]').focus()
+  ;(await wait('[role=option]')).click()
+  await new Promise(resolve=>setTimeout(resolve,40))
+  if(find('[aria-label="目的地"]').value!=='意大利')throw Error('country dropdown')
   setInput('[aria-label="包裹重量"]','500')
   if((await wait('.fr-shipping')).textContent!=='¥17.00'||find('.fr-total'))throw Error('adjusted price at 500g')
   setInput('[aria-label="进货价"]','20.55')
@@ -62,6 +73,11 @@ async function run(){
   setInput('[aria-label="包裹重量"]','501')
   await new Promise(resolve=>setTimeout(resolve,50))
   if(find('.fr-shipping')?.textContent!=='¥17.52')throw Error('next band')
+  setInput('[aria-label="进货价"]','52.48')
+  setInput('[aria-label="汇率"]','7')
+  setInput('[aria-label="利润百分比"]','20')
+  if((await wait('.fr-sale')).textContent!=='12.00'||find('.fr-profit').textContent!=='2.00'||find('.fr-total').textContent!=='10.00')throw Error('exchange and profit')
+  if(find('.fr-kg').textContent!=='¥21'||find('.fr-ticket').textContent!=='¥7')throw Error('price breakdown')
   document.body.dataset.check='pass'
 }
 run().catch(e=>document.body.dataset.check=e.message).finally(()=>fetch('/done'))

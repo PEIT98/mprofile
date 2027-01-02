@@ -1,9 +1,11 @@
+import {attachZones,type Table} from '../lib/freight/zones'
 import {FreightCalculator,CargoTag,chargeInfo} from './FreightCalculator'
-import {countryMatches,grams,tags,weightInput,type Tag} from '../lib/freight/quote'
+import {LabelEditor} from './FreightFields'
+import {countryMatches,grams,allLabels,labelsOf,withLabels,weightInput} from '../lib/freight/quote'
 import ImportWorker from '../lib/freight/import.worker?worker&inline'
 import {useEffect,useRef,useState} from 'react'
 import {adjust,carriers,type Channel,type Rate} from '../lib/freight/rates'
-import {commit,loadQuotes,revised,type Saved} from '../lib/freight/storage'
+import {commit,loadQuotes,loadZones,revised,type Saved} from '../lib/freight/storage'
 import './freight.css'
 
 const number=(value:number)=>Number(value.toFixed(6)).toString()
@@ -12,13 +14,14 @@ const label=(c:Channel)=>c.carrier+' · '+c.name
 const matches=(s:string,q:string)=>s.toLowerCase().includes(q.trim().toLowerCase())
 const places=(c:Channel)=>new Set(c.rates.map(r=>r.code||r.country)).size
 const valid=(c:Channel)=>!!c.rates.length&&!c.issues.length
-type Preview={name:string;items:Channel[]}
+type Preview={name:string;items:Channel[];tables:Table[]}
 type Method='set'|'add'|'percent'|'reset'
 
 export function Freight(){
   const [calculator,setCalculator]=useState(false)
   const [tag,setTag]=useState('')
   const [testWeight,setTestWeight]=useState('')
+  const [tables,setTables]=useState<Table[]>([])
   const [saved,setSaved]=useState<Saved[]>([])
   const [file,setFile]=useState<Preview>()
   const [selected,setSelected]=useState<string[]>([])
@@ -38,11 +41,12 @@ export function Freight(){
   const table=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     let active=true
-    loadQuotes().then(list=>{if(active)setSaved(list)}).catch(e=>setError(message(e))).finally(()=>{if(active)setBusy(false)})
+    Promise.all([loadQuotes(),loadZones()]).then(([list,stored])=>{if(active){setSaved(list);setTables(stored)}}).catch(e=>setError(message(e))).finally(()=>{if(active)setBusy(false)})
     return ()=>{active=false;worker.current?.terminate()}
   },[])
   const all=file?.items??saved.map(x=>x.active)
-  const visible=all.filter(c=>(!tag||tag===c.tag)&&(!carrier||c.carrier===carrier)&&matches(label(c)+' '+c.code,query))
+  const options=allLabels(file?[...all,...saved.map(s=>s.active)]:all)
+  const visible=all.filter(c=>(!tag||labelsOf(c).includes(tag))&&(!carrier||c.carrier===carrier)&&matches(label(c)+' '+c.code,query))
   const channel=visible.find(c=>c.key===focus)??visible[0]
   const stored=saved.find(v=>v.key===channel?.key)
   const mixed=channel?.rates.some(r=>r.stepped!==channel.stepped)
@@ -74,39 +78,45 @@ export function Freight(){
       task.onmessage=({data})=>{
         stop()
         if(data.error)setError(data.error)
-        else mode({name:input.name,items:data.channels.map((c:Channel)=>{
+        else mode({name:input.name,tables:data.tables,items:data.channels.map((c:Channel)=>{
           const existing=saved.find(s=>s.key===c.key)?.active
-          return existing?.customTag?{...c,tag:existing.tag,customTag:true}:c
+          return existing?.customTag?withLabels(c,labelsOf(existing)):c
         })})
       }
       task.onerror=()=>{stop();setError('读取失败，请检查 Excel 文件格式')}
       task.postMessage(input)
     }catch(e){stop();setError(message(e))}
   }
+  const newTables=file?.tables.length?[...tables.filter(t=>!file.tables.some(n=>n.code===t.code)),...file.tables]:undefined
   async function save(changes:Saved[],notice:string,remove=false){
-    if(busy||!changes.length)return
+    if(busy||(!changes.length&&!newTables))return
     setBusy(true);setError('');setStatus('')
     try{
-      await commit(changes,saved,remove)
+      await commit(changes,saved,remove,newTables)
+      if(newTables)setTables(newTables)
       const remaining=saved.filter(s=>!changes.some(v=>v.key===s.key))
       setSaved(remove?remaining:[...changes,...remaining])
-      if(file)mode(undefined,changes[0].key)
+      if(file)mode(undefined,changes[0]?.key)
       else reset(remove?'':changes[0].key)
       setStatus(notice)
     }catch(e){setError(message(e))}
     finally{setBusy(false)}
   }
-  function changeTag(value:Tag){
-    if(!channel||channel.tag===value)return
+  function changeTag(labels:string[]){
+    if(!channel||JSON.stringify(labels)===JSON.stringify(labelsOf(channel)))return
     setTag('');reset(channel.key)
-    if(file)setFile({...file,items:file.items.map(c=>c===channel?{...c,tag:value,customTag:true}:c)})
-    else if(stored)void save([revised({...stored.active,tag:value,customTag:true},stored.active.source,stored.active)],'已保存货物标签')
+    if(file)setFile({...file,items:file.items.map(c=>c===channel?withLabels(c,labels):c)})
+    else if(stored)void save([revised(withLabels(stored.active,labels),stored.active.source,stored.active)],'已保存货物标签')
+  }
+  function updateMaps(){
+    if(!newTables||!confirm('更新本机共享的云途邮编分区？不会导入或修改任何报价、调价及标签。'))return
+    void save([],'已更新云途邮编分区，价格和标签保持不变')
   }
   function importSelected(){
     if(!file||!choices.length)return
     const count=choices.reduce((s,c)=>s+c.rates.length,0)
     const warning=replaced.length?'\n将替换以下渠道的当前价格（含手动调价），并保留上一个版本。\n'+replaced.map(c=>label(c)+' '+(c.date||'日期未标明')).join('\n'):''
-    if(!confirm('确定导入 '+choices.length+' 个渠道、'+count+' 条报价？其他渠道保持不变。'+warning))return
+    if(!confirm('确定导入 '+choices.length+' 个渠道、'+count+' 条报价？其他渠道报价保持不变。'+(newTables?'同时更新云途共享邮编表。':'')+warning))return
     void save(choices.map(c=>revised(c,file.name,saved.find(s=>s.key===c.key)?.active)),'已导入 '+choices.length+' 个渠道，共 '+count+' 条报价')
   }
   function change(r:Rate){
@@ -150,13 +160,14 @@ export function Freight(){
       </div>
     </header>
     {status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}
-    {calculator&&!file&&saved.length?<FreightCalculator channels={all}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
+    {calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
       <h3>从物流商的 Excel 报价表开始</h3>
       <p>选择一个 .xlsx 文件，核对价格后只勾选需要的渠道。报价表在本机读取。</p>
       <div>{carriers.map(v=><b key={v}>{v}</b>)}</div>
     </section>:<>
       {file&&<div className="fr-import"><div><b>导入预览　{file.name}</b>
         <p>识别出 {all.length} 个渠道，已选 {choices.length} 个，含 {replaced.length} 个已有渠道。{names.includes('顺丰')?'顺丰按每个工作表最新生效批次读取折后价。':''}</p></div>
+        {newTables&&<button disabled={busy} onClick={updateMaps}>仅更新邮编</button>}
         <button className="fr-primary" disabled={busy||!choices.length} onClick={importSelected}>导入选中渠道（{choices.length}）</button>
       </div>}
       <div className="fr-grid">
@@ -168,7 +179,7 @@ export function Freight(){
             <input type="search" placeholder="查找渠道或代码" value={query} onChange={e=>{setQuery(e.target.value);reset()}}/>
           </div>
           <div className="fr-filters">
-            {['',...tags].map(t=><button key={t} aria-pressed={tag===t} onClick={()=>{setTag(t);reset()}}>{t||'全部'}</button>)}
+            {['',...options].map(t=><button key={t} aria-pressed={tag===t} onClick={()=>{setTag(t);reset()}}>{t||'全部'}</button>)}
           </div>
           {file&&<label className="fr-all"><input type="checkbox" checked={allVisible} disabled={!enabled.length} onChange={()=>
             setSelected(allVisible?selected.filter(k=>!enabled.includes(k)):[...new Set([...selected,...enabled])])}/> 全选筛选结果（{enabled.length}）</label>}
@@ -176,7 +187,7 @@ export function Freight(){
             {visible.map(c=><div key={c.key} className="fr-item" data-active={c.key===channel?.key}>
               {file&&<input type="checkbox" aria-label={'导入 '+c.name} disabled={!valid(c)||busy} checked={selected.includes(c.key)}
                 onChange={()=>{setSelected(selected.includes(c.key)?selected.filter(k=>k!==c.key):[...selected,c.key]);reset(c.key)}}/>}
-              <button onClick={()=>reset(c.key)}><b>{c.name}</b><small><CargoTag value={c.tag}/> {c.carrier} · {c.rates.length} 条 · {c.date||'未标日期'}
+              <button onClick={()=>reset(c.key)}><b>{c.name}</b><small>{labelsOf(c).map(t=><CargoTag key={t} value={t}/>)} {c.carrier} · {c.rates.length} 条 · {c.date||'未标日期'}
                 {!valid(c)?' · 待核对':file&&saved.some(v=>v.key===c.key)?' · 已有':''}</small></button>
             </div>)}
             {!visible.length&&<p>无匹配渠道</p>}
@@ -184,9 +195,7 @@ export function Freight(){
         </aside>
         {channel&&<section className="fr-detail">
           <div className="fr-tools"><h3>{label(channel)}</h3>
-            <select aria-label="渠道货物标签" value={channel.tag} disabled={busy} onChange={e=>changeTag(e.target.value as Tag)}>
-              {tags.map(t=><option key={t} value={t}>标签 · {t}</option>)}
-            </select>
+            <LabelEditor key={channel.key} channel={channel} options={options} save={changeTag} busy={busy}/>
             {!file&&stored&&<>
               {stored.previous&&<button disabled={busy} onClick={()=>{
                 if(stored.previous&&confirm('恢复上次保存的版本？当前版本将成为可回退版本。'))void save([revised(stored.previous,stored.previous.source,stored.active)],'已恢复上个版本')
@@ -194,7 +203,7 @@ export function Freight(){
               <button disabled={busy} onClick={()=>{if(confirm('删除 '+label(channel)+' 及其本机历史版本？'))void save([stored],'已删除该渠道',true)}}>删除渠道</button>
             </>}
           </div>
-          <p>{channel.code&&channel.code+' · '}{channel.date||'生效日期未标明'} · {places(channel)} 个目的地 · 工作表「{channel.sheet}」</p>
+          <p>{channel.code&&channel.code+' · '}{channel.date||'生效日期未标明'} · {places(channel)} 个目的地 · 工作表「{channel.sheet}」{(newTables??tables).length>0&&" · 云途邮编表已加载"}</p>
           {!file&&stored&&<p>来源　{stored.active.source}　·　{new Date(stored.active.updated).toLocaleString()}</p>}
           {!valid(channel)&&<p role="alert">本渠道暂缓导入。{channel.issues.slice(0,3).join('，')||'没有有效报价'}</p>}
           <div className="fr-tools">

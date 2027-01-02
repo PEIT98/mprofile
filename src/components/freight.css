@@ -75,3 +75,33 @@
 .fr-calc .fr-total { color:var(--blue); }
 .fr-summary { background:var(--tint); padding:10px 13px; margin:15px 0 10px; border-radius:8px; }
 .fr-hint { text-align:center; padding:60px 10px; color:var(--muted); }
+.fr-country,.fr-edit-labels { position:relative; }
+.fr-country label { margin-bottom:6px; }
+.fr-country input { width:194px; }
+.fr-options,.fr-tag-panel { position:absolute; top:calc(100% + 6px); z-index:15; background:var(--surface); border:1px solid var(--stroke); border-radius:10px; box-shadow:0 8px 22px #132a4c21; padding:5px; }
+.fr-options { left:0; width:min(345px,78vw); max-height:275px; overflow:auto; overscroll-behavior:contain; }
+.fr-options [role=option] { cursor:pointer; border-radius:6px; padding:9px 10px; display:grid; grid-template-columns:auto 1fr 32px; gap:10px; align-items:center; }
+.fr-options [role=option]:hover,.fr-options [aria-selected=true] { background:var(--tint); color:var(--blue); }
+.fr-options b { font-weight:550; max-width:140px; }
+.fr-options small { font-size:11px; color:var(--muted); overflow-wrap:anywhere; }
+.fr-options strong { font-size:12px; color:var(--blue); text-align:right; }
+.fr-edit-labels>button { max-width:270px; overflow-wrap:anywhere; }
+.fr-tag-panel { width:min(335px,78vw); right:0; display:grid; gap:12px; padding:14px; max-height:340px; overflow:auto; }
+.fr-tag-panel>div { display:flex; gap:6px; flex-wrap:wrap; }
+.fr-tag-panel>div:last-child { justify-content:end; }
+.fr-tag-panel input { flex:1; min-width:0; }
+.fr-tag-panel button,.fr-filters button { overflow-wrap:anywhere; }
+.freight .fr-tag { display:inline-block; margin:1px 3px 1px 0; max-width:100%; overflow-wrap:anywhere; }
+.fr-item button { min-width:0; }
+.fr-import button { white-space:nowrap; }
+.fr-import>div { flex:1; }
+.fr-calc .fr-tools { gap:11px; }
+.fr-calc .fr-zip,.fr-calc input[type=number] { width:112px; }
+.fr-calc select { max-width:145px; }
+.fr-calc .fr-zones { color:var(--blue); font-size:12px; padding:5px 0; }
+.fr-calc .fr-channel { white-space:normal; min-width:156px; max-width:220px; }
+.fr-calc .fr-sale { color:var(--blue); font-weight:700; font-size:15px; }
+.fr-calc .fr-profit { color:var(--teal); font-weight:600; }
+.fr-calc .fr-table th,.fr-calc .fr-table td { padding:7px; }
+.fr-calc .fr-table th small { margin:0; font-size:11px; font-weight:400; }
+.fr-calc .fr-table { max-height:max(260px,calc(100vh - 400px)); }

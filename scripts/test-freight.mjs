@@ -34,8 +34,11 @@ function zip(files){
   return Uint8Array.from(Buffer.concat([...data,...directory,tail])).buffer
 }
 const book=zip({
-  'xl/workbook.xml':'<workbook><sheets><sheet name="样例甲" r:id="s1"/><sheet name="样例乙" r:id="s2"/><sheet name="税率表" r:id="aux"/></sheets></workbook>',
-  'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="s1" Target="worksheets/sheet4.xml"/><Relationship Id="s2" Target="/xl/worksheets/test.xml"/><Relationship Id="aux" Target="worksheets/tax.xml"/></Relationships>',
+  'xl/workbook.xml':'<workbook><sheets><sheet name="样例甲" r:id="s1"/><sheet name="样例乙" r:id="s2"/><sheet name="税率表" r:id="aux"/><sheet name="澳大利亚分区邮编" r:id="post"/></sheets></workbook>',
+  'xl/_rels/workbook.xml.rels':'<Relationships><Relationship Id="s1" Target="worksheets/sheet4.xml"/><Relationship Id="s2" Target="/xl/worksheets/test.xml"/><Relationship Id="aux" Target="worksheets/tax.xml"/><Relationship Id="post" Target="worksheets/post.xml"/></Relationships>',
+  'xl/worksheets/post.xml':'<worksheet><sheetData><row r="1"><c r="B1" t="str"><v>样例甲</v></c></row>'+
+    '<row r="2"><c r="B2" t="str"><v>邮编</v></c><c r="C2" t="str"><v>YT分区</v></c></row>'+
+    '<row r="3"><c r="B3" t="str"><v>0200</v></c><c r="C3" t="str"><v>2区</v></c></row></sheetData></worksheet>',
   'xl/sharedStrings.xml':'<sst><si><t>国家</t></si><si><r><t>意大</t></r><r><t>利</t></r></si></sst>',
   ...Object.fromEntries(['sheet4','test','tax'].map(key=>['xl/worksheets/'+key+'.xml',
     '<worksheet><sheetData><row r="2"><c r="B2" t="s"><v>0</v></c><c r="G2" t="inlineStr"><is><t>操作费</t></is></c><c r="H2" t="inlineStr"><is><t>运费</t></is></c></row>'+
@@ -194,4 +197,65 @@ test('freight: cargo labels and 4PX notes respect country scope',()=>{
   assert.deepEqual(pxRules(lines,'美国'),{minimum:50,increment:1})
   assert.deepEqual(pxRules(lines,'日本'),{minimum:500,increment:500})
   assert.deepEqual(pxRules(lines,'英国'),{minimum:0,increment:1})
+})
+
+import {attachZones,zoneTables,postalKey,lookup} from '../src/lib/freight/zones.ts'
+import {withLabels,labelsOf,pricing} from '../src/lib/freight/quote.ts'
+import {parseBook} from '../src/lib/freight/rates.ts'
+test('freight: workbook reads only supported postcode annexes, preserving leading zeros',async()=>{
+  const result=await parseBook(book)
+  assert.equal(result.tables.length,1)
+  assert.equal(result.tables[0].map[200],'2')
+  assert.equal(postalKey('AU','０８００'),'0800')
+  assert.equal(postalKey('AU','800'),'')
+  assert.equal(postalKey('AR','C1001abc'),'1001')
+  assert.equal(postalKey('AR','1001'),'1001')
+  assert.equal(postalKey('AR','C1001A'),'')
+})
+test('freight: same postcode resolves per AU matrix including other carriers, preserving unzoned prices',()=>{
+  const tables=zoneTables({name:'澳大利亚分区邮编',rows:new Map([
+    [1,{B:'样例甲',E:'样例乙'}],[2,{B:'邮编',C:'YT分区',E:'邮编',F:'YT分区'}],
+    [3,{B:'0800',C:'2区',E:'0800',F:'3区'}],[4,{B:'1000',C:'1区',E:'1000',F:'1区'}],
+    [5,{E:'2000',F:'2区'}]])})
+  const make=(sheet,n,carrier='云途')=>{
+    const c=legacy(Array(n||1).fill('0<W≤2'),'澳大利亚')
+    Object.assign(c,{sheet,carrier})
+    c.rates.forEach((r,i)=>{r.region=n?(i+1)+'区':'华东'})
+    return normalize(c)
+  }
+  const all=attachZones([make('样例甲',2),make('样例乙',3),make('例丙',3,'4PX'),make('不分区',0)],tables)
+  const check=(postal,zone='')=>compare(all,'澳大利亚','',500,undefined,{postal,zone}).results.map(x=>x.r.area)
+  assert.deepEqual(check('0800'),['2区','3区','3区','华东'])
+  assert.deepEqual(check('','2区'),['2区','2区','2区','华东'])
+  assert.deepEqual(check('9999'),['华东'])
+  assert.equal(check('').length,9)
+  assert.equal(lookup(all[2],'AU','0800'),'3区')
+})
+test('freight: AR names, CPA, manual zone and missing coverage',()=>{
+  const tables=zoneTables({name:'阿根廷分区邮编',rows:new Map([
+    [2,{B:'专线(带电)'}],[3,{B:'邮编',E:'分区'}],[4,{B:'1001',E:'一区'}],[5,{B:'2000',E:'二区'}]])})
+  const c=legacy(['0-3KG','0-3KG','0-3KG'],'阿根廷')
+  c.sheet='专线（带电）'
+  c.rates[0].region='1区'
+  c.rates[1].region='2区'
+  const check=(postal,zone='')=>compare(attachZones([normalize(c)],tables),'AR','',300,undefined,{postal,zone}).results.map(x=>x.r.area)
+  assert.deepEqual(check('C1001ABC'),['1区',''])
+  assert.deepEqual(check('','2区'),['2区',''])
+  assert.deepEqual(check('9999'),[''])
+})
+test('freight: tags, Japanese first and extra steps, and markup on converted cost',()=>{
+  const c=legacy(['0-2KG'],'日本','','最低 0.5 kg · 进位 0.5 kg')
+  Object.assign(c.rates[0],{stepped:true,price:40,fee:5})
+  const updated=withLabels(normalize(c),['普货','服装','店铺 A','店铺 A'])
+  assert.deepEqual(labelsOf(updated),['普货','服装','店铺 A'])
+  for(const tag of labelsOf(updated)){
+    for(const [g,expected] of [[1,40],[500,40],[501,45],[1000,45],[1001,50]]){
+      const [{shipping,total}]=compare([updated],'JP',tag,g,30).results
+      assert.equal(shipping,expected)
+      assert.equal(total,expected+30)
+    }
+  }
+  assert.deepEqual(pricing(70,7,20),{cost:10,profit:2,selling:12})
+  assert.equal(pricing(70,0,20),undefined)
+  assert.equal(pricing(70,7,-1),undefined)
 })
