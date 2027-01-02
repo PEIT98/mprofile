@@ -14,7 +14,7 @@ import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, 
 import { PackageActions, LabelMark } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, pickingMark, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
-import { defaults, groupFilters, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
+import { defaults, savedGroupFilters, readPageSize, savePageSize, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
 import { actionLabels, retryIds, singleActionFor, singleLabels, singlePackagePlan, type SingleAction, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
 import { ShopGroups } from './ShopGroups'
 import { shopStreams, type Combo } from '../lib/shopGroups'
@@ -279,7 +279,10 @@ const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' })
 const countryOptions = [...new Set(codes)].map(code => ({ code, label: names.of(code) || code }))
 const emptyCatalog: Catalog = { account: '', shops: [], counts: {}, warnings: [] }
 type View = { request: OrderRequest; owner: string; combo?: Combo }
-const start: View = { request: { ...initialSearch, filters: defaults }, owner: '' }
+function initialView(): View {
+  const filters = { ...defaults, ...savedGroupFilters(defaults.state) }
+  return { request: { ...initialSearch, filters }, owner: '' }
+}
 
 export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const accounts = profiles.filter(p => org.accounts[profileKey(p)]?.dianxiaomi)
@@ -288,13 +291,12 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
   const byKey = new Map(enabled.map(p => [profileKey(p), p]))
   const [catalogs, setCatalogs] = useState<Record<string, Catalog>>({})
   const [loadingMeta, setLoadingMeta] = useState(false)
-  const [view, setView] = useState<View>(start)
+  const [view, setView] = useState<View>(initialView)
   const [query, setQuery] = useState<Search>(initialSearch)
   const [expanded, setExpanded] = useState(false)
   const [shopText, setShopText] = useState('')
   const [batch, setBatch] = useState<Batch>()
   const [pageNo, setPageNo] = useState(1)
-  const otherPageSize = useRef(defaults.pageSize)
   const [jump, setJump] = useState<string>()
   const bookmarks = useRef(new Map<number, Cursor[]>())
   const [batchAction, setBatchAction] = useState<BatchAction>()
@@ -589,9 +591,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     void run({ owner: '', combo, request: { ...view.request, filters: { ...filters, shopId: '-1' } } })
   }
   function group(state: State) {
-    // Keep the all-orders preset separate from the page size used for other groups.
-    if (filters.state !== '-1') otherPageSize.current = filters.pageSize
-    change({ pageSize: otherPageSize.current, ...groupFilters(state) })
+    change(savedGroupFilters(state))
+  }
+  function changePageSize(pageSize: number) {
+    if (busy || !canLeave() || !pageSizes.includes(pageSize)) return
+    const saved = savePageSize(searching ? 'search' : filters.state, pageSize)
+    change({ pageSize })
+    if (!saved) setError('本次已调整每页条数，未能保存到本机')
   }
   function submit() {
     if (busy || !enabled.length) return
@@ -601,7 +607,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       const order = search.searchType === 'sellerComment'
         ? { orderField: 'order_create_time' as const, ascending: true }
         : { orderField: 'order_pay_time' as const, ascending: false }
-      void run({ ...view, request: { ...search, filters: { ...filters, ...order, mode: 'search' } } })
+      const pageSize = readPageSize('search', filters.pageSize)
+      void run({ ...view, request: { ...search, filters: { ...filters, ...order, pageSize, mode: 'search' } } })
     } catch (e) { setError(errorText(e)) }
   }
   function count(field: string) {
@@ -682,7 +689,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     <input aria-label="页码" type="text" inputMode="numeric" pattern="[0-9]*" value={jump ?? String(pageNo)}
       onFocus={e => e.currentTarget.select()} onChange={e => setJump(e.target.value.replace(/\D/g, ''))}/>
     <span>/ {pages.toLocaleString('zh-CN')} 页</span>
-    <select aria-label="每页条数" value={filters.pageSize} onChange={e => change({ pageSize: Number(e.target.value) })}>
+    <select aria-label="每页条数" value={filters.pageSize} disabled={busy} onChange={e => changePageSize(Number(e.target.value))}>
       {pageSizes.map(n => <option key={n} value={n}>{n} 条/页</option>)}
     </select>
   </form>
@@ -822,7 +829,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
             </div>
             <button type="button" className="desk-reset" disabled={busy} onClick={() => {
               if (!canLeave()) return
-              setQuery(initialSearch); setShopText(''); setExpanded(false); void run(start)
+              setQuery(initialSearch); setShopText(''); setExpanded(false); void run(initialView())
             }}>重置</button>
           </form>
         </>}

@@ -263,7 +263,7 @@ test('shipGoods posts one packageId, accepts code 0 with null data, never retrie
   }
 })
 
-import { dateRange, defaults, mergePage, groupFilters, compareRows, locatePage } from '../src/lib/orderDesk.ts'
+import { dateRange, defaults, mergePage, groupFilters, savedGroupFilters, readPageSize, savePageSize, compareRows, locatePage } from '../src/lib/orderDesk.ts'
 
 test('desk list forwards group, country, sort, shop and inclusive date boundaries', async () => {
   const today = new Date(2026, 11, 28)
@@ -275,6 +275,34 @@ test('desk list forwards group, country, sort, shop and inclusive date boundarie
   const result = await runSearch({ code: 0, data: {page:{list:[{id: '100', orderTimeoutTime:12345}]}} }, { filters, content:'' },
     { ...dates, country:'CA', state:'shipped', commitPlatform:'success', shopId:'111', isSearch:'1', orderField:'order_timeout_time', orderId:'', authId:'-1' })
   assert.equal(result.rows[0].order_timeout_time, 12345)
+})
+
+test('per-group page sizes survive restart, isolate searches and reject bad preferences', async () => {
+  const data = new Map()
+  const storage = { getItem:key=>data.get(key) ?? null, setItem:(key,value)=>data.set(key,value) }
+  assert.equal(savedGroupFilters('-1',storage).pageSize,300)
+  assert.equal(savedGroupFilters('paid',storage).pageSize,100)
+  for (const size of [20,50,100,200,300]) {
+    assert.ok(savePageSize('paid',size,storage))
+    assert.equal(savedGroupFilters('paid',storage).pageSize,size)
+  }
+  assert.ok(savePageSize('-1',100,storage))
+  assert.ok(savePageSize('search',20,storage))
+  assert.ok(savePageSize('shipped',50,storage))
+  assert.equal(savePageSize('-1',999,storage),false)
+  const snapshot = JSON.parse(JSON.stringify(Object.fromEntries(data)))
+  const reopened = { getItem:key=>snapshot[key] ?? null }
+  assert.equal(savedGroupFilters('paid',reopened).pageSize,300)
+  assert.equal(savedGroupFilters('shipped',reopened).pageSize,50)
+  assert.equal(savedGroupFilters('approved',reopened).pageSize,100)
+  assert.equal(readPageSize('search',300,reopened),20)
+  assert.equal(savedGroupFilters('-1',{getItem:()=> '999'}).pageSize,300)
+  assert.equal(savedGroupFilters('paid',{getItem:()=> {throw Error()}}).pageSize,100)
+  const filters = { ...defaults, ...savedGroupFilters('-1',reopened) }
+  assert.equal(filters.pageSize,100)
+  const result = await runSearch({code:0,data:{page:{list:[]}}},{filters},
+    {pageSize:'100',orderField:'order_create_time',isSearch:'1',startTime:'',endTime:''})
+  assert.ok(result.rows,result.error)
 })
 
 test('all orders matches the browser form after switching groups, paging and returning from search', async () => {

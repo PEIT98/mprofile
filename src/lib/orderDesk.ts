@@ -83,6 +83,30 @@ export type Cursor = { key: string; page: number; offset: number; data?: Page; t
 export type Hit = { key: string; row: Row }
 export type Batch = { hits: Hit[]; next: Cursor[]; errors: { key: string; message: string }[]; total: number; more: boolean }
 export const pageSizes = [20, 50, 100, 200, 300]
+type PageContext = State | 'search'
+const pageSizeKey = (context: PageContext) => 'mprofile.orders.pageSize.v1.' + context
+
+export function readPageSize(context: PageContext, fallback: number, store?: Pick<Storage, 'getItem'>) {
+  try {
+    const saved = Number((store ?? localStorage).getItem(pageSizeKey(context)))
+    if (pageSizes.includes(saved)) return saved
+  } catch { /* Use the preset when local storage is unavailable. */ }
+  return fallback
+}
+
+export function savePageSize(context: PageContext, size: number, store?: Pick<Storage, 'setItem'>) {
+  if (!pageSizes.includes(size)) return false
+  try {
+    const storage = store ?? localStorage
+    storage.setItem(pageSizeKey(context), String(size))
+    return true
+  } catch { return false }
+}
+
+export function savedGroupFilters(state: State, store?: Pick<Storage, 'getItem'>) {
+  const preset = { pageSize: defaults.pageSize, ...groupFilters(state) }
+  return { ...preset, pageSize: readPageSize(state, preset.pageSize, store) }
+}
 
 // Merge sorted streams. Advance an account only when its current page is consumed.
 export async function mergePage(input: Cursor[], filters: Filters, read: (key: string, page: number) => Promise<Page>, limit = filters.pageSize): Promise<Batch> {
