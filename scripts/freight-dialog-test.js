@@ -44,4 +44,4 @@ async function run(){
   await wait('.fr-table del')
   document.body.dataset.check='pass'
 }
-run().catch(e=>document.body.dataset.check=e.message)
+run().catch(e=>document.body.dataset.check=e.message).finally(()=>fetch('/done'))

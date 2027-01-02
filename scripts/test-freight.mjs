@@ -89,10 +89,11 @@ test('rate card: latest SF table, distinct discounted Amazon rate and reversible
 test('freight window: select one channel, persist an individual adjustment and reopen',async t=>{
   const {build}=await import('vite')
   const {resolve,join}=await import('node:path')
-  const {existsSync,mkdtempSync,writeFileSync,rmSync}=await import('node:fs')
+  const {existsSync,mkdtempSync,rmSync}=await import('node:fs')
   const {tmpdir}=await import('node:os')
-  const {pathToFileURL}=await import('node:url')
-  const {execFileSync}=await import('node:child_process')
+  const {createServer}=await import('node:http')
+  const {execFile}=await import('node:child_process')
+  const {promisify}=await import('node:util')
   const bundle=await build({configFile:false,define:{'process.env.NODE_ENV':JSON.stringify('production')},logLevel:'error',
     esbuild:{jsx:'automatic'},build:{write:false,lib:{entry:resolve('scripts/freight-dialog-test.js'),formats:['iife'],name:'FreightTest'}}})
   const code=(Array.isArray(bundle)?bundle[0]:bundle).output[0].code
@@ -101,13 +102,30 @@ test('freight window: select one channel, persist an individual adjustment and r
     .flatMap(dir=>['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe'].map(bin=>join(dir,bin)))
     .find(file=>existsSync(file))
   const dir=mkdtempSync(join(tmpdir(),'mprofile-rates-'))
+  // Virtual timers race IndexedDB and worker startup. Keep the page load open
+  // until the browser completes the full transaction, with a real-time limit.
+  let finish
+  const done=new Promise(resolve=>{finish=resolve})
+  const server=createServer((req,res)=>{
+    if(req.url==='/'){
+      res.setHeader('Content-Type','text/html; charset=utf-8')
+      res.end('<!doctype html><body><main></main><img hidden src="/wait"><script>window.mockBook="'+Buffer.from(book).toString('base64')+'"</script><script src="/app.js"></script>')
+    }else if(req.url==='/app.js'){
+      res.setHeader('Content-Type','application/javascript; charset=utf-8')
+      res.end(code)
+    }else if(req.url==='/wait')done.then(()=>res.end())
+    else if(req.url==='/done'){finish();res.end()}
+    else res.writeHead(404).end()
+  })
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
+  const timeout=setTimeout(finish,30000)
   try{
-    const file=join(dir,'test.html')
-    writeFileSync(join(dir,'app.js'),code)
-    writeFileSync(file,'<!doctype html><meta charset="utf-8"><body><main></main><script>window.mockBook="'+Buffer.from(book).toString('base64')+'"</script><script src="app.js"></script>')
-    const html=execFileSync(browser,['--headless','--no-first-run','--no-default-browser-check','--disable-background-networking',
-      '--user-data-dir='+join(dir,'profile'),'--virtual-time-budget=30000','--dump-dom',pathToFileURL(file).href],
-      {encoding:'utf8',timeout:45000,stdio:['ignore','pipe','pipe']})
-    assert.equal(html.match(/data-check="([^"]+)"/)?.[1],'pass',html.slice(-600))
-  }finally{rmSync(dir,{recursive:true,force:true,maxRetries:3})}
+    const url='http://127.0.0.1:'+server.address().port+'/'
+    const {stdout}=await promisify(execFile)(browser,['--headless','--no-first-run','--no-default-browser-check','--disable-background-networking',
+      '--user-data-dir='+join(dir,'profile'),'--dump-dom',url],{encoding:'utf8',timeout:50000})
+    assert.equal(stdout.match(/data-check="([^"]+)"/)?.[1],'pass',stdout.match(/<main>[\s\S]*?<\/main>/)?.[0].slice(0,500))
+  }finally{
+    clearTimeout(timeout);finish();server.close();server.closeAllConnections()
+    rmSync(dir,{recursive:true,force:true,maxRetries:5})
+  }
 })

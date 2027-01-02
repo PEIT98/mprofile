@@ -51,7 +51,7 @@ jobs:
           workspaces: src-tauri -> target
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
-      - name: Verify order search and remarks
+      - name: Verify order search and remarks, freight imports and saved prices
         if: ${{ contains(github.event.head_commit.message || '', '[orders-only]') }}
         run: node --test scripts/test-orders.mjs scripts/test-freight.mjs
       - name: Verify Edge display names and account isolation
