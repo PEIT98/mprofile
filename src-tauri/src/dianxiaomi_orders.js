@@ -16,9 +16,11 @@
     voided: { state: '', isVoided: '1' },
   };
   const scope = byRemark ? '-1' : '0';
+  // The browser sends isSearch=1 for newest first (down arrow).
+  const isSearch = filters ? (filters.ascending ? '0' : '1') : byRemark ? '1' : '0';
   const body = new URLSearchParams(browsing ? {
     pageNo: String(pageNo), pageSize: String(pageSize), shopId: filters.shopId, state: filters.state,
-    platform: '', isSearch: filters.ascending ? '1' : '0', searchType: 'orderId', authId: '-1',
+    platform: '', isSearch, searchType: 'orderId', authId: '-1',
     startTime: group === '-1' ? '' : filters.startTime, endTime: group === '-1' ? '' : filters.endTime,
     country: filters.country, orderField: filters.orderField,
     isVoided: '0', isRemoved: '0', ruleId: '-1', sysRule: '', applyType: '', applyStatus: '',
@@ -32,7 +34,7 @@
     searchType, content, isVoided: scope, isRemoved: scope, commitPlatform: '', platform: '',
     isGreen: '0', isYellow: '0', isOrange: '0', isRed: '0', isViolet: '0', isBlue: '0',
     cornflowerBlue: '0', pink: '0', teal: '0', turquoise: '0', unmarked: '0',
-    isSearch: filters ? (filters.ascending ? '1' : '0') : byRemark ? '1' : '0', isFree: scope, isBatch: scope, isOversea: '-1', forbiddenStatus: '-1',
+    isSearch, isFree: scope, isBatch: scope, isOversea: '-1', forbiddenStatus: '-1',
     forbiddenReason: '0', orderField: filters?.orderField || (byRemark ? 'order_create_time' : 'order_pay_time'), behindTrack: '-1', storageId: '0',
     timeOut: '0', orderSearchType, axios_cancelToken: 'true',
   });

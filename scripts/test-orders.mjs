@@ -263,7 +263,7 @@ test('shipGoods posts one packageId, accepts code 0 with null data, never retrie
   }
 })
 
-import { dateRange, defaults, mergePage, groupFilters, savedGroupFilters, readPageSize, savePageSize, compareRows, locatePage } from '../src/lib/orderDesk.ts'
+import { dateRange, defaults, mergePage, groupFilters, savedGroupFilters, readPageSize, savePageSize, nextSort, compareRows, locatePage } from '../src/lib/orderDesk.ts'
 
 test('desk list forwards group, country, sort, shop and inclusive date boundaries', async () => {
   const today = new Date(2026, 11, 28)
@@ -273,7 +273,7 @@ test('desk list forwards group, country, sort, shop and inclusive date boundarie
   assert.deepEqual(dateRange('paid', today), { startTime: '', endTime: '' })
   const filters = { ...defaults, ...dates, state:'shipped', country:'CA', shopId:'111', ascending:true, orderField:'order_timeout_time' }
   const result = await runSearch({ code: 0, data: {page:{list:[{id: '100', orderTimeoutTime:12345}]}} }, { filters, content:'' },
-    { ...dates, country:'CA', state:'shipped', commitPlatform:'success', shopId:'111', isSearch:'1', orderField:'order_timeout_time', orderId:'', authId:'-1' })
+    { ...dates, country:'CA', state:'shipped', commitPlatform:'success', shopId:'111', isSearch:'0', orderField:'order_timeout_time', orderId:'', authId:'-1' })
   assert.equal(result.rows[0].order_timeout_time, 12345)
 })
 
@@ -330,7 +330,7 @@ test('all orders matches the browser form after switching groups, paging and ret
     assert.ok(result.rows, result.error)
     assert.equal(result.pageSize, 300)
   }
-  const manual = { ...all, country:'CA', pageSize:50, orderField:'sku', ascending:false }
+  const manual = { ...all, country:'CA', pageSize:50, orderField:'sku', ascending:true }
   const result = await runSearch(page, { filters:manual, pageNo:1, content:'' },
     { ...browser, country:'CA', pageSize:'50', orderField:'sku', isSearch:'0' }, true)
   assert.ok(result.rows, result.error)
@@ -343,13 +343,14 @@ test('desk merges three independent cursors across pages and retains each accoun
     const times = {a:[[10,9],[8,1]], b:[[7,5]], c:[[6,4]]}[key]
     return { rows:times[page-1].map(order_pay_time => ({packageId:'same',order_pay_time})), pages:times.length, total:2*times.length }
   }
-  const a = await mergePage(input, defaults, read, 4)
+  const descending = { ...defaults, ascending:false }
+  const a = await mergePage(input, descending, read, 4)
   assert.deepEqual(a.hits.map(h=>h.key), ['a','a','a','b'])
   assert.equal(a.total, 8)
-  const b = await mergePage(a.next, defaults, read, 4)
+  const b = await mergePage(a.next, descending, read, 4)
   assert.deepEqual(b.hits.map(h=>h.row.order_pay_time), [6,5,4,1])
   assert.equal(b.more, false)
-  const partial = await mergePage(input, defaults, (k,p)=> k==='a' ? Promise.reject(Error('offline')) : read(k,p))
+  const partial = await mergePage(input, descending, (k,p)=> k==='a' ? Promise.reject(Error('offline')) : read(k,p))
   assert.equal(partial.errors[0].key, 'a')
   assert.equal(partial.hits.length, 4)
 })
@@ -396,8 +397,8 @@ test('desk list group presets keep distinct shipping outcomes and platform flags
   for (const [key, expected, label] of [
     ['-1', { pageSize:'300', startTime:'', endTime:'', state:'', isVoided:'-1', isRemoved:'-1', isFree:'-1', isBatch:'-1', orderField:'order_create_time', isSearch:'1' }],
     ['processed', { state:'processed', applyStatus:'success', isOversea:'0' }],
-    ['allocated_has', { state:'allocated_has', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'1' }],
-    ['allocated_out', { state:'allocated_out', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'1' }],
+    ['allocated_has', { state:'allocated_has', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'0' }],
+    ['allocated_out', { state:'allocated_out', isFree:'0', isBatch:'0', orderField:'order_timeout_time', isSearch:'0' }],
     ['ship_failed', { state:'shipped', commitPlatform:'fail', behindTrack:'0', isFree:'-1', isBatch:'-1', orderField:'order_pay_time', isSearch:'0' }, '发货失败'],
     ['shipped', { state:'shipped', commitPlatform:'success', behindTrack:'-1', isFree:'-1', isBatch:'-1', orderField:'shipped_time', isSearch:'1' }, '发货成功'],
     ['risk_control', { state:'risk_control', orderField:'order_create_time', isSearch:'0' }, '风控中'],
@@ -418,7 +419,7 @@ test('desk list group presets keep distinct shipping outcomes and platform flags
     assert.ok(compareRows(soon,later,{...filters,ascending:false}) > 0)
   }
   const order = groupFilters('voided')
-  assert(compareRows({id:'220111329261322034'}, {id:'220111329261322035'}, order) < 0)
+  assert(compareRows({id:'220111329261322034'}, {id:'220111329261322035'}, order) > 0)
 })
 
 test('one pager merges accounts across repeated timestamps, direct jumps and a short last page', async () => {
@@ -428,7 +429,7 @@ test('one pager merges accounts across repeated timestamps, direct jumps and a s
   }))]))
   const expected = Object.values(data).flat().sort((a,b)=>b.order_pay_time-a.order_pay_time)
   for (const pageSize of [20, 50, 100, 200, 300]) {
-    const filters = { ...defaults, pageSize }
+    const filters = { ...defaults, pageSize, ascending:false }
     const read = async (key,page) => {
       const all = data[key]
       return {rows:all.slice((page-1)*pageSize,page*pageSize),total:all.length,pageSize,pages:Math.ceil(all.length/pageSize)}
@@ -1598,4 +1599,54 @@ test('warehouse product numeric JSON tokens retain their digits even without idS
     url==='/api/userIn.json'?{code:0,data:{puid:9}}:sourceOk)
   assert.equal((await c.run({owner:''})).raw,'url')
   assert.equal(c.calls.at(-1).params.goodsId,'9007199254740993')
+})
+
+test('171 orders, 50 per page: list directions, toggles and jumps are global in all orders and pending review', async () => {
+  for (const [state,field,firstFlag] of [['-1','order_create_time','1'],['paid','order_pay_time','0']]) {
+    let filters={...defaults,...groupFilters(state),pageSize:50}
+    assert.equal(filters.orderField,field)
+    for (const flag of [firstFlag,firstFlag==='1'?'0':'1',firstFlag]) {
+      assert.equal(filters.ascending,flag==='0')
+      const expected=Array.from({length:171},(_,i)=>flag==='1'?171-i:i+1)
+      for (const keys of [['a'],['a','b','c']]) {
+        const input=keys.map(key=>({key,page:1,offset:0}))
+        const read=async(key,pageNo)=>{
+          const stream=expected.filter(n=>keys[n%keys.length]===key)
+          const list=stream.slice((pageNo-1)*50,pageNo*50).map(n=>({
+            id:String(n),orderCreateTime:1700000000000+n*1000,orderPayTime:1700000000000+n*1000,
+          }))
+          const response=await runSearch({code:0,data:{page:{list,pageSize:50,totalSize:stream.length}}},
+            {filters,pageNo,content:''},{state:state==='-1'?'':state,orderField:field,isSearch:flag,pageSize:'50',pageNo:String(pageNo)})
+          assert.ok(response.rows,response.error)
+          return response
+        }
+        const first=await mergePage(input,filters,read)
+        assert.equal(first.total,171)
+        const ids=batch=>batch.hits.map(hit=>Number(hit.row.id))
+        const actual=ids(first)
+        let current=first
+        while(current.more && actual.length<171){
+          current=await mergePage(current.next,filters,read)
+          assert.equal(current.errors.length,0)
+          assert.ok(current.hits.length)
+          actual.push(...ids(current))
+        }
+        assert.deepEqual(actual,expected)
+        assert.equal(current.more,false)
+        for(const page of [4,2,3]){
+          const cursor=await locatePage(first.next,filters,read,page)
+          const jumped=await mergePage(cursor,filters,read)
+          assert.deepEqual(ids(jumped),expected.slice((page-1)*50,page*50))
+        }
+      }
+      filters={...filters,...nextSort(filters,field)}
+    }
+  }
+})
+
+test('one shop keeps server ordering even when displayed SKU differs from the server sort key',async()=>{
+  const rows=['Z9','A1','Z1'].map(sku=>({products:[{sku}]}))
+  const filters={...defaults,orderField:'sku',ascending:true}
+  const result=await mergePage([{key:'one',page:1,offset:0}],filters,async()=>({rows,total:3,pages:1}))
+  assert.deepEqual(result.hits.map(h=>h.row.products[0].sku),['Z9','A1','Z1'])
 })

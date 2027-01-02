@@ -14,7 +14,7 @@ import { fields, modes, prepare, orderTotal, orderStateLabel, showOrderActions, 
 import { PackageActions, LabelMark } from './PrintLabel'
 import { ColorPicker, ProductImage, ProfileButton } from './OrderTools'
 import { changeTags, pickingQueue, pickingMark, encodePicking, parseInput, readPicking, tagsFor, type Tag } from '../lib/picking'
-import { defaults, savedGroupFilters, readPageSize, savePageSize, groups, initialSearch, locatePage, mergePage, pageSizes, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
+import { defaults, savedGroupFilters, readPageSize, savePageSize, groups, initialSearch, locatePage, mergePage, pageSizes, nextSort, sortFields, sorts, type Catalog, type Batch, type Cursor, type OrderRequest, type State } from '../lib/orderDesk'
 import { actionLabels, retryIds, singleActionFor, singleLabels, singlePackagePlan, type SingleAction, canRunPackageAction, packageActionFor, packagePlan, type PackageAction, type PackagePlan, type ProviderChange } from '../lib/batchAudit'
 import { ShopGroups } from './ShopGroups'
 import { shopStreams, type Combo } from '../lib/shopGroups'
@@ -368,6 +368,13 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
     const local = reason === 'local'
     if (!canLeave()) return
     const id = ++version.current
+    if (!paging && (next.request.filters.orderField !== filters.orderField ||
+        next.request.filters.ascending !== filters.ascending)) {
+      // A toggle back to the previous order must request a fresh first page too.
+      for (const key of byKey.keys()) {
+        if (!next.owner || key === next.owner) runtime.invalidate(key, ['pages'])
+      }
+    }
     const reloadGroups = !paging && next.combo && enabled.some(p => !runtime.fresh(profileKey(p), 'groups'))
     const affected = changed && new Set(changed.keys())
     const metadata = local ? refreshMeta(affected) : enabled.some(p => {
@@ -605,8 +612,8 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
       if (!query.content.trim()) { group(filters.state); return }
       const search = prepare(query)
       const order = search.searchType === 'sellerComment'
-        ? { orderField: 'order_create_time' as const, ascending: true }
-        : { orderField: 'order_pay_time' as const, ascending: false }
+        ? { orderField: 'order_create_time' as const, ascending: false }
+        : { orderField: 'order_pay_time' as const, ascending: true }
       const pageSize = readPageSize('search', filters.pageSize)
       void run({ ...view, request: { ...search, filters: { ...filters, ...order, pageSize, mode: 'search' } } })
     } catch (e) { setError(errorText(e)) }
@@ -799,7 +806,7 @@ export function Orders({ profiles, org, acquire, goHome, active }: Props) {
               {sortFields(filters).map(field => {
                 const on = filters.orderField === field
                 return <button key={field} disabled={busy} aria-pressed={on} title="再次点击切换升降序"
-                  onClick={() => change({ orderField: field, ascending: on ? !filters.ascending : !['order_create_time', 'order_pay_time'].includes(field) })}>
+                  onClick={() => change(nextSort(filters, field))}>
                   {sorts[field]} {on && (filters.ascending ? '↑' : '↓')}
                 </button>
               })}

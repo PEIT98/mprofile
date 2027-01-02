@@ -29,7 +29,7 @@ export type Filters = {
 export type OrderRequest = Search & { filters: Filters }
 export const initialSearch: Search = { searchType: 'sellerComment', orderSearchType: '0', content: '' }
 export const defaults: Filters = {
-  pageSize: 100, mode: 'list', state: 'paid', shopId: '-1', country: '', orderField: 'order_pay_time', ascending: false,
+  pageSize: 100, mode: 'list', state: 'paid', shopId: '-1', country: '', orderField: 'order_pay_time', ascending: true,
   startTime: '', endTime: '',
 }
 export function dateRange(state: State, today = new Date()) {
@@ -43,16 +43,22 @@ export function dateRange(state: State, today = new Date()) {
 export function groupFilters(state: State, today = new Date()) {
   const base = { mode: 'list' as const, applyStatus: 'success' as const, state, ...dateRange(state, today) }
   if (state === '-1') {
-    return { ...base, orderField: 'order_create_time' as const, ascending: true, pageSize: 300 }
+    return { ...base, orderField: 'order_create_time' as const, ascending: false, pageSize: 300 }
   }
   const [orderField, ascending]: [Sort, boolean] =
     state === 'allocated_has' || state === 'allocated_out' ? ['order_timeout_time', true] :
-    state === 'shipped' ? ['shipped_time', true] :
-    state === 'refound' ? ['refunded_time', true] :
-    state === 'voided' ? ['id', true] :
-    state === 'risk_control' ? ['order_create_time', false] :
-    ['order_pay_time', false]
+    state === 'shipped' ? ['shipped_time', false] :
+    state === 'refound' ? ['refunded_time', false] :
+    state === 'voided' ? ['id', false] :
+    state === 'risk_control' ? ['order_create_time', true] :
+    ['order_pay_time', true]
   return { ...base, orderField, ascending }
+}
+
+export function nextSort(filters: Filters, orderField: Sort) {
+  const ascending = filters.orderField === orderField ? !filters.ascending :
+    orderField === 'sku' || orderField === 'order_timeout_time'
+  return { orderField, ascending }
 }
 
 export function sortFields(filters: Filters): Sort[] {
@@ -118,7 +124,9 @@ export async function mergePage(input: Cursor[], filters: Filters, read: (key: s
       const data = await read(c.key, c.page)
       c.total = data.total
       c.size = data.pageSize || filters.pageSize
-      c.data = { ...data, rows: [...data.rows].sort(compare) }
+      // The API sorts before pagination. Preserve its order, including ties and
+      // secondary sort keys that are not projected into Row.
+      c.data = data
       if (!data.rows.length || c.offset >= data.rows.length) c.done = true
     } catch (e) {
       errors.push({ key: c.key, message: e instanceof Error ? e.message : String(e) })
@@ -169,7 +177,7 @@ export async function locatePage(sources: Cursor[], filters: Filters, read: (key
       if (!data) {
         const loaded = await read(stream.key, number)
         if (loaded.total !== stream.total) throw Error('订单数量已变化，请刷新后再跳页')
-        data = { ...loaded, rows: [...loaded.rows].sort((a,b) => compareRows(a,b,filters)) }
+        data = loaded
         if (stream.cache.size >= 3) stream.cache.delete(stream.cache.keys().next().value!)
         stream.cache.set(number, data)
       }
