@@ -1,7 +1,7 @@
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {Freight} from '../src/components/Freight'
-import {replaceLocal,commit,revised,loadDefaults,loadZones,loadQuotes} from '../src/lib/freight/storage'
+import {replaceLocal,commit,revised,loadCompanies,loadDefaults,loadZones,loadQuotes} from '../src/lib/freight/storage'
 
 async function run(){
   const root=createRoot(document.querySelector('main'))
@@ -22,6 +22,43 @@ async function run(){
     el.dispatchEvent(new Event('input',{bubbles:true}))
   }
   root.render(React.createElement(Freight))
+  if(location.search==='?manual'){
+    await wait('input[type=file]:enabled')
+    const click=async name=>{
+      const btn=[...document.querySelectorAll('button')].find(el=>el.textContent===name)
+      if(!btn||btn.disabled)throw Error('disabled '+name)
+      btn.click()
+      await new Promise(resolve=>setTimeout(resolve,60))
+    }
+    const fill=async(selector,v)=>{
+      await wait(selector)
+      setInput(selector,v)
+      await new Promise(resolve=>setTimeout(resolve,25))
+    }
+    await click('新建物流商')
+    await fill('.fr-company input','样例快运')
+    await click('保存并建表')
+    await fill('.fr-manual-meta input','普货快线')
+    await fill('[aria-label="第 1 行国家"]','US')
+    await fill('[aria-label="第 1 行结束重量"]','500')
+    await fill('[aria-label="第 1 行公斤价"]','80')
+    await fill('[aria-label="第 1 行每票费"]','15')
+    await click('下一段')
+    await fill('[aria-label="第 2 行结束重量"]','2000')
+    await fill('[aria-label="第 2 行公斤价"]','65')
+    await fill('[aria-label="第 2 行每票费"]','18')
+    await click('保存报价表')
+    await wait('.fr-grid')
+    await click('编辑表格')
+    await fill('[aria-label="第 2 行每票费"]','19')
+    await click('保存报价表')
+    await wait('.fr-grid')
+    const c=(await loadQuotes()).find(s=>s.active.manual)?.active
+    if((await loadCompanies())[0]!=='样例快运'||c?.carrier!=='样例快运'||c.rates[1]?.fromG!==501||
+      c.rates[1]?.fee!==19)throw Error('manual table persistence')
+    document.body.dataset.check='pass'
+    return
+  }
   if(location.search==='?reopen'){
     await wait('.fr-item')
     const items=await loadQuotes()

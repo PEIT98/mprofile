@@ -327,6 +327,7 @@ for(const [code,countryCh,countryEn] of entries){
   for(const key of [code,countryCh,countryEn])index.set(countryKey(key),code)
 }
 for(const [alias,code] of Object.entries(aliases))index.set(countryKey(alias),code)
+export const countryList=[...countries.values()].sort((a,b)=>a.countryCh.localeCompare(b.countryCh,'zh-CN'))
 export function destination(raw:string){
   const key=countryKey(raw).replace(/\/\d+区$/,'')
   return countries.get(index.get(key)??'')

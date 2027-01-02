@@ -112,7 +112,7 @@ test('freight window: two columns, direct prices and persistent defaults across 
   let finish
   let done
   const server=createServer((req,res)=>{
-    if(req.url==='/'||req.url==='/?reopen'){
+    if(req.url==='/'||req.url==='/?reopen'||req.url==='/?manual'){
       res.setHeader('Content-Type','text/html; charset=utf-8')
       res.end('<!doctype html><style>'+css+'</style><body><main></main><img hidden src="/wait"><script>window.mockBook="'+Buffer.from(book).toString('base64')+'"</script><script src="/app.js"></script>')
     }else if(req.url==='/app.js'){
@@ -126,7 +126,7 @@ test('freight window: two columns, direct prices and persistent defaults across 
   let timeout
   try{
     const url='http://127.0.0.1:'+server.address().port+'/'
-    for(const suffix of ['','?reopen']){
+    for(const suffix of ['','?reopen','?manual']){
       done=new Promise(resolve=>{finish=resolve})
       timeout=setTimeout(finish,40000)
       const {stdout}=await promisify(execFile)(browser,['--headless','--window-size=1164,860','--no-first-run','--no-default-browser-check','--disable-background-networking',
@@ -623,4 +623,50 @@ test('Vika attachment: cancellation, broken uploads, concurrent replacement and 
   await assert.rejects(loadFile(request,before),/校验失败/)
   await assert.rejects(send((a,p)=>a==='download'?'corrupt':request(a,p)),/校验失败/)
   assert.deepEqual(await latest(request),before)
+})
+
+import {buildManual,draft,newEntry,companyName} from '../src/lib/freight/manual.ts'
+test('manual: company and multiple tables, adjacent bands, pricing, edits and file sync',async()=>{
+  const name=companyName('  样例快运  ',[])
+  assert.equal(name,'样例快运')
+  assert.throws(()=>companyName('４px',['4PX']),/同名/)
+  assert.throws(()=>companyName(' ',[]))
+  const form=draft(name)
+  form.name='经济小包'
+  form.labels=['服装','定制']
+  Object.assign(form.rows[0],{country:'US',to:'500',price:'80',fee:'15'})
+  form.rows.push({...newEntry(false,form.rows[0]),to:'2000',price:'65',fee:'18'})
+  assert.equal(form.rows[1].from,'501')
+  const c=buildManual(form,[])
+  assert.equal(cost(c.rates[0],500).shipping,55)
+  assert.equal(cost(c.rates[1],501).shipping,50.57)
+  assert.throws(()=>buildManual(form,[c]),/同名/)
+  const second=buildManual({...form,name:'标准小包'},[c])
+  assert.notEqual(second.key,c.key)
+  const updated=draft('',c)
+  updated.rows[1].fee='19'
+  const changed=buildManual(updated,[c],c)
+  assert.equal(changed.key,c.key)
+  assert.equal(compare([changed],'美国','定制',1000).results[0].shipping,84)
+  const {api}=fileMock()
+  const request=api((await openFile(api)).id)
+  const data={quotes:[changed,second].map(v=>revised(v,'手动建表').active),zones:[],companies:[name,'备用物流'],
+    defaults:{exchange:'7.1',margin:'20'}}
+  await publishFile(request,data,()=>true,()=>{})
+  const restored=await loadFile(request,await latest(request))
+  assert.deepEqual(restored,JSON.parse(JSON.stringify(data)))
+  assert.equal(compare(restored.quotes,'US','服装',1000).results.length,2)
+})
+test('manual: zones, first and subsequent weights, validation and duplicate rows',()=>{
+  const form=draft('样例公司')
+  form.name='分区专线'
+  form.stepped=true
+  form.rows=[{...newEntry(true),country:'AU',area:'1',to:'2000',price:'25',fee:'5',minimum:'500',increment:'200'}]
+  form.rows.push({...form.rows[0],country:'澳大利亚',area:'2区',fee:'0'})
+  const c=buildManual(form,[])
+  assert.equal(c.rates[0].area,'1区')
+  assert.deepEqual([500,501,700,701].map(g=>cost(c.rates[0],g).shipping),[25,30,30,35])
+  assert.equal(compare([c],'AU','',701,undefined,{zone:'2区',postal:''}).results[0].shipping,25)
+  for(const bad of [{area:'1区'},{increment:'0'},{country:'unknown'},{price:'-1'},{fee:''},{from:'2200'},{from:'3.5'}])
+    assert.throws(()=>buildManual({...form,rows:[form.rows[0],{...form.rows[1],...bad}]},[]))
 })

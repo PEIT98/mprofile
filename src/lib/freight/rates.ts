@@ -2,8 +2,8 @@ import {zoneTables,annexNames,type ZoneMaps} from './zones.ts'
 import {normalize,interval,pxRules,type Tag,type Details} from './quote.ts'
 import {sheets,type Cells,type Sheet} from './workbook.ts'
 
-export const carriers=['云途','急速','YWD','顺丰','4PX'] as const
-export type Carrier=typeof carriers[number]
+export const carriers:readonly string[]=['云途','急速','YWD','顺丰','4PX'] as const
+export type Carrier=string
 export type Rate=RawRate & Details
 export type RawRate={
   rule?:{minimum:number;increment:number}
@@ -12,7 +12,7 @@ export type RawRate={
 }
 export type Channel=Omit<Draft,"rates"> & {tag:Tag;customTag?:boolean;labels?:string[];maps?:ZoneMaps;rates:Rate[]}
 type Draft={
-  key:string;carrier:Carrier;name:string;sheet:string;date:string;code:string
+  manual?:boolean;key:string;carrier:Carrier;name:string;sheet:string;date:string;code:string
   stepped:boolean;rates:RawRate[];issues:string[]
 }
 const tidy=(s='')=>s.normalize('NFKC').replace(/\s/g,'')

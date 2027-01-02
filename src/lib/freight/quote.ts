@@ -27,7 +27,7 @@ export function category(name:string):Tag{
   return '待确认'
 }
 export type Details=Country & {
-  fromG:number;toG:number;area:string;minimum:number;increment:number
+  manualBilling?:boolean;fromG:number;toG:number;area:string;minimum:number;increment:number
   factor:number;handling:number;pack:number;blocked:boolean;warning:string
 }
 const units=(n:string,u:string)=>Number(n)*(u==='G'?1:1000)
@@ -55,9 +55,15 @@ export function countryMatches(r:Rate,q:string){
   return exact?exact.code===r.code:countryKey(countryText(r)+' '+r.country).includes(countryKey(q))
 }
 
-type Meta=Pick<Channel,'name'|'code'|'carrier'>
+type Meta=Pick<Channel,'name'|'code'|'carrier'|'manual'>
 // v0.1.82 kept raw bands, zones and billing columns in the note.
 function billing(c:Meta,r:RawRate,code:string){
+  if(c.manual){
+    const rule=r.rule
+    if(!rule||!Number.isInteger(rule.minimum)||rule.minimum<(r.stepped?1:0)||rule.minimum>1e7||
+      !Number.isInteger(rule.increment)||rule.increment<1||rule.increment>1e7)throw Error('手工报价的起重或进位无效')
+    return {...rule,manualBilling:true,factor:1,handling:0,pack:0,blocked:false}
+  }
   const note=r.note.normalize('NFKC')
   const g=(s?:string)=>Math.round(Number(s||0)*1000)
   let minimum=g(note.match(/最低\s*([\d.]+)\s*kg/i)?.[1])
@@ -104,7 +110,7 @@ export function normalize<T extends Meta & {rates:RawRate[];tag?:Tag}>(c:T){
     if(!range)throw Error(c.name+' 第 '+r.row+' 行重量无法识别')
     const {low,high,fromG,toG,joined}=range
     const zone=r.country.match(/\/(\d+区)$/)?.[1]
-    const src=r.region.match(/^([A-Z]{2})(?: · |$)/)?.[1]
+    const src=c.manual?undefined:r.region.match(/^([A-Z]{2})(?: · |$)/)?.[1]
     const place=destination(r.country)??(src?destination(src):undefined)
     const code=place?.code||''
     const area=[zone,src?r.region.slice(src.length).replace(/^ · /,''):r.region].filter(Boolean).join(' · ')
@@ -132,8 +138,10 @@ export function cost(r:Rate,weight:number,purchase?:number){
   if(purchase!=null&&(!Number.isFinite(purchase)||purchase<0))return
   const actual=weight+r.pack
   if(actual<r.fromG||actual>r.toG)return
-  const billed=Math.ceil(Math.max(actual,r.minimum)/r.increment)*r.increment
-  if(billed>r.toG)return
+  const billed=r.manualBilling&&r.stepped&&r.minimum?
+    r.minimum+Math.max(0,Math.ceil((actual-r.minimum)/r.increment))*r.increment:
+    Math.ceil(Math.max(actual,r.minimum)/r.increment)*r.increment
+  if(billed>r.toG&&!r.manualBilling)return
   const price=r.adjusted??r.price,fee=r.adjustedFee??r.fee
   const first=r.minimum||r.increment
   const steps=Math.max(0,Math.ceil((billed-first)/r.increment))

@@ -1,0 +1,15 @@
+.fr-manual .fr-manual-meta,.fr-manual .fr-company { align-items:flex-end; gap:12px; }
+.fr-manual label { display:grid; gap:6px; font-weight:600; }
+.fr-manual label :is(input,select) { font-weight:400; width:clamp(145px,15vw,215px); min-height:34px; }
+.fr-manual .fr-manual-labels input { width:130px; }
+.fr-manual .fr-tools button[aria-pressed=true] { border-color:var(--blue); }
+.fr-manual .fr-table { margin:12px 0; max-height:max(220px,calc(100vh - 485px)); }
+.fr-manual .fr-table td { padding:6px 4px; }
+.fr-manual .fr-table th { z-index:2; }
+.fr-manual .fr-table input:not([type=checkbox]) { width:75px; padding:7px 5px; font-size:13px; }
+.fr-manual .fr-table td:nth-child(2) input:not([type=checkbox]) { width:132px; }
+.fr-manual .fr-table td:nth-child(11) input:not([type=checkbox]) { width:110px; }
+.fr-manual .fr-table td:last-child { position:sticky; right:0; background:var(--surface); }
+.fr-manual .fr-table button { padding:5px; color:var(--blue); }
+.fr-manual .fr-table button:last-child,.fr-manual p[role=alert] { color:#c24131; }
+.fr-grid aside select { max-width:50%; }

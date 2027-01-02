@@ -32,7 +32,7 @@ function api(id:string):RequestVika{
   }
 }
 async function fingerprint(data:Snapshot){
-  const raw=JSON.stringify([data.quotes.map(q=>[q.key,q.version,q.tag,q.labels,q.rates.map(r=>[r.adjusted,r.adjustedFee])]).sort(),data.defaults.exchange,data.defaults.margin,data.zones])
+  const raw=JSON.stringify([data.quotes.map(q=>[q.key,q.version,q.tag,q.labels,q.rates.map(r=>[r.adjusted,r.adjustedFee])]).sort(),data.defaults.exchange,data.defaults.margin,data.zones,data.companies])
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
   return Array.from(new Uint8Array(bytes)).join('-')
 }
@@ -105,10 +105,10 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     setProgress('已上传最新附件 · '+summary(data))
   }
   async function restore(remote:Snapshot,auto:boolean){
-    if(!auto&&!confirm('将用云端报价完全替换本机报价库、汇率和利润率。\n云端 '+summary(remote)+'\n本地 '+summary(data)+'\n仅本机存在的渠道和修改将被移除，继续下载？')){
+    if(!auto&&!confirm('将用云端报价完全替换本机报价库、物流商、汇率和利润率。\n云端 '+summary(remote)+'\n本地 '+summary(data)+'\n仅本机存在的渠道和修改将被移除，继续下载？')){
       setProgress('已取消下载');return false
     }
-    const next=await replaceLocal(remote.quotes,remote.zones,remote.defaults,saved,data.zones,data.defaults)
+    const next=await replaceLocal(remote.quotes,remote.zones,remote.defaults,saved,data.zones,data.defaults,remote.companies,data.companies)
     apply(next,remote)
     setProgress('已下载并保存到本机 · '+summary(remote))
     return true
@@ -128,7 +128,7 @@ export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
     if(unchanged&&auto){setProgress('');return}
     const sameLocal=await fingerprint(data)===options.local
     if(unchanged&&sameLocal){setProgress('已是最新报价，无需下载');return}
-    if(auto&&!sameLocal&&(saved.length||data.zones.length||data.defaults.exchange||data.defaults.margin)){
+    if(auto&&!sameLocal&&(data.companies?.length||saved.length||data.zones.length||data.defaults.exchange||data.defaults.margin)){
       setError('云端有新版，本机也有修改。请手动选择上传或下载。');setProgress('');return
     }
     setProgress('正在下载并校验报价附件…')

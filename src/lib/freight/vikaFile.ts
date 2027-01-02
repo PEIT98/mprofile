@@ -82,7 +82,7 @@ function identity(entry?:Entry){
 export async function publishFile(request:RequestVika,data:Snapshot,approve:Approve,notice:Notice){
   validate(data)
   const before=await latest(request)
-  const packet={format:title,data:{quotes:data.quotes,zones:data.zones,defaults:data.defaults}}
+  const packet={format:title,data:{companies:data.companies,quotes:data.quotes,zones:data.zones,defaults:data.defaults}}
   check(new TextEncoder().encode(JSON.stringify(packet)).length<=maxSize,'报价库过大，已取消上传')
   if(!approve('将用本机报价替换云端最新附件。\n本机 '+summary(data)+'\n云端 '+
     (before?before.fields.渠道数+' 个渠道，'+before.fields.报价条数+' 条报价':'暂无附件')+'\n确认上传？'))return

@@ -1,3 +1,4 @@
+import {FreightManual,type ManualMode} from './FreightManual'
 import {FreightSync} from './FreightSync'
 import {PriceField,type UpdatePrice} from './FreightPrices'
 import {editPrice} from '../lib/freight/prices'
@@ -8,7 +9,7 @@ import {countryMatches,grams,allLabels,labelsOf,withLabels,weightInput} from '..
 import ImportWorker from '../lib/freight/import.worker?worker&inline'
 import {useEffect,useRef,useState} from 'react'
 import {adjust,carriers,type Channel,type Rate} from '../lib/freight/rates'
-import {commit,loadQuotes,loadZones,revised,loadDefaults,saveDefault,type Defaults,type Saved} from '../lib/freight/storage'
+import {commit,loadCompanies,saveCompanies,loadQuotes,loadZones,revised,loadDefaults,saveDefault,type Defaults,type Saved} from '../lib/freight/storage'
 import './freight.css'
 
 const number=(value:number)=>Number(value.toFixed(6)).toString()
@@ -32,6 +33,8 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
   const [tag,setTag]=useState('')
   const [testWeight,setTestWeight]=useState('')
   const [tables,setTables]=useState<Table[]>([])
+  const [manual,setManual]=useState<ManualMode>()
+  const [companies,setCompanies]=useState<string[]>([])
   const [saved,showSaved]=useState<Saved[]>([])
   const latest=useRef<Saved[]>([])
   function setSaved(items:Saved[]){latest.current=items;showSaved(items)}
@@ -56,7 +59,7 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
   const table=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     let active=true
-    Promise.all([loadQuotes(),loadZones(),loadDefaults()]).then(([list,stored,values])=>{if(active){setSaved(list);setTables(stored);setDefaults(values)}}).catch(e=>setError(message(e))).finally(()=>{if(active)setBusy(false)})
+    Promise.all([loadQuotes(),loadZones(),loadDefaults(),loadCompanies()]).then(([list,stored,values,registered])=>{if(active){setCompanies(registered);setSaved(list);setTables(stored);setDefaults(values)}}).catch(e=>setError(message(e))).finally(()=>{if(active)setBusy(false)})
     return ()=>{active=false;worker.current?.terminate()}
   },[])
   const all=file?.items??saved.map(x=>x.active)
@@ -75,7 +78,33 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
   const field=fee?'adjustedFee':'adjusted'
   const first=stepped?'首重费':'公斤价'
   const second=stepped?'续重费':'每票费'
-  const names=[...new Set(all.map(c=>c.carrier))]
+  const names=[...new Set([...all.map(c=>c.carrier),...(file?[]:companies)])]
+  function beginManual(companyOnly=false,original?:Channel){
+    setManual({companyOnly,carrier:carrier||channel?.carrier||companies[0]||'',original})
+    setError('');setStatus('')
+  }
+  async function register(name:string){
+    const next=[...companies,name]
+    setBusy(true)
+    try{
+      await saveCompanies(next,companies)
+      setCompanies(next)
+      setStatus('已保存物流商「'+name+'」')
+    }finally{setBusy(false)}
+  }
+  async function saveManual(next:Channel){
+    if(!manual||busy)return
+    const previous=manual.original?saved.find(s=>s.key===manual.original?.key)?.active:undefined
+    const item=revised(next,'手动建表',previous)
+    setBusy(true)
+    try{
+      await commit([item],saved)
+      setSaved([item,...saved.filter(s=>s.key!==item.key)])
+      mode(undefined,item.key)
+      setManual(undefined)
+      setStatus('已保存「'+label(next)+'」共 '+next.rates.length+' 条报价')
+    }finally{setBusy(false)}
+  }
   function reset(key=''){
     setFocus(key);setTestWeight('');setMarked([]);setRegion('');setStep(false);setAmount('');setFee(false)
     table.current?.scrollTo(0,0)
@@ -187,10 +216,15 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
   return <main className="freight">
     <header><div><h2>物流报价</h2><span>本机报价库　{saved.length} 个渠道 · 原始报价与调价分开保存</span></div>
       <div className="fr-tools">
-        {!file&&<FreightSync busy={busy||!!preferenceError} visible={pageVisible} saved={saved} lock={lockSync}
-          data={{quotes:saved.map(s=>s.active),zones:tables,defaults}} apply={(items,remote)=>{
-            setSaved(items);setTables(remote.zones);setDefaults(remote.defaults);mode()
+        {!file&&<FreightSync busy={busy||!!manual||!!preferenceError} visible={pageVisible} saved={saved} lock={lockSync}
+          data={{quotes:saved.map(s=>s.active),zones:tables,defaults,companies}} apply={(items,remote)=>{
+            setSaved(items);if(remote.companies)setCompanies(remote.companies);setTables(remote.zones);setDefaults(remote.defaults);mode()
           }}/>}
+        {!manual&&<>
+        {!file&&!calculator&&<>
+          <button disabled={busy} onClick={()=>beginManual(true)}>新建物流商</button>
+          <button disabled={busy} onClick={()=>beginManual()}>手动建表</button>
+        </>}
         {!file&&saved.length>0&&<>
           <button aria-pressed={!calculator} onClick={()=>setCalculator(false)}>报价管理</button>
           <button aria-pressed={calculator} onClick={()=>setCalculator(true)}>报价计算</button>
@@ -200,14 +234,16 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
           <input disabled={busy} type="file" accept=".xlsx" aria-label="选择报价表" onChange={e=>{
             const input=e.target.files?.[0];e.target.value='';if(input)read(input)
           }}/></label>
+        </>}
       </div>
     </header>
     <div className="fr-notice">{pending>0?<p role="status">正在保存价格…</p>:status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}{preferenceError&&<p role="alert">{preferenceError}</p>}</div>
-    <fieldset disabled={syncing}>
-    {calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)} defaults={defaults} changeDefault={changeDefault}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
-      <h3>从物流商的 Excel 报价表开始</h3>
-      <p>选择一个 .xlsx 文件，核对价格后只勾选需要的渠道。报价表在本机读取。</p>
-      <div>{carriers.map(v=><b key={v}>{v}</b>)}</div>
+    <fieldset disabled={syncing||!!manual&&busy}>
+    {manual?<FreightManual mode={manual} companies={companies} saved={saved} options={options}
+      busy={busy} cancel={()=>setManual(undefined)} register={register} save={saveManual}/>:calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)} defaults={defaults} changeDefault={changeDefault}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
+      <h3>新建或导入报价表</h3>
+      <p>没有 Excel 时，先新建物流商，再手动建表。同一家物流商可以保存多个渠道。已有 .xlsx 文件可直接导入。</p>
+      <div>{[...companies,...carriers].map(v=><b key={v}>{v}</b>)}</div>
     </section>:<>
       {file&&<div className="fr-import"><div><b>导入预览　{file.name}</b>
         <p>识别出 {all.length} 个渠道，已选 {choices.length} 个，含 {replaced.length} 个已有渠道。{names.includes('顺丰')?'顺丰按每个工作表最新生效批次读取折后价。':''}</p></div>
@@ -237,10 +273,13 @@ export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
             {!visible.length&&<p>无匹配渠道</p>}
           </div>
         </aside>
+        {!file&&!channel&&<section className="fr-detail"><p>{carrier||'当前筛选'}下暂无匹配的报价表。</p>
+          <div className="fr-tools"><button disabled={busy} onClick={()=>beginManual()}>手动建表</button></div></section>}
         {channel&&<section className="fr-detail">
           <div className="fr-tools"><h3>{label(channel)}</h3>
             <LabelEditor key={channel.key} channel={channel} options={options} save={changeTag} busy={busy}/>
             {!file&&stored&&<>
+              {channel.manual&&<button disabled={busy} onClick={()=>beginManual(false,channel)}>编辑表格</button>}
               {stored.previous&&<button disabled={busy} onClick={()=>{
                 if(stored.previous&&confirm('恢复上次保存的版本？当前版本将成为可回退版本。'))void save([revised(stored.previous,stored.previous.source,stored.active)],'已恢复上个版本')
               }}>恢复上个版本</button>}

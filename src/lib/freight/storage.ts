@@ -70,6 +70,31 @@ export async function commit(changes:Saved[],snapshot:Saved[],remove=false,zones
   }finally{db.close()}
 }
 
+export async function loadCompanies():Promise<string[]>{
+  const db=await open()
+  try{
+    return await new Promise<string[]>((resolve,reject)=>{
+      const req=db.transaction('preferences').objectStore('preferences').get('companies')
+      req.onsuccess=()=>resolve(req.result??[])
+      req.onerror=()=>reject(Error('读取物流商失败'))
+    })
+  }finally{db.close()}
+}
+export async function saveCompanies(names:string[],expected:string[]){
+  const db=await open()
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction('preferences','readwrite',{durability:'strict'})
+      const store=tx.objectStore('preferences'),req=store.get('companies')
+      tx.oncomplete=()=>resolve()
+      tx.onabort=()=>reject(Error('物流商保存失败，请重新打开报价库'))
+      req.onsuccess=()=>{
+        if(JSON.stringify(req.result??[])!==JSON.stringify(expected)){tx.abort();return}
+        store.put(names,'companies')
+      }
+    })
+  }finally{db.close()}
+}
 export type Defaults={exchange:string;margin:string}
 let preferenceWrites=Promise.resolve()
 const pendingKey=(key:keyof Defaults)=>'mprofile.freight.pending.'+key
@@ -121,7 +146,7 @@ export async function loadDefaults():Promise<Defaults>{
 
 // A single read/write transaction guards the full local replacement, including
 // deletions. Never expose mixed revisions of zones, rates and calculator inputs.
-export async function replaceLocal(quotes:Quote[],zones:Table[],defaults:Defaults,expected:Saved[],oldZones:Table[],old:Defaults){
+export async function replaceLocal(quotes:Quote[],zones:Table[],defaults:Defaults,expected:Saved[],oldZones:Table[],old:Defaults,companies?:string[],oldCompanies?:string[]){
   await preferenceWrites
   const db=await open()
   const next=quotes.map(active=>({key:active.key,active:normalize(active),previous:expected.find(v=>v.key===active.key)?.active}))
@@ -132,10 +157,11 @@ export async function replaceLocal(quotes:Quote[],zones:Table[],defaults:Default
       let message='写入本地报价库失败，原有数据未变'
       tx.onabort=()=>reject(Error(message))
       tx.oncomplete=()=>resolve()
-      const current=channels.getAll(),maps=places.get('yuntu'),fx=preferences.get('exchange'),margin=preferences.get('margin')
+      const current=channels.getAll(),maps=places.get('yuntu'),fx=preferences.get('exchange'),names=preferences.get('companies'),margin=preferences.get('margin')
       margin.onsuccess=()=>{
         const versions=new Map(expected.map(v=>[v.key,v.active.version]))
-        if(current.result.length!==expected.length||current.result.some((v:Saved)=>versions.get(v.key)!==v.active.version)||
+        if((oldCompanies&&JSON.stringify(names.result??[])!==JSON.stringify(oldCompanies))||
+          current.result.length!==expected.length||current.result.some((v:Saved)=>versions.get(v.key)!==v.active.version)||
           JSON.stringify(maps.result??[])!==JSON.stringify(oldZones)||(fx.result??'')!==old.exchange||(margin.result??'')!==old.margin){
           message='本地数据已变化，请重新打开物流报价后再下载'
           tx.abort()
@@ -144,6 +170,7 @@ export async function replaceLocal(quotes:Quote[],zones:Table[],defaults:Default
         channels.clear()
         for(const item of next)channels.put(item)
         places.put(zones,'yuntu')
+        if(companies)preferences.put(companies,'companies')
         preferences.put(defaults.exchange,'exchange')
         preferences.put(defaults.margin,'margin')
       }

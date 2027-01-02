@@ -4,7 +4,7 @@ import {carriers} from './rates.ts'
 import type {Table} from './zones.ts'
 import {acceptable, type Defaults, type Quote} from './storage.ts'
 
-export type Snapshot={quotes:Quote[];zones:Table[];defaults:Defaults}
+export type Snapshot={companies?:string[];quotes:Quote[];zones:Table[];defaults:Defaults}
 export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create'|'spaces'|'nodes'|'addField'|'upload'|'download',payload?:unknown)=>Promise<unknown>
 export type Fields=Record<string,string>
 export type Row={recordId:string;fields:Fields}
@@ -136,6 +136,9 @@ export function owned({fields:f}:Row){
 }
 export function validate(data:Snapshot){
   const {quotes,zones,defaults}=data
+  if(data.companies!==undefined)check(Array.isArray(data.companies)&&
+    data.companies.every(s=>typeof s==='string'&&s.trim()&&s.length<=60)&&
+    new Set(data.companies).size===data.companies.length,'物流商名称无效')
   check(Array.isArray(quotes)&&quotes.length,'本地或云端报价为空，已停止替换')
   check(new Set(quotes.map(c=>c.key)).size===quotes.length)
   for(const key of ['margin','exchange'] as const)
@@ -143,7 +146,8 @@ export function validate(data:Snapshot){
   check(Array.isArray(zones)&&zones.every(t=>['AU','AR'].includes(t.code)&&/^\d{10000}$/.test(t.map)&&
     Array.isArray(t.keys)&&t.keys.every(k=>typeof k==='string')&&Number.isInteger(t.zones)))
   for(const c of quotes){
-    check(c.key&&c.name&&c.version&&carriers.includes(c.carrier)&&Number.isFinite(c.updated)&&
+    check(c.key&&c.name&&c.version&&typeof c.carrier==='string'&&
+      (carriers.includes(c.carrier)||c.manual===true&&c.carrier.trim()&&c.carrier.length<=60)&&Number.isFinite(c.updated)&&
       [c.name,c.key,c.sheet,c.version,c.tag,c.source,c.code,c.date].every(s=>typeof s==='string')&&
       (!c.labels||Array.isArray(c.labels)&&c.labels.every(l=>typeof l==='string'))&&
       Array.isArray(c.issues)&&!c.issues.length&&Array.isArray(c.rates)&&c.rates.length)
