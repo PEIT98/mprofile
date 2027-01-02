@@ -14,6 +14,7 @@ mod process;
 mod tray;
 mod startup;
 mod update;
+mod vika;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -35,6 +36,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .invoke_handler(tauri::generate_handler![
+            vika::vika_credentials,
+            vika::vika_request,
             startup::get_launch_at_login,
             startup::set_launch_at_login,
             dock::set_order_workspace,

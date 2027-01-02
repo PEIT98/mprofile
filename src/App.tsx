@@ -246,7 +246,7 @@ function App() {
 
       {dock.error && <p role="alert" className="mx-auto max-w-4xl px-4 pt-2 text-sm text-red-600 dark:text-red-400">{dock.error}</p>}
 
-      <div hidden={currentPage !== 'freight'}>{ordersOpen && <Freight/>}</div>
+      <div hidden={currentPage !== 'freight'}>{ordersOpen && <Freight visible={currentPage==='freight'}/>}</div>
       <div hidden={currentPage !== 'orders'}>
         <BuyerLink.Provider value={buyer.open}><Orders active={currentPage === 'orders'} profiles={profiles} org={organization.value} acquire={acquire} goHome={() => setCurrentPage('home')}/></BuyerLink.Provider>
       </div>

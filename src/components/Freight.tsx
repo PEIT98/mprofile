@@ -1,3 +1,4 @@
+import {FreightSync} from './FreightSync'
 import {PriceField,type UpdatePrice} from './FreightPrices'
 import {editPrice} from '../lib/freight/prices'
 import {attachZones,type Table} from '../lib/freight/zones'
@@ -19,7 +20,8 @@ const valid=(c:Channel)=>!!c.rates.length&&!c.issues.length
 type Preview={name:string;items:Channel[];tables:Table[]}
 type Method='set'|'add'|'percent'|'reset'
 
-export function Freight(){
+export function Freight({visible:pageVisible=true}:{visible?:boolean}={}){
+  const [syncing,lockSync]=useState(false)
   const [defaults,setDefaults]=useState<Defaults>({exchange:'',margin:''})
   const [preferenceError,setPreferenceError]=useState('')
   function changeDefault(key:keyof Defaults,value:string){
@@ -48,7 +50,7 @@ export function Freight(){
   const [fee,setFee]=useState(false)
   const [status,setStatus]=useState('')
   const [working,setBusy]=useState(true)
-  const busy=working||pending>0
+  const busy=working||pending>0||syncing
   const [error,setError]=useState('')
   const worker=useRef<Worker|null>(null)
   const table=useRef<HTMLDivElement>(null)
@@ -185,6 +187,10 @@ export function Freight(){
   return <main className="freight">
     <header><div><h2>物流报价</h2><span>本机报价库　{saved.length} 个渠道 · 原始报价与调价分开保存</span></div>
       <div className="fr-tools">
+        {!file&&<FreightSync busy={busy||!!preferenceError} visible={pageVisible} saved={saved} lock={lockSync}
+          data={{quotes:saved.map(s=>s.active),zones:tables,defaults}} apply={(items,remote)=>{
+            setSaved(items);setTables(remote.zones);setDefaults(remote.defaults);mode()
+          }}/>}
         {!file&&saved.length>0&&<>
           <button aria-pressed={!calculator} onClick={()=>setCalculator(false)}>报价管理</button>
           <button aria-pressed={calculator} onClick={()=>setCalculator(true)}>报价计算</button>
@@ -197,6 +203,7 @@ export function Freight(){
       </div>
     </header>
     <div className="fr-notice">{pending>0?<p role="status">正在保存价格…</p>:status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}{preferenceError&&<p role="alert">{preferenceError}</p>}</div>
+    <fieldset disabled={syncing}>
     {calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)} defaults={defaults} changeDefault={changeDefault}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
       <h3>从物流商的 Excel 报价表开始</h3>
       <p>选择一个 .xlsx 文件，核对价格后只勾选需要的渠道。报价表在本机读取。</p>
@@ -280,5 +287,6 @@ export function Freight(){
         </section>}
       </div>
     </>}
+    </fieldset>
   </main>
 }

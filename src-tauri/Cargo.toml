@@ -1,6 +1,6 @@
 [package]
 name = "mprofile"
-version = "0.1.85"
+version = "0.1.86"
 description = "Browser Profile Manager"
 authors = ["Minh"]
 license = "MIT"
@@ -36,6 +36,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38.2"
 windows = { version = "0.61.3", features = [
+    "Win32_Security_Credentials",
     "Data_Pdf", "Foundation", "Storage_Streams", "Win32_System_WinRT",
     "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps",
     "Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com",

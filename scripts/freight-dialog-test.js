@@ -1,7 +1,7 @@
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {Freight} from '../src/components/Freight'
-import {commit,revised,loadDefaults,loadZones,loadQuotes} from '../src/lib/freight/storage'
+import {replaceLocal,commit,revised,loadDefaults,loadZones,loadQuotes} from '../src/lib/freight/storage'
 
 async function run(){
   const root=createRoot(document.querySelector('main'))
@@ -43,6 +43,16 @@ async function run(){
     await new Promise(resolve=>setTimeout(resolve,50))
     const cleared=await loadDefaults()
     if(cleared.margin!==''||cleared.exchange!=='7')throw Error('manual clear did not persist')
+    const zones=await loadZones()
+    const newDefaults={exchange:'6.91',margin:'0'}
+    const updated=[{...items[0].active,version:'downloaded'}]
+    let blocked=false
+    try{await replaceLocal(updated,[],newDefaults,items.slice(0,1),zones,cleared)}catch{blocked=true}
+    if(!blocked||(await loadQuotes()).length!==3)throw Error('stale replacement accepted')
+    await replaceLocal(updated,[],newDefaults,items,zones,cleared)
+    const synced=await loadQuotes(),fx=await loadDefaults()
+    if(synced.length!==1||synced[0].active.version!=='downloaded'||(await loadZones()).length||
+       fx.exchange!=='6.91'||fx.margin!=='0')throw Error('incomplete snapshot')
     document.body.dataset.check='pass'
     return
   }

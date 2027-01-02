@@ -300,3 +300,60 @@ test('freight price editor: first and additional units remain separate',()=>{
   assert.equal(cost(next.active.rates[0],500).shipping,31)
   assert.equal(cost(next.active.rates[0],501).shipping,37)
 })
+
+import {columns,createSheet,publish,decode,head,readSheet} from '../src/lib/freight/vika.ts'
+function vikaMock(){
+  let seq=0,rows=[]
+  const fields=columns.map(name=>({name,type:name==='报价数据'?'Text':'SingleText'}))
+  const request=async(action,payload={})=>{
+    if(action==='create'){assert.deepEqual(payload.fields,fields);return {id:'dstTest'}}
+    if(action==='fields')return {fields}
+    if(action==='list')return {total:rows.length,records:structuredClone(rows).reverse()}
+    if(action==='remove'){
+      const ids=payload.ids.split(',')
+      assert.ok(ids.length<=10)
+      rows=rows.filter(r=>!ids.includes(r.recordId))
+      return
+    }
+    assert.ok(payload.records.length<=10)
+    for(const row of structuredClone(payload.records)){
+      if(action==='add')rows.push({...row,recordId:'rec'+(++seq)})
+      else if(action==='update')Object.assign(rows.find(r=>r.recordId===row.recordId).fields,row.fields)
+      else assert.fail(action)
+    }
+  }
+  return request
+}
+test('Vika: checked whole-library replacement, interrupted upload, cleanup and bad data',async()=>{
+  const request=vikaMock()
+  assert.equal(await createSheet(request),'dstTest')
+  const {channels,tables}=await parseBook(book)
+  const first=withLabels(channels[0],['特货','测试'])
+  first.rates[1].adjustedFee=0
+  const quotes=Array.from({length:14},(_,i)=>revised({...first,key:'channel'+i},'mock.xlsx').active)
+  const data={quotes,zones:tables,defaults:{exchange:'7.12345',margin:'0'}}
+  const send=(req,local)=>publish(req,local,()=>true,()=>{})
+  await send(request,data)
+  const read=async()=>decode(await readSheet(request))
+  assert.deepEqual(await read(),JSON.parse(JSON.stringify(data)))
+  const next={...data,quotes:quotes.slice(0,1),defaults:{exchange:'',margin:'18.5'}}
+  const failOn=operation=>(action,payload)=>{
+    if(action===operation)throw Error('offline')
+    return request(action,payload)
+  }
+  await assert.rejects(send(failOn('update'),next),/offline/)
+  assert.equal((await read()).quotes.length,14)
+  await assert.rejects(send(failOn('remove'),next),/清理/)
+  assert.deepEqual(await read(),JSON.parse(JSON.stringify(next)))
+  await send(request,next)
+  const rows=await readSheet(request)
+  assert.equal(rows.length,3)
+  assert.equal(head(rows).fields.渠道数,'1')
+  await assert.rejects(send(request,{...data,quotes:[]}))
+  await publish(request,data,()=>false,()=>{})
+  assert.equal((await read()).quotes.length,1)
+  for(const r of rows)if(r.fields.报价数据)r.fields.报价数据+='a'
+  await assert.rejects(decode(rows),/校验/)
+  await request('add',{records:[{fields:{物流项目:'other'}}]})
+  await assert.rejects(send(request,data),/非报价/)
+})

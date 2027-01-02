@@ -205,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "报价计算改为双列展示各渠道，汇率和利润百分比持久保存。报价管理的公斤价和每票费可直接编辑，失焦或回车保存，Esc 取消。保留原价和批量调价。"
+          $notes = "物流报价新增维格表同步。同一账号可全量上传替换云端或下载至本地，含汇率、利润率、转换后报价、调价、标签和邮编分区。请在物流报价中创建专用表，其余电脑连接同一表 ID。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

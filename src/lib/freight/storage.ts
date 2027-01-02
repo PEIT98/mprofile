@@ -73,7 +73,7 @@ export async function commit(changes:Saved[],snapshot:Saved[],remove=false,zones
 export type Defaults={exchange:string;margin:string}
 let preferenceWrites=Promise.resolve()
 const pendingKey=(key:keyof Defaults)=>'mprofile.freight.pending.'+key
-function acceptable(key:keyof Defaults,v:string){
+export function acceptable(key:keyof Defaults,v:string){
   return v===''||Number.isFinite(Number(v))&&(key==='exchange'?Number(v)>=1e-8:Number(v)>=0&&Number(v)<=1e6)
 }
 export function saveDefault(key:keyof Defaults,v:string){
@@ -116,5 +116,38 @@ export async function loadDefaults():Promise<Defaults>{
       }
     })))
     return values
+  }finally{db.close()}
+}
+
+// A single read/write transaction guards the full local replacement, including
+// deletions. Never expose mixed revisions of zones, rates and calculator inputs.
+export async function replaceLocal(quotes:Quote[],zones:Table[],defaults:Defaults,expected:Saved[],oldZones:Table[],old:Defaults){
+  await preferenceWrites
+  const db=await open()
+  const next=quotes.map(active=>({key:active.key,active:normalize(active),previous:expected.find(v=>v.key===active.key)?.active}))
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(['channels','zones','preferences'],'readwrite',{durability:'strict'})
+      const channels=tx.objectStore('channels'),places=tx.objectStore('zones'),preferences=tx.objectStore('preferences')
+      let message='写入本地报价库失败，原有数据未变'
+      tx.onabort=()=>reject(Error(message))
+      tx.oncomplete=()=>resolve()
+      const current=channels.getAll(),maps=places.get('yuntu'),fx=preferences.get('exchange'),margin=preferences.get('margin')
+      margin.onsuccess=()=>{
+        const versions=new Map(expected.map(v=>[v.key,v.active.version]))
+        if(current.result.length!==expected.length||current.result.some((v:Saved)=>versions.get(v.key)!==v.active.version)||
+          JSON.stringify(maps.result??[])!==JSON.stringify(oldZones)||(fx.result??'')!==old.exchange||(margin.result??'')!==old.margin){
+          message='本地数据已变化，请重新打开物流报价后再下载'
+          tx.abort()
+          return
+        }
+        channels.clear()
+        for(const item of next)channels.put(item)
+        places.put(zones,'yuntu')
+        preferences.put(defaults.exchange,'exchange')
+        preferences.put(defaults.margin,'margin')
+      }
+    })
+    return next
   }finally{db.close()}
 }

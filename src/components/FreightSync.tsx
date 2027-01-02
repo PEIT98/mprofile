@@ -1,0 +1,155 @@
+import {useEffect,useRef,useState} from 'react'
+import {invoke,isTauri} from '@tauri-apps/api/core'
+import {createSheet,decode,head,publish,readSheet,summary,verifySheet,type RequestVika,type Snapshot} from '../lib/freight/vika'
+import {replaceLocal,type Saved} from '../lib/freight/storage'
+import './freightSync.css'
+
+const key='mprofile.vika.freight.v1'
+const initial={sheet:'',auto:false,version:'',time:'',local:''}
+function config(){
+  try{return {...initial,...JSON.parse(localStorage.getItem(key)||'{}')} as typeof initial}
+  catch{return initial}
+}
+function sheetId(input:string){
+  return input.trim().match(/(?:^|\/)(dst[A-Za-z0-9]+)(?:$|[/?#])/)?.[1]||''
+}
+const credential=(token?:string)=>invoke<boolean>('vika_credentials',{token:token??null})
+const delay=(n:number)=>new Promise(resolve=>setTimeout(resolve,n))
+let available=0
+function api(id:string):RequestVika{
+  return async(action,payload={})=>{
+    for(let i=0;i<4;i++){
+      await delay(Math.max(0,available-Date.now()))
+      available=Date.now()+560
+      try{return await invoke('vika_request',{id,action,payload})}
+      catch(e){
+        if(String(e)!=='VIKA_429')throw e
+        await delay(1000*2**i+Math.random()*900)
+      }
+    }
+    throw Error('维格表操作频繁，请稍后重试')
+  }
+}
+async function fingerprint(data:Snapshot){
+  const raw=JSON.stringify([data.quotes.map(q=>[q.key,q.version]).sort(),data.defaults.exchange,data.defaults.margin,data.zones])
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))
+  return Array.from(new Uint8Array(bytes)).join('-')
+}
+type Props={busy:boolean;visible:boolean;saved:Saved[];data:Snapshot;lock:(v:boolean)=>void;apply:(list:Saved[],data:Snapshot)=>void}
+export function FreightSync({busy,visible,saved,data,lock,apply}:Props){
+  const [options,setOptions]=useState(config)
+  const [open,setOpen]=useState(false)
+  const [edit,setEdit]=useState(!options.sheet)
+  const [sheet,setSheet]=useState(options.sheet)
+  const [space,setSpace]=useState('')
+  const [token,setToken]=useState('')
+  const [exists,setExists]=useState(false)
+  const [progress,setProgress]=useState('')
+  const [error,setError]=useState('')
+  const [running,setRunning]=useState(false)
+  const once=useRef(false)
+  useEffect(()=>{if(isTauri())void credential().then(setExists).catch(()=>setExists(false))},[])
+  function remember(next:typeof initial){
+    localStorage.setItem(key,JSON.stringify(next))
+    setOptions(next)
+  }
+  async function run(job:()=>Promise<void>){
+    if(busy||running)return
+    setRunning(true);lock(true);setProgress('正在连接维格表…');setError('')
+    try{await job()}
+    catch(e){setError(e instanceof Error?e.message:String(e));setProgress('')}
+    finally{lock(false);setRunning(false)}
+  }
+  async function bind(create:boolean){
+    let id=sheetId(sheet)
+    if(create){
+      if(!/^spc[A-Za-z0-9]+$/.test(space.trim()))throw Error('请填写 spc 开头的空间站 ID')
+      if(!confirm('在 '+space.trim()+' 新建「mprofile 物流报价」专用表？')){setProgress('');return}
+    }else if(!id)throw Error('请粘贴软件创建的专用表链接或 dst 开头的 ID')
+    if(!exists&&!token.trim())throw Error('请填写维格表 API Token')
+    if(token.trim()){
+      setExists(await credential(token.trim()))
+      setToken('')
+    }
+    if(create){
+      id=await createSheet(api(space.trim()))
+      setSpace('')
+    }
+    setSheet(id)
+    await verifySheet(api(id))
+    remember({...(options.sheet===id?options:initial),sheet:id})
+    setEdit(false);setProgress(create?'专用表已创建，请点击「上传并替换云端」':'已连接专用表')
+  }
+  async function disconnect(){
+    if(!confirm('移除本机保存的维格表 Token 和连接设置？云端和本地报价都会保留。')){setProgress('');return}
+    await credential('')
+    setExists(false);setSheet('');setToken('');setSpace('');remember(initial);setEdit(true);setProgress('已断开连接')
+  }
+  async function upload(){
+    const result=await publish(api(options.sheet),data,text=>confirm('维格表 '+options.sheet+'\n'+text),setProgress)
+    if(!result){setProgress('已取消上传');return}
+    remember({...options,version:result.发布版本,time:result.发布时间,local:await fingerprint(data)})
+    setProgress('已用本地数据替换云端 · '+summary(data))
+  }
+  async function download(auto=false){
+    const rows=await readSheet(api(options.sheet))
+    const info=head(rows)?.fields
+    if(!info)throw Error('专用表尚未发布报价')
+    if(auto&&info.发布版本===options.version){setProgress('');return}
+    if(auto&&(saved.length||data.zones.length||data.defaults.exchange||data.defaults.margin)&&await fingerprint(data)!==options.local){
+      setError('云端有新版，本地有未同步的修改。请手动选择上传或下载。');setProgress('');return
+    }
+    setProgress('正在校验云端报价…')
+    const remote=await decode(rows)
+    if(!auto&&!confirm('将用云端报价完全替换本机报价库、汇率和利润率。\n云端 '+summary(remote)+'\n本地 '+summary(data)+'\n仅本机存在的渠道和修改将被移除，继续下载？')){
+      setProgress('已取消下载');return
+    }
+    const next=await replaceLocal(remote.quotes,remote.zones,remote.defaults,saved,data.zones,data.defaults)
+    apply(next,remote)
+    remember({...options,version:info.发布版本,time:info.发布时间,local:await fingerprint(remote)})
+    setProgress('已下载并保存到本机 · '+summary(remote))
+  }
+  useEffect(()=>{
+    if(!visible){once.current=false;return}
+    if(busy||running||once.current)return
+    once.current=true
+    if(options.sheet&&options.auto)void run(()=>download(true))
+  },[visible,busy,running,options])
+  const disabled=busy||running
+  return <>
+    <button disabled={disabled} className="fr-sync-button" aria-expanded={open}
+      onClick={()=>{setOpen(!open);setToken('');setEdit(!options.sheet)}}>{running?'同步中…':'维格表同步'}</button>
+    {(open||progress||error)&&<section className="fr-sync" aria-label="维格表同步">
+      {open&&<>
+        <div className="fr-tools"><h3>维格表同步</h3>
+          {options.sheet&&<button disabled={disabled} onClick={()=>{setEdit(!edit);setSheet(options.sheet);setToken('')}}>{edit?'返回':'连接设置'}</button>}
+          <button disabled={disabled} onClick={()=>{setToken('');setOpen(false)}}>收起</button>
+        </div>
+        {edit?<fieldset disabled={disabled}>
+          <label>API Token<input type="password" autoComplete="off" value={token} placeholder={exists?'已保存，留空沿用':'个人设置 → 开发者配置'} onChange={e=>setToken(e.target.value)}/></label>
+          <label>连接专用表<input value={sheet} placeholder="粘贴维格表网址或 dst 开头的 ID" onChange={e=>setSheet(e.target.value)}/>
+            <button className="fr-primary" onClick={()=>void run(()=>bind(false))}>保存并连接</button></label>
+          <label>首次建表<input value={space} placeholder="空间站 ID（spc 开头）" onChange={e=>setSpace(e.target.value)}/>
+            <button onClick={()=>void run(()=>bind(true))}>创建专用表</button></label>
+          <p>首次在一台电脑创建专用表，其余电脑连接同一个表 ID。Token 保存在本机 Windows 凭据管理器中。</p>
+          {exists&&<button onClick={()=>void run(disconnect)}>移除本机凭据</button>}
+        </fieldset>:<>
+          <div className="fr-tools"><span>专用表</span><b>{options.sheet}</b>
+            <button disabled={disabled} onClick={()=>void run(async()=>{await navigator.clipboard.writeText(options.sheet);setProgress('已复制表 ID')})}>复制表 ID</button>
+            <span>上次同步的版本　{options.time?new Date(options.time).toLocaleString():'尚未同步'}</span>
+          </div>
+          <p>本机　{summary(data)}</p>
+          <div className="fr-tools">
+            <button className="fr-primary" disabled={disabled} onClick={()=>void run(()=>download())}>下载到本地</button>
+            <button disabled={disabled||!saved.length} onClick={()=>void run(upload)}>上传并替换云端</button>
+            <label><input type="checkbox" disabled={disabled} checked={options.auto} onChange={e=>remember({...options,auto:e.target.checked})}/> 进入物流报价时自动下载新版</label>
+          </div>
+          <p>上传会清除云端旧报价，仅保留本机所有已保存渠道、调价、标签、邮编分区、汇率与利润率。请勿同时上传。</p>
+        </>}
+      </>}
+      {progress&&<p role="status">{progress}</p>}
+      {error&&<p role="alert">{error}</p>}
+      {!open&&!running&&<button onClick={()=>{setError('');setProgress('')}}>关闭提示</button>}
+    </section>}
+  </>
+}
