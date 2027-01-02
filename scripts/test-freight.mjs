@@ -304,7 +304,8 @@ test('freight price editor: first and additional units remain separate',()=>{
 import {initializeEmpty,verifySheet,listSpaces,sheetId,columns,createSheet,publish,decode,head,readSheet,revision} from '../src/lib/freight/vika.ts'
 function vikaMock(){
   let seq=0,rows=[]
-  const fields=columns.map((name,i)=>({name,type:!i||name==='报价数据'?'Text':'SingleText',property:{}}))
+  const fields=columns.map(name=>['物流项目','报价数据'].includes(name)
+    ? {name,type:'Text'} : {name,type:'SingleText',property:{}})
   const request=async(action,payload={})=>{
     if(action==='create'){assert.deepEqual(payload.fields,fields);return {id:'dstTest'}}
     if(action==='fields')return {fields}
@@ -386,7 +387,8 @@ test('Vika: identify target, initialize a default blank sheet, resume after 400 
     if(action==='fields')return {fields}
     if(action==='addField'){
       assert.equal(payload.space,space.id)
-      assert.ok(payload.field.property)
+      if(payload.field.type==='Text')assert.ok(!Object.hasOwn(payload.field,'property'))
+      else assert.deepEqual(payload.field.property,{})
       if(stop&&fields.length===6)throw Error('400 invalid field')
       assert.ok(!fields.some(f=>f.name===payload.field.name))
       fields.push(payload.field)
@@ -424,4 +426,24 @@ test('Vika: ordinary data or extra fields must never be initialized or cleared',
     await assert.rejects(initializeEmpty(req,'spcDemo',()=>true,()=>{}),/已有内容|存在数据/)
   }
   await assert.rejects(verifySheet(async()=>({fields:[{name:'客户资料',type:'Text'}]})),/其他用途/)
+})
+
+test('Vika: resume the final multiline column after Text not support set property',async()=>{
+  const fields=[{name:'标题',type:'Text',isPrimary:true},{name:'选项',type:'SingleSelect'},{name:'附件',type:'Attachment'},
+    ...columns.slice(1,-1).map(name=>({name,type:'SingleText'}))]
+  const added=[]
+  const request=async(action,payload)=>{
+    if(action==='fields')return {fields}
+    if(action==='list')return {records:[{recordId:'recEmpty',fields:{}}],total:1}
+    assert.equal(action,'addField')
+    const field=JSON.parse(JSON.stringify(payload.field))
+    if(field.type==='Text'&&Object.hasOwn(field,'property'))throw Error('Text not support set property')
+    added.push(field)
+    fields.push(field)
+  }
+  await initializeEmpty(request,'spcExample',msg=>msg.includes('补齐 1 个'),()=>{})
+  assert.deepEqual(added,[{name:'报价数据',type:'Text'}])
+  assert.equal(await verifySheet(request),true)
+  await initializeEmpty(request,'spcExample',()=>assert.fail('already initialized'),()=>{})
+  assert.equal(added.length,1)
 })

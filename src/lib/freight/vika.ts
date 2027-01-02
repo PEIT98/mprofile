@@ -35,9 +35,9 @@ export async function listSpaces(request:RequestVika){
   return spaces
 }
 function fieldFor(name:string){
-  // The primary column and long payload use the documented multiline type.
-  // SingleText needs a property object even when there is no default.
-  return {name,type:name===columns[0]||name==='报价数据'?'Text':'SingleText',property:{}}
+  // Vika rejects even an empty property object on multiline Text fields.
+  if(name===columns[0]||name==='报价数据')return {name,type:'Text'}
+  return {name,type:'SingleText',property:{}}
 }
 export async function createSheet(request:RequestVika){
   const result=await request('create',{name:'mprofile 物流报价',fields:columns.map(fieldFor)}) as {id:string}
