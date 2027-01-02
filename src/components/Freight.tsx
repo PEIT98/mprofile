@@ -1,3 +1,5 @@
+import {FreightCalculator,CargoTag,chargeInfo} from './FreightCalculator'
+import {countryMatches,grams,tags,weightInput,type Tag} from '../lib/freight/quote'
 import ImportWorker from '../lib/freight/import.worker?worker&inline'
 import {useEffect,useRef,useState} from 'react'
 import {adjust,carriers,type Channel,type Rate} from '../lib/freight/rates'
@@ -8,12 +10,15 @@ const number=(value:number)=>Number(value.toFixed(6)).toString()
 const message=(e:unknown)=>e instanceof Error?e.message:String(e)
 const label=(c:Channel)=>c.carrier+' · '+c.name
 const matches=(s:string,q:string)=>s.toLowerCase().includes(q.trim().toLowerCase())
-const places=(c:Channel)=>new Set(c.rates.map(r=>r.country)).size
+const places=(c:Channel)=>new Set(c.rates.map(r=>r.code||r.country)).size
 const valid=(c:Channel)=>!!c.rates.length&&!c.issues.length
 type Preview={name:string;items:Channel[]}
 type Method='set'|'add'|'percent'|'reset'
 
 export function Freight(){
+  const [calculator,setCalculator]=useState(false)
+  const [tag,setTag]=useState('')
+  const [testWeight,setTestWeight]=useState('')
   const [saved,setSaved]=useState<Saved[]>([])
   const [file,setFile]=useState<Preview>()
   const [selected,setSelected]=useState<string[]>([])
@@ -37,12 +42,14 @@ export function Freight(){
     return ()=>{active=false;worker.current?.terminate()}
   },[])
   const all=file?.items??saved.map(x=>x.active)
-  const visible=all.filter(c=>(!carrier||c.carrier===carrier)&&matches(label(c)+' '+c.code,query))
+  const visible=all.filter(c=>(!tag||tag===c.tag)&&(!carrier||c.carrier===carrier)&&matches(label(c)+' '+c.code,query))
   const channel=visible.find(c=>c.key===focus)??visible[0]
   const stored=saved.find(v=>v.key===channel?.key)
   const mixed=channel?.rates.some(r=>r.stepped!==channel.stepped)
   const stepped=mixed?step:channel?.stepped
-  const rows=channel?.rates.filter(r=>r.stepped===stepped&&matches(r.country+' '+r.region,region))??[]
+  const g=weightInput(testWeight,false)
+  const rows=channel?.rates.filter(r=>r.stepped===stepped&&(countryMatches(r,region)||matches(r.area,region))&&
+    (!testWeight||(g>=r.fromG&&g<=r.toG)))??[]
   const choices=file?.items.filter(c=>selected.includes(c.key)&&valid(c))??[]
   const replaced=choices.filter(c=>saved.some(s=>s.key===c.key))
   const checked=rows.filter(r=>marked.includes(r.row))
@@ -51,11 +58,11 @@ export function Freight(){
   const second=stepped?'续重费':'每票费'
   const names=[...new Set(all.map(c=>c.carrier))]
   function reset(key=''){
-    setFocus(key);setMarked([]);setRegion('');setStep(false);setAmount('');setFee(false)
+    setFocus(key);setTestWeight('');setMarked([]);setRegion('');setStep(false);setAmount('');setFee(false)
     table.current?.scrollTo(0,0)
   }
   function mode(next?:Preview,key=''){
-    setFile(next);setSelected([]);setCarrier('');setQuery('');setStatus('');setError('');reset(key)
+    setCalculator(false);setTag('');setFile(next);setSelected([]);setCarrier('');setQuery('');setStatus('');setError('');reset(key)
   }
   function read(input:File){
     if(busy)return
@@ -67,7 +74,10 @@ export function Freight(){
       task.onmessage=({data})=>{
         stop()
         if(data.error)setError(data.error)
-        else mode({name:input.name,items:data.channels})
+        else mode({name:input.name,items:data.channels.map((c:Channel)=>{
+          const existing=saved.find(s=>s.key===c.key)?.active
+          return existing?.customTag?{...c,tag:existing.tag,customTag:true}:c
+        })})
       }
       task.onerror=()=>{stop();setError('读取失败，请检查 Excel 文件格式')}
       task.postMessage(input)
@@ -85,6 +95,12 @@ export function Freight(){
       setStatus(notice)
     }catch(e){setError(message(e))}
     finally{setBusy(false)}
+  }
+  function changeTag(value:Tag){
+    if(!channel||channel.tag===value)return
+    setTag('');reset(channel.key)
+    if(file)setFile({...file,items:file.items.map(c=>c===channel?{...c,tag:value,customTag:true}:c)})
+    else if(stored)void save([revised({...stored.active,tag:value,customTag:true},stored.active.source,stored.active)],'已保存货物标签')
   }
   function importSelected(){
     if(!file||!choices.length)return
@@ -122,6 +138,10 @@ export function Freight(){
   return <main className="freight">
     <header><div><h2>物流报价</h2><span>本机报价库　{saved.length} 个渠道 · 原始报价与调价分开保存</span></div>
       <div className="fr-tools">
+        {!file&&saved.length>0&&<>
+          <button aria-pressed={!calculator} onClick={()=>setCalculator(false)}>报价管理</button>
+          <button aria-pressed={calculator} onClick={()=>setCalculator(true)}>报价计算</button>
+        </>}
         {file&&<button disabled={busy} onClick={()=>mode()}>返回报价库</button>}
         <label className={'fr-file'+(busy?' busy':'')}>{file?'更换文件':'导入报价表'}
           <input disabled={busy} type="file" accept=".xlsx" aria-label="选择报价表" onChange={e=>{
@@ -130,7 +150,7 @@ export function Freight(){
       </div>
     </header>
     {status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}
-    {!file&&!saved.length&&!busy?<section className="fr-empty">
+    {calculator&&!file&&saved.length?<FreightCalculator channels={all}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
       <h3>从物流商的 Excel 报价表开始</h3>
       <p>选择一个 .xlsx 文件，核对价格后只勾选需要的渠道。报价表在本机读取。</p>
       <div>{carriers.map(v=><b key={v}>{v}</b>)}</div>
@@ -147,13 +167,16 @@ export function Freight(){
             </select>
             <input type="search" placeholder="查找渠道或代码" value={query} onChange={e=>{setQuery(e.target.value);reset()}}/>
           </div>
+          <div className="fr-filters">
+            {['',...tags].map(t=><button key={t} aria-pressed={tag===t} onClick={()=>{setTag(t);reset()}}>{t||'全部'}</button>)}
+          </div>
           {file&&<label className="fr-all"><input type="checkbox" checked={allVisible} disabled={!enabled.length} onChange={()=>
             setSelected(allVisible?selected.filter(k=>!enabled.includes(k)):[...new Set([...selected,...enabled])])}/> 全选筛选结果（{enabled.length}）</label>}
           <div className="fr-list">
             {visible.map(c=><div key={c.key} className="fr-item" data-active={c.key===channel?.key}>
               {file&&<input type="checkbox" aria-label={'导入 '+c.name} disabled={!valid(c)||busy} checked={selected.includes(c.key)}
                 onChange={()=>{setSelected(selected.includes(c.key)?selected.filter(k=>k!==c.key):[...selected,c.key]);reset(c.key)}}/>}
-              <button onClick={()=>reset(c.key)}><b>{c.name}</b><small>{c.carrier} · {c.rates.length} 条 · {c.date||'未标日期'}
+              <button onClick={()=>reset(c.key)}><b>{c.name}</b><small><CargoTag value={c.tag}/> {c.carrier} · {c.rates.length} 条 · {c.date||'未标日期'}
                 {!valid(c)?' · 待核对':file&&saved.some(v=>v.key===c.key)?' · 已有':''}</small></button>
             </div>)}
             {!visible.length&&<p>无匹配渠道</p>}
@@ -161,6 +184,9 @@ export function Freight(){
         </aside>
         {channel&&<section className="fr-detail">
           <div className="fr-tools"><h3>{label(channel)}</h3>
+            <select aria-label="渠道货物标签" value={channel.tag} disabled={busy} onChange={e=>changeTag(e.target.value as Tag)}>
+              {tags.map(t=><option key={t} value={t}>标签 · {t}</option>)}
+            </select>
             {!file&&stored&&<>
               {stored.previous&&<button disabled={busy} onClick={()=>{
                 if(stored.previous&&confirm('恢复上次保存的版本？当前版本将成为可回退版本。'))void save([revised(stored.previous,stored.previous.source,stored.active)],'已恢复上个版本')
@@ -173,7 +199,9 @@ export function Freight(){
           {!valid(channel)&&<p role="alert">本渠道暂缓导入。{channel.issues.slice(0,3).join('，')||'没有有效报价'}</p>}
           <div className="fr-tools">
             {mixed&&[false,true].map(v=><button key={String(v)} aria-pressed={v===step} onClick={()=>{setStep(v);setMarked([]);setAmount('')}}>{v?'首重 / 续重':'公斤价 / 每票费'}</button>)}
-            <input type="search" placeholder="国家、区域、末端商" value={region} onChange={e=>{setRegion(e.target.value);setMarked([])}}/>
+            <input type="search" placeholder="国家 / 英文 / 代码 / 分区" value={region} onChange={e=>{setRegion(e.target.value);setMarked([])}}/>
+            <input className="fr-grams" aria-label="筛选重量" type="number" min="1" placeholder="按克数查区间" value={testWeight}
+              onChange={e=>{setTestWeight(e.target.value);setMarked([])}}/>
             <span>{rows.length} 条</span>
           </div>
           {!file&&<div className="fr-tools fr-bulk">
@@ -189,16 +217,19 @@ export function Freight(){
             <table><thead><tr>
               {!file&&<th><input type="checkbox" aria-label="选择当前筛选行" checked={!!rows.length&&checked.length===rows.length}
                 onChange={e=>setMarked(e.target.checked?rows.map(r=>r.row):[])}/></th>}
-              <th>原行</th><th>国家 / 地区</th><th>分区 / 末端</th><th>重量段 (kg)</th>
-              <th className="fr-num">{first} (元)</th><th className="fr-num">{second} (元)</th><th>时效</th><th>备注</th>
+              <th>原行</th><th>国家 / 地区</th><th>分区 / 末端</th><th>重量区间（克）</th>
+              <th className="fr-num">{first} (元)</th><th className="fr-num">{second} (元)</th><th>起重 / 进位</th><th>时效</th><th>备注</th>
             </tr></thead><tbody>{rows.map(r=><tr key={r.row} data-mark={marked.includes(r.row)}>
               {!file&&<td><input aria-label={'选择第 '+r.row+' 行'} type="checkbox" checked={marked.includes(r.row)} onChange={()=>setMarked(marked.includes(r.row)?marked.filter(i=>i!==r.row):[...marked,r.row])}/></td>}
-              <td>{r.row}</td><td>{r.country}</td><td>{r.region||'—'}</td><td>{r.band}</td>{cell(r,false)}{cell(r,true)}
+              <td>{r.row}</td><td title={'原表 '+r.country+' '+r.region}><b>{r.countryCh} · {r.code||'待匹配'}</b><small>{r.countryEn}</small>
+                {r.warning&&<small className="fr-alert">{r.warning}</small>}</td>
+              <td>{r.area||'—'}</td><td title={'原表 '+r.band}><b>{grams(r)}</b></td>{cell(r,false)}{cell(r,true)}
+              <td title={chargeInfo(r)}>{r.blocked?'不可达':(r.minimum||r.increment)+' g / '+r.increment+' g'}</td>
               <td>{r.eta||'—'}</td><td>{r.note&&<details><summary>查看</summary>{r.note}</details>}</td>
             </tr>)}</tbody></table>
             {!rows.length&&<p>暂无匹配的报价</p>}
           </div>
-          <p>金额为原表基础报价。每票费指挂号费或操作费，附加费、税费、特殊分区和折扣规则请核对原表。</p>
+          <p>重量区间含两端，悬停可查看原表写法。每票费含表内挂号费或操作费，特殊规则请核对原表。</p>
         </section>}
       </div>
     </>}

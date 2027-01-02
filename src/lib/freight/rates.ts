@@ -1,14 +1,18 @@
+import {normalize,interval,pxRules,type Tag,type Details} from './quote.ts'
 import {sheets,type Cells,type Sheet} from './workbook.ts'
 
 export const carriers=['云途','急速','YWD','顺丰','4PX'] as const
 export type Carrier=typeof carriers[number]
-export type Rate={
+export type Rate=RawRate & Details
+export type RawRate={
+  rule?:{minimum:number;increment:number}
   stepped:boolean; row:number; country:string; region:string; band:string; low:number; high:number; eta:string
   price:number; fee:number; note:string; adjusted?:number; adjustedFee?:number
 }
-export type Channel={
+export type Channel=Omit<Draft,"rates"> & {tag:Tag;customTag?:boolean;rates:Rate[]}
+type Draft={
   key:string;carrier:Carrier;name:string;sheet:string;date:string;code:string
-  stepped:boolean;rates:Rate[];issues:string[]
+  stepped:boolean;rates:RawRate[];issues:string[]
 }
 const tidy=(s='')=>s.normalize('NFKC').replace(/\s/g,'')
 function money(raw:string){
@@ -21,18 +25,13 @@ function date(s:string){
   return m?[m[1],m[2].padStart(2,'0'),m[3].padStart(2,'0')].join('-'):''
 }
 export function weight(raw:string){
-  const s=tidy(raw).toUpperCase().replace(/KG/g,'').split('(')[0]
-  const range=s.match(/^(\d+(?:\.\d+)?)(?:[-~–—]|(?:<|≤|<=)W(?:≤|<=|<))(\d+(?:\.\d+)?)$/)
-  const ceiling=s.match(/^W?(?:≤|<=)(\d+(?:\.\d+)?)$/)
-  if(!range&&!ceiling)return
-  const low=Math.round(Number(range?.[1]??0)*1000),high=Math.round(Number(range?.[2]??ceiling?.[1])*1000)
-  if(high<=low||high>1e7)return
-  return {low,high}
+  const value=interval(raw)
+  if(value)return {low:value.low,high:value.high}
 }
-function channel(carrier:Carrier,name:string,sheet:string,date:string,code='',stepped=false):Channel{
+function channel(carrier:Carrier,name:string,sheet:string,date:string,code='',stepped=false):Draft{
   return {key:JSON.stringify([carrier,code||name]),carrier,name,sheet,date,code,stepped,rates:[],issues:[]}
 }
-function append(out:Channel,row:number,country:string,region:string,band:string,price:string,fee:string,eta:string,note='',stepped=out.stepped){
+function append(out:Draft,row:number,country:string,region:string,band:string,price:string,fee:string,eta:string,note='',stepped=out.stepped){
   const range=weight(band), a=money(price), b=money(fee)
   if(!range||!country||a==null||b==null){
     out.issues.push('第 '+row+' 行缺少有效的国家、重量段或金额')
@@ -52,7 +51,7 @@ function latestSF({name,rows}:Sheet){
   }
   if(!start)return []
   const priority=name.includes('优先')
-  const output=new Map<string,Channel>()
+  const output=new Map<string,Draft>()
   let title=priority?'优先服装':'', columns:Cells|undefined
   for(const [n,r] of rows){
     if(n<start)continue
@@ -89,7 +88,7 @@ export function convert(sheet:Sheet):Channel[]{
   const a=rows.get(2)??{}, b=rows.get(4)??{}, sub=rows.get(5)??{}
   const head=[...rows].filter(([i])=>i<4).map(([,r])=>Object.values(r).join(' ')).join(' ')
   const effective=date(head)
-  let out:Channel, map:(r:Cells,n:number)=>void, start:number
+  let out:Draft, map:(r:Cells,n:number)=>void, start:number
   if(b.B==='国家/地区'&&b.C==='参考时效'&&b.H&&/运费|首重|续重/.test(b.H)){
     const ems=b.H==='续重', stepped=ems||b.H==='首重'
     const code=head.match(/产品代码[:：]\s*([\w-]+)/)?.[1]
@@ -129,10 +128,19 @@ export function convert(sheet:Sheet):Channel[]{
       append(out,n,r.B?.split(/[（(]/)[0],note(r.C,r.H),r.D,r.E,r.F,r.G,r.B)
     }
   }else if(/服装专线|优先服装/.test(name)&&[...rows.values()].some(r=>r.B==='Country'&&(r.H?.includes('折后价')||r.I?.includes('折后价')))){
-    return latestSF(sheet)
+    return latestSF(sheet).map(c=>normalize(c))
   }else return []
   for(const [n,r] of rows)if(n>=start)map(r,n)
-  return [out]
+  if(out.carrier==='4PX'){
+    const lines=[...rows].filter(([n])=>n>(out.rates.at(-1)?.row??0)).flatMap(([,row])=>Object.values(row))
+    const start=lines.findIndex(t=>t.includes('计费重量'))
+    if(start>=0){
+      const notes=lines.slice(start+1)
+      const end=notes.findIndex(t=>/^[一二三四五六七八九十]+、/.test(t))
+      for(const r of out.rates)r.rule=pxRules(end<0?notes:notes.slice(0,end),r.country)
+    }
+  }
+  return [normalize(out)]
 }
 export async function parseRates(bytes:ArrayBuffer){
   const found:Channel[]=[]

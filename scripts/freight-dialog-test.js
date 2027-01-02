@@ -42,6 +42,26 @@ async function run(){
   await new Promise(r=>setTimeout(r,40))
   root.render(React.createElement(Freight))
   await wait('.fr-table del')
+  if(!find('tbody').textContent.includes('1–500 g')||!find('tbody').textContent.includes('ITALY'))throw Error('country or band')
+  const setInput=(selector,value)=>{
+    const el=find(selector)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+    el.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+  const tag=find('[aria-label="渠道货物标签"]')
+  tag.value='服装'
+  tag.dispatchEvent(new Event('change',{bubbles:true}))
+  await wait('.fr-tag[data-tag="服装"]')
+  Array.from(document.querySelectorAll('header button')).find(b=>b.textContent==='报价计算').click()
+  await wait('.fr-calc')
+  setInput('[aria-label="目的地"]','IT')
+  setInput('[aria-label="包裹重量"]','500')
+  if((await wait('.fr-shipping')).textContent!=='¥17.00'||find('.fr-total'))throw Error('adjusted price at 500g')
+  setInput('[aria-label="进货价"]','20.55')
+  if((await wait('.fr-total')).textContent!=='¥37.55')throw Error('purchase')
+  setInput('[aria-label="包裹重量"]','501')
+  await new Promise(resolve=>setTimeout(resolve,50))
+  if(find('.fr-shipping')?.textContent!=='¥17.52')throw Error('next band')
   document.body.dataset.check='pass'
 }
 run().catch(e=>document.body.dataset.check=e.message).finally(()=>fetch('/done'))

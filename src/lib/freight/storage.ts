@@ -1,3 +1,4 @@
+import {normalize} from './quote.ts'
 import type {Channel} from './rates.ts'
 export type Quote=Channel & {version:string;updated:number;source:string}
 export type Saved={key:string;active:Quote;previous?:Quote}
@@ -15,7 +16,12 @@ export async function loadQuotes():Promise<Saved[]>{
   try{
     return await new Promise<Saved[]>((resolve,reject)=>{
       const request=db.transaction('channels').objectStore('channels').getAll()
-      request.onsuccess=()=>resolve(request.result)
+      request.onsuccess=()=>{
+        try{
+          resolve(request.result.map((s:Saved)=>({...s,active:normalize(s.active),
+            previous:s.previous?normalize(s.previous):undefined})))
+        }catch(e){reject(e)}
+      }
       request.onerror=()=>reject(Error('本地报价读取失败'))
     })
   }finally{db.close()}

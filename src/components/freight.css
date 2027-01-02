@@ -51,3 +51,27 @@
  .fr-list { max-height:180px; }
  .freight header,.fr-import { flex-wrap:wrap; }
 }
+.fr-filters { display:flex; flex-wrap:wrap; gap:4px; margin-top:10px; }
+.fr-filters button { font-size:12px; padding:4px 7px; border-radius:5px; }
+.fr-filters button[aria-pressed=true] { color:var(--blue); background:var(--tint); font-weight:650; }
+.freight .fr-tag { font-size:11px; font-weight:600; padding:2px 5px; border-radius:4px; color:#53637a; background:#edf0f5; }
+.fr-tag[data-tag="普货"] { color:#235bc3; background:#e5efff; }
+.fr-tag[data-tag="服装"] { color:#06725d; background:#d8f5ee; }
+.fr-tag[data-tag="带电"] { color:#955100; background:#fff0cc; }
+.fr-tag[data-tag="化妆品"] { color:#a32c67; background:#ffe7f2; }
+.fr-tag[data-tag="特货"] { color:#6f40ab; background:#f1e8ff; }
+.fr-table small { display:block; font-size:11px; margin-top:3px; color:var(--muted); max-width:180px; white-space:normal; overflow-wrap:anywhere; }
+.fr-table td,.fr-table th { padding:8px; }
+.freight .fr-alert { color:#bc6412; }
+.fr-grams { width:135px; }
+.fr-calc label { display:grid; gap:6px; font-weight:550; }
+.fr-calc input,.fr-calc select { font-weight:400; }
+.fr-calc input[type=number] { width:135px; }
+.fr-calc label div { display:flex; gap:4px; }
+.fr-calc .fr-tools { align-items:end; gap:15px; }
+.fr-calc .fr-table { max-height:max(280px,calc(100vh - 330px)); }
+.fr-calc .fr-table small { max-width:215px; font-size:12px; }
+.fr-calc .fr-shipping,.fr-calc .fr-total { font-size:15px; color:var(--teal); font-weight:650; }
+.fr-calc .fr-total { color:var(--blue); }
+.fr-summary { background:var(--tint); padding:10px 13px; margin:15px 0 10px; border-radius:8px; }
+.fr-hint { text-align:center; padding:60px 10px; color:var(--muted); }

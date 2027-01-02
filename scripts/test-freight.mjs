@@ -129,3 +129,69 @@ test('freight window: select one channel, persist an individual adjustment and r
     rmSync(dir,{recursive:true,force:true,maxRetries:5})
   }
 })
+
+import {normalize,compare,cost,interval,category,pxRules,weightInput} from '../src/lib/freight/quote.ts'
+import {destination} from '../src/lib/freight/countries.ts'
+function legacy(bands,country='美国',region='',note=''){
+  return {carrier:'云途',code:'sample',name:'普货',rates:bands.map((band,i)=>({
+    row:i+1,band,country,region,price:20,fee:4,note,stepped:false
+  }))}
+}
+test('freight: closed gram bands, strict inequalities, mixed units, shared and inclusive boundaries',()=>{
+  for(const [raw,lo,hi] of [['0 ＜ W ≤ 0.1',1,100],['0.101-0.2KG',101,200],['0.2<W≤0.45',201,450],
+    ['1.501kg-30kg',1501,30000],['2 < W <= 10',2001,10000],['0.5≤W<1',500,999],['1g-0.1kg',1,100]]){
+    const v=interval(raw)
+    assert.deepEqual([v.fromG,v.toG],[lo,hi])
+  }
+  assert.equal(interval('4<W≤2'),undefined)
+  const c=normalize(legacy(['0.3-2KG','0-0.3KG','2-30KG']))
+  for(const [g,row] of [[1,2],[300,2],[301,1],[2000,1],[2001,3],[30000,3]]){
+    assert.deepEqual(compare([c],'us','',g).results.map(x=>x.r.row),[row])
+  }
+  assert.equal(compare([c],'US','',30001).results.length,0)
+  assert.equal(weightInput('0.101',true),101)
+  assert.equal(weightInput('0.1011',true),102)
+})
+test('freight: DXM codes, aliases, source mismatches, multiple delivery regions and overlaps',()=>{
+  assert.equal(destination('aland island').code,'AX')
+  assert.equal(destination('英国').code,'GB')
+  assert.equal(destination('UNITED kingdom').code,'GB')
+  const c=normalize(legacy(['0-1KG'],'捷克','CK · carrier'))
+  assert.equal(c.rates[0].code,'CZ')
+  assert.match(c.rates[0].warning,/CK/)
+  for(const q of ['捷克共和国','捷克','cz','CZECH REPUBLIC'])assert.equal(compare([c],q,'',100).results.length,1)
+  assert.equal(compare([c],'CK','',100).results.length,0)
+  const au=legacy(['0-1KG','0-1KG'],'澳大利亚/1区','华东')
+  au.rates[1].country='澳大利亚/2区'
+  assert.equal(compare([normalize(au)],'AU','',100).results.length,2)
+  const overlap=compare([normalize(legacy(['0-1KG','0-30KG']))],'US','',500)
+  assert.equal(overlap.results.length,0)
+  assert.equal(overlap.conflicts.length,1)
+})
+test('freight: adjusted prices, minimum and step, optional purchase, sorting and unavailable lanes',()=>{
+  const c=legacy(['0<W≤2'],'美国','','最低 0.1 kg · 进位 0.05 kg')
+  c.rates[0].adjusted=30
+  c.rates[0].adjustedFee=2
+  const [r]=normalize(c).rates
+  assert.equal(cost(r,1).shipping,5)
+  assert.equal(cost(r,101).shipping,6.5)
+  assert.equal(cost(r,101).total,undefined)
+  assert.equal(cost(r,101,0).total,6.5)
+  assert.equal(cost(r,101,20.55).total,27.05)
+  const stepped={...r,stepped:true,minimum:500,increment:500}
+  assert.equal(cost(stepped,500).shipping,30)
+  assert.equal(cost(stepped,501).shipping,32)
+  assert.equal(cost(stepped,1001).shipping,34)
+  assert.equal(cost({...stepped,blocked:true},100),undefined)
+  assert.equal(cost({...stepped,factor:0.5,pack:50},451).shipping,16)
+  const c2=normalize(legacy(['0-2KG']))
+  assert.deepEqual(compare([normalize(c),c2],'US','',101).results.map(v=>v.shipping),[6.02,6.5])
+  assert.equal(compare([c2],'US','带电',101).results.length,0)
+})
+test('freight: cargo labels and 4PX notes respect country scope',()=>{
+  assert.deepEqual(['标快普货','带电','服装专线','敏感货','化妆品类','其他'].map(category),['普货','带电','服装','特货','化妆品','待确认'])
+  const lines=['美国、加拿大：最低重量为50G，不足50G按50G计费，超过50G按1G进位；','日本：最低计费重0.5KG，超过0.5KG后按每0.5KG进位；']
+  assert.deepEqual(pxRules(lines,'美国'),{minimum:50,increment:1})
+  assert.deepEqual(pxRules(lines,'日本'),{minimum:500,increment:500})
+  assert.deepEqual(pxRules(lines,'英国'),{minimum:0,increment:1})
+})
