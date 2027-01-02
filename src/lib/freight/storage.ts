@@ -6,10 +6,11 @@ export type Saved={key:string;active:Quote;previous?:Quote}
 
 function open(){
   return new Promise<IDBDatabase>((resolve,reject)=>{
-    const request=indexedDB.open('mprofile-freight',2)
+    const request=indexedDB.open('mprofile-freight',3)
     request.onupgradeneeded=e=>{
       if(e.oldVersion<1)request.result.createObjectStore('channels',{keyPath:'key'})
-      request.result.createObjectStore('zones')
+      if(e.oldVersion<2)request.result.createObjectStore('zones')
+      request.result.createObjectStore('preferences')
     }
     request.onerror=()=>reject(Error('无法打开本地报价库'))
     request.onsuccess=()=>resolve(request.result)
@@ -66,5 +67,54 @@ export async function commit(changes:Saved[],snapshot:Saved[],remove=false,zones
         }
       }
     })
+  }finally{db.close()}
+}
+
+export type Defaults={exchange:string;margin:string}
+let preferenceWrites=Promise.resolve()
+const pendingKey=(key:keyof Defaults)=>'mprofile.freight.pending.'+key
+function acceptable(key:keyof Defaults,v:string){
+  return v===''||Number.isFinite(Number(v))&&(key==='exchange'?Number(v)>=1e-8:Number(v)>=0&&Number(v)<=1e6)
+}
+export function saveDefault(key:keyof Defaults,v:string){
+  if(!acceptable(key,v))return Promise.resolve()
+  // Preserve the last keystroke even if WebView closes before IndexedDB commits.
+  try{localStorage.setItem(pendingKey(key),v)}catch{/* IndexedDB remains available */}
+  const job=preferenceWrites.then(async()=>{
+    const db=await open()
+    try{
+      await new Promise<void>((resolve,reject)=>{
+        const tx=db.transaction('preferences','readwrite',{durability:'strict'})
+        tx.oncomplete=()=>resolve()
+        tx.onabort=()=>reject(Error('写入报价设置失败'))
+        tx.objectStore('preferences').put(v,key)
+      })
+      try{if(localStorage.getItem(pendingKey(key))===v)localStorage.removeItem(pendingKey(key))}catch{/* optional */}
+    }finally{db.close()}
+  })
+  preferenceWrites=job.catch(()=>{})
+  return job
+}
+export async function loadDefaults():Promise<Defaults>{
+  await preferenceWrites
+  const db=await open()
+  const values:Defaults={exchange:'',margin:''}
+  try{
+    const store=db.transaction('preferences').objectStore('preferences')
+    await Promise.all((['exchange','margin'] as const).map(key=>new Promise<void>((resolve,reject)=>{
+      const req=store.get(key)
+      req.onerror=()=>reject(Error('读取报价设置失败'))
+      req.onsuccess=()=>{
+        if(typeof req.result==='string'&&acceptable(key,req.result))values[key]=req.result
+        let pending:string|null=null
+        try{pending=localStorage.getItem(pendingKey(key))}catch{/* optional */}
+        if(pending!==null&&acceptable(key,pending)){
+          values[key]=pending
+          void saveDefault(key,pending).catch(()=>{})
+        }
+        resolve()
+      }
+    })))
+    return values
   }finally{db.close()}
 }

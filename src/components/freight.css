@@ -69,8 +69,6 @@
 .fr-calc input[type=number] { width:135px; }
 .fr-calc label div { display:flex; gap:4px; }
 .fr-calc .fr-tools { align-items:end; gap:15px; }
-.fr-calc .fr-table { max-height:max(280px,calc(100vh - 330px)); }
-.fr-calc .fr-table small { max-width:215px; font-size:12px; }
 .fr-calc .fr-shipping,.fr-calc .fr-total { font-size:15px; color:var(--teal); font-weight:650; }
 .fr-calc .fr-total { color:var(--blue); }
 .fr-summary { background:var(--tint); padding:10px 13px; margin:15px 0 10px; border-radius:8px; }
@@ -99,9 +97,40 @@
 .fr-calc .fr-zip,.fr-calc input[type=number] { width:112px; }
 .fr-calc select { max-width:145px; }
 .fr-calc .fr-zones { color:var(--blue); font-size:12px; padding:5px 0; }
-.fr-calc .fr-channel { white-space:normal; min-width:156px; max-width:220px; }
 .fr-calc .fr-sale { color:var(--blue); font-weight:700; font-size:15px; }
 .fr-calc .fr-profit { color:var(--teal); font-weight:600; }
-.fr-calc .fr-table th,.fr-calc .fr-table td { padding:7px; }
-.fr-calc .fr-table th small { margin:0; font-size:11px; font-weight:400; }
-.fr-calc .fr-table { max-height:max(260px,calc(100vh - 400px)); }
+/* Direct editing keeps the price columns aligned with the calculated amounts. */
+.freight .fr-price-cell { padding:5px; }
+.freight .fr-price-cell input.fr-price {
+  width:80px; min-width:0; box-sizing:border-box; padding:5px 7px; border-radius:5px;
+  text-align:right; font:inherit; font-variant-numeric:tabular-nums; color:var(--text);
+}
+.fr-price-cell[data-adjusted=true] input.fr-price { color:var(--blue); font-weight:600; }
+.freight input.fr-price:hover { border-color:var(--muted); }
+.freight input.fr-price:focus { outline:2px solid var(--tint); border-color:var(--blue); }
+.fr-price-cell small { margin:1px 0 0; text-align:right; line-height:14px; }
+.fr-price-cell strong { display:block; font-size:12px; }
+.freight header { margin-bottom:5px; }
+.fr-notice { min-height:24px; }
+.fr-notice p { margin:0; }
+.fr-offers {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 12px;
+  align-items:start; max-height:max(290px,calc(100vh - 390px)); overflow:auto;
+  scrollbar-gutter:stable; padding-right:4px; font-variant-numeric:tabular-nums;
+}
+.fr-offer { min-width:0; padding:10px 13px; border:1px solid var(--stroke); border-radius:9px; overflow-wrap:anywhere; }
+.fr-offer:hover { border-color:var(--blue); }
+.fr-offer-line { display:flex; align-items:center; flex-wrap:wrap; gap:3px 12px; margin-top:5px; }
+.fr-offer-line:first-child { flex-wrap:nowrap; gap:7px; margin:0; }
+.fr-offer-line b { color:var(--text); font-weight:600; }
+.fr-offer .fr-rank { min-width:22px; padding:2px 4px; background:var(--soft); text-align:center; border-radius:5px; }
+.fr-offer:first-child .fr-rank { color:var(--blue); background:var(--tint); font-weight:700; }
+.fr-amount { margin-left:auto; font-size:12px; white-space:nowrap; color:var(--muted); }
+.fr-amount .fr-shipping { font-size:17px; }
+.fr-figures { padding-top:6px; border-top:1px solid var(--stroke); }
+.fr-offer .fr-sale { font-size:15px; color:var(--blue); }
+.fr-offer details { margin-top:5px; font-size:12px; white-space:pre-wrap; }
+.fr-offers>.fr-tools { grid-column:1/-1; justify-content:center; }
+@media(max-width:760px){ .fr-offers { grid-template-columns:minmax(0,1fr); } }
+.fr-offer-line details { margin:0 0 0 auto; }
+.fr-offer-line details[open] { flex-basis:100%; line-height:1.6; }

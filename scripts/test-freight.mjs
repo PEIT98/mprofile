@@ -89,7 +89,7 @@ test('rate card: latest SF table, distinct discounted Amazon rate and reversible
   assert.throws(()=>adjust(a,'adjustedFee','add',-20))
 })
 
-test('freight window: select one channel, persist an individual adjustment and reopen',async t=>{
+test('freight window: two columns, direct prices and persistent defaults across browser restart',async t=>{
   const {build}=await import('vite')
   const {resolve,join}=await import('node:path')
   const {existsSync,mkdtempSync,rmSync}=await import('node:fs')
@@ -99,7 +99,9 @@ test('freight window: select one channel, persist an individual adjustment and r
   const {promisify}=await import('node:util')
   const bundle=await build({configFile:false,define:{'process.env.NODE_ENV':JSON.stringify('production')},logLevel:'error',
     esbuild:{jsx:'automatic'},build:{write:false,lib:{entry:resolve('scripts/freight-dialog-test.js'),formats:['iife'],name:'FreightTest'}}})
-  const code=(Array.isArray(bundle)?bundle[0]:bundle).output[0].code
+  const output=(Array.isArray(bundle)?bundle[0]:bundle).output
+  const code=output[0].code
+  const css=output.find(item=>item.fileName.endsWith('.css')).source
   if(process.platform!=='win32')return t.skip('Windows browser only')
   const browser=[process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean)
     .flatMap(dir=>['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe'].map(bin=>join(dir,bin)))
@@ -108,11 +110,11 @@ test('freight window: select one channel, persist an individual adjustment and r
   // Virtual timers race IndexedDB and worker startup. Keep the page load open
   // until the browser completes the full transaction, with a real-time limit.
   let finish
-  const done=new Promise(resolve=>{finish=resolve})
+  let done
   const server=createServer((req,res)=>{
-    if(req.url==='/'){
+    if(req.url==='/'||req.url==='/?reopen'){
       res.setHeader('Content-Type','text/html; charset=utf-8')
-      res.end('<!doctype html><body><main></main><img hidden src="/wait"><script>window.mockBook="'+Buffer.from(book).toString('base64')+'"</script><script src="/app.js"></script>')
+      res.end('<!doctype html><style>'+css+'</style><body><main></main><img hidden src="/wait"><script>window.mockBook="'+Buffer.from(book).toString('base64')+'"</script><script src="/app.js"></script>')
     }else if(req.url==='/app.js'){
       res.setHeader('Content-Type','application/javascript; charset=utf-8')
       res.end(code)
@@ -121,12 +123,17 @@ test('freight window: select one channel, persist an individual adjustment and r
     else res.writeHead(404).end()
   })
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
-  const timeout=setTimeout(finish,30000)
+  let timeout
   try{
     const url='http://127.0.0.1:'+server.address().port+'/'
-    const {stdout}=await promisify(execFile)(browser,['--headless','--no-first-run','--no-default-browser-check','--disable-background-networking',
-      '--user-data-dir='+join(dir,'profile'),'--dump-dom',url],{encoding:'utf8',timeout:50000})
-    assert.equal(stdout.match(/data-check="([^"]+)"/)?.[1],'pass',stdout.match(/<main>[\s\S]*?<\/main>/)?.[0].slice(0,500))
+    for(const suffix of ['','?reopen']){
+      done=new Promise(resolve=>{finish=resolve})
+      timeout=setTimeout(finish,40000)
+      const {stdout}=await promisify(execFile)(browser,['--headless','--window-size=1164,860','--no-first-run','--no-default-browser-check','--disable-background-networking',
+        '--user-data-dir='+join(dir,'profile'),'--dump-dom',url+suffix],{encoding:'utf8',timeout:50000})
+      assert.equal(stdout.match(/data-check="([^"]+)"/)?.[1],'pass',stdout.match(/<main>[\s\S]*?<\/main>/)?.[0].slice(0,500))
+      clearTimeout(timeout)
+    }
   }finally{
     clearTimeout(timeout);finish();server.close();server.closeAllConnections()
     rmSync(dir,{recursive:true,force:true,maxRetries:5})
@@ -258,4 +265,38 @@ test('freight: tags, Japanese first and extra steps, and markup on converted cos
   assert.deepEqual(pricing(70,7,20),{cost:10,profit:2,selling:12})
   assert.equal(pricing(70,0,20),undefined)
   assert.equal(pricing(70,7,-1),undefined)
+})
+
+import {readPrice,editPrice} from '../src/lib/freight/prices.ts'
+test('freight price editor: explicit zero, decimals, invalid entries and original values',()=>{
+  for(const bad of [' ','','NaN','1e4','1.2345678','-2','1000001','1,234','+5'])assert.equal(readPrice(bad),undefined)
+  assert.equal(readPrice('０．５'),0.5)
+  assert.equal(readPrice('0'),0)
+  assert.equal(readPrice('.123456'),0.123456)
+  const c=normalize(legacy(['0-1KG','1-2KG']))
+  c.key='mock'
+  const initial=revised(c,'mock.xlsx')
+  const a=editPrice(initial,1,{adjusted:25.5})
+  const b=editPrice(a,1,{adjustedFee:0})
+  const rate=b.active.rates[0]
+  assert.equal(cost(rate,500).shipping,12.75)
+  assert.equal(b.previous.rates[0].adjusted,25.5)
+  assert.equal(b.previous.rates[0].adjustedFee,undefined)
+  assert.equal(initial.active.rates[0].adjusted,undefined)
+  assert.equal(b.active.rates[1],initial.active.rates[1])
+  assert.equal(editPrice(b,1,{adjusted:25.5}),b)
+  const restored=editPrice(b,1,{adjusted:rate.price,adjustedFee:rate.fee})
+  assert.equal(restored.active.rates[0].adjusted,undefined)
+  assert.equal(restored.active.rates[0].adjustedFee,undefined)
+  assert.throws(()=>editPrice(initial,99,{adjusted:3}))
+  assert.throws(()=>editPrice(initial,1,{adjusted:3,adjustedFee:-1}))
+  assert.equal(initial.active.rates[0].price,20)
+})
+test('freight price editor: first and additional units remain separate',()=>{
+  const raw=legacy(['0-2KG'],'日本','','最低 0.5 kg · 进位 0.5 kg')
+  raw.rates[0].stepped=true
+  const saved=revised(normalize(raw),'mock.xlsx')
+  const next=editPrice(saved,1,{adjusted:31,adjustedFee:6})
+  assert.equal(cost(next.active.rates[0],500).shipping,31)
+  assert.equal(cost(next.active.rates[0],501).shipping,37)
 })

@@ -1,7 +1,7 @@
 import React from 'react'
 import {createRoot} from 'react-dom/client'
 import {Freight} from '../src/components/Freight'
-import {loadZones,loadQuotes} from '../src/lib/freight/storage'
+import {commit,revised,loadDefaults,loadZones,loadQuotes} from '../src/lib/freight/storage'
 
 async function run(){
   const root=createRoot(document.querySelector('main'))
@@ -16,7 +16,36 @@ async function run(){
     }
     throw Error('missing '+selector)
   }
+  const setInput=(selector,value)=>{
+    const el=find(selector)
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+    el.dispatchEvent(new Event('input',{bubbles:true}))
+  }
   root.render(React.createElement(Freight))
+  if(location.search==='?reopen'){
+    await wait('.fr-item')
+    const items=await loadQuotes()
+    const edited=items.find(x=>x.active.code==='sheet4')?.active.rates[1]
+    if(edited?.adjusted!==19.5||edited?.adjustedFee!==0)throw Error('lost manual prices on restart')
+    Array.from(document.querySelectorAll('header button')).find(b=>b.textContent==='报价计算').click()
+    await wait('.fr-calc')
+    const defaultsOk=()=>find('[aria-label="汇率"]').value==='7'&&find('[aria-label="利润百分比"]').value==='20'
+    if(!defaultsOk())throw Error('defaults not restored on restart')
+    setInput('[aria-label="包裹重量"]','501')
+    await wait('.fr-offer:nth-child(3)')
+    const [a,b,c]=Array.from(document.querySelectorAll('.fr-offer')).map(el=>el.getBoundingClientRect())
+    if(a.top!==b.top||b.left<=a.left||a.left!==c.left||c.top<=a.top)throw Error('expected two quotes per row')
+    if(find('.fr-shipping').textContent!=='¥9.77')throw Error('adjusted price not used')
+    Array.from(document.querySelectorAll('.fr-calc button')).find(el=>el.textContent==='重置').click()
+    await new Promise(resolve=>setTimeout(resolve,50))
+    if(!defaultsOk()||find('[aria-label="包裹重量"]').value)throw Error('reset did not preserve defaults')
+    setInput('[aria-label="利润百分比"]','')
+    await new Promise(resolve=>setTimeout(resolve,50))
+    const cleared=await loadDefaults()
+    if(cleared.margin!==''||cleared.exchange!=='7')throw Error('manual clear did not persist')
+    document.body.dataset.check='pass'
+    return
+  }
   const upload=await wait('input[type=file]:enabled')
   const data=new DataTransfer()
   data.items.add(new File([Uint8Array.from(atob(window.mockBook),c=>c.charCodeAt(0))],'mock.xlsx'))
@@ -44,11 +73,6 @@ async function run(){
   root.render(React.createElement(Freight))
   await wait('.fr-table del')
   if(!find('tbody').textContent.includes('1–500 g')||!find('tbody').textContent.includes('ITALY'))throw Error('country or band')
-  const setInput=(selector,value)=>{
-    const el=find(selector)
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
-    el.dispatchEvent(new Event('input',{bubbles:true}))
-  }
   find('[aria-label="渠道货物标签"]').click()
   const panel=await wait('.fr-tag-panel')
   Array.from(panel.querySelectorAll('button')).find(el=>el.textContent==='服装').click()
@@ -78,6 +102,44 @@ async function run(){
   setInput('[aria-label="利润百分比"]','20')
   if((await wait('.fr-sale')).textContent!=='12.00'||find('.fr-profit').textContent!=='2.00'||find('.fr-total').textContent!=='10.00')throw Error('exchange and profit')
   if(find('.fr-kg').textContent!=='¥21'||find('.fr-ticket').textContent!=='¥7')throw Error('price breakdown')
+  const pause=()=>new Promise(resolve=>setTimeout(resolve,50))
+  const done=async()=>{
+    for(let i=0;i<100;i++){
+      await pause()
+      if(find('[role=alert]'))throw Error(find('[role=alert]').textContent)
+      if(!find('dialog[open]')&&!find('input[type=file]').disabled)return
+    }
+    throw Error('manual edit timed out')
+  }
+  Array.from(document.querySelectorAll('header button')).find(b=>b.textContent==='报价管理').click()
+  const kg='.fr-price[aria-label="第 5 行公斤价"]'
+  const fee='.fr-price[aria-label="第 5 行每票费"]'
+  await wait(kg)
+  if(find(kg).value!=='21'||find(fee).value!=='7')throw Error('management price sync')
+  find(kg).focus()
+  setInput(kg,'19.5')
+  await pause()
+  find(fee).focus()
+  setInput(fee,'0')
+  await pause()
+  find(fee).dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter'}))
+  await done()
+  const [edited]=await loadQuotes()
+  const [one,two]=edited.active.rates
+  if(one.adjusted!==22||two.adjusted!==19.5||two.adjustedFee!==0||two.price!==21||two.fee!==7)throw Error('editing across columns lost an edit')
+  find(kg).focus()
+  setInput(kg,'123')
+  await pause()
+  find(kg).dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Escape'}))
+  await pause()
+  find(kg).blur()
+  await done()
+  if(find(kg).value!=='19.5'||(await loadQuotes())[0].active.version!==edited.active.version)throw Error('cancelled edit was saved')
+  const restored=await loadDefaults()
+  if(restored.exchange!=='7'||restored.margin!=='20')throw Error('quote defaults were not written')
+  const copies=['B','C'].map(id=>revised({...edited.active,code:id,key:id,name:'样例'+id,
+    rates:edited.active.rates.map(r=>({...r,adjusted:100}))},'mock.xlsx'))
+  await commit(copies,[edited])
   document.body.dataset.check='pass'
 }
 run().catch(e=>document.body.dataset.check=e.message).finally(()=>fetch('/done'))

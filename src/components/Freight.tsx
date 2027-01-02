@@ -1,3 +1,5 @@
+import {PriceField,type UpdatePrice} from './FreightPrices'
+import {editPrice} from '../lib/freight/prices'
 import {attachZones,type Table} from '../lib/freight/zones'
 import {FreightCalculator,CargoTag,chargeInfo} from './FreightCalculator'
 import {LabelEditor} from './FreightFields'
@@ -5,7 +7,7 @@ import {countryMatches,grams,allLabels,labelsOf,withLabels,weightInput} from '..
 import ImportWorker from '../lib/freight/import.worker?worker&inline'
 import {useEffect,useRef,useState} from 'react'
 import {adjust,carriers,type Channel,type Rate} from '../lib/freight/rates'
-import {commit,loadQuotes,loadZones,revised,type Saved} from '../lib/freight/storage'
+import {commit,loadQuotes,loadZones,revised,loadDefaults,saveDefault,type Defaults,type Saved} from '../lib/freight/storage'
 import './freight.css'
 
 const number=(value:number)=>Number(value.toFixed(6)).toString()
@@ -18,11 +20,21 @@ type Preview={name:string;items:Channel[];tables:Table[]}
 type Method='set'|'add'|'percent'|'reset'
 
 export function Freight(){
+  const [defaults,setDefaults]=useState<Defaults>({exchange:'',margin:''})
+  const [preferenceError,setPreferenceError]=useState('')
+  function changeDefault(key:keyof Defaults,value:string){
+    setDefaults(previous=>({...previous,[key]:value}))
+    saveDefault(key,value).then(()=>setPreferenceError('')).catch(()=>setPreferenceError('汇率或利润保存失败，请检查本机存储。'))
+  }
   const [calculator,setCalculator]=useState(false)
   const [tag,setTag]=useState('')
   const [testWeight,setTestWeight]=useState('')
   const [tables,setTables]=useState<Table[]>([])
-  const [saved,setSaved]=useState<Saved[]>([])
+  const [saved,showSaved]=useState<Saved[]>([])
+  const latest=useRef<Saved[]>([])
+  function setSaved(items:Saved[]){latest.current=items;showSaved(items)}
+  const writes=useRef(Promise.resolve())
+  const [pending,setPending]=useState(0)
   const [file,setFile]=useState<Preview>()
   const [selected,setSelected]=useState<string[]>([])
   const [focus,setFocus]=useState('')
@@ -35,13 +47,14 @@ export function Freight(){
   const [amount,setAmount]=useState('')
   const [fee,setFee]=useState(false)
   const [status,setStatus]=useState('')
-  const [busy,setBusy]=useState(true)
+  const [working,setBusy]=useState(true)
+  const busy=working||pending>0
   const [error,setError]=useState('')
   const worker=useRef<Worker|null>(null)
   const table=useRef<HTMLDivElement>(null)
   useEffect(()=>{
     let active=true
-    Promise.all([loadQuotes(),loadZones()]).then(([list,stored])=>{if(active){setSaved(list);setTables(stored)}}).catch(e=>setError(message(e))).finally(()=>{if(active)setBusy(false)})
+    Promise.all([loadQuotes(),loadZones(),loadDefaults()]).then(([list,stored,values])=>{if(active){setSaved(list);setTables(stored);setDefaults(values)}}).catch(e=>setError(message(e))).finally(()=>{if(active)setBusy(false)})
     return ()=>{active=false;worker.current?.terminate()}
   },[])
   const all=file?.items??saved.map(x=>x.active)
@@ -102,6 +115,23 @@ export function Freight(){
     }catch(e){setError(message(e))}
     finally{setBusy(false)}
   }
+  // Queue rapid Tab edits against the last committed version, without changing the
+  // channel order, filter, selection or scroll position.
+  const updatePrice:UpdatePrice=(key,row,patch)=>{
+    setPending(n=>n+1);setError('');setStatus('')
+    const job=writes.current.then(async()=>{
+      const snapshot=latest.current
+      const stored=snapshot.find(item=>item.key===key)
+      if(!stored)throw Error('未找到渠道，请刷新报价库')
+      const next=editPrice(stored,row,patch)
+      if(next===stored)return
+      await commit([next],snapshot)
+      setSaved(snapshot.map(item=>item===stored?next:item))
+      setStatus('已保存 '+next.active.name+' 第 '+row+' 行价格')
+    }).finally(()=>setPending(n=>n-1))
+    writes.current=job.catch(e=>{setStatus('');setError(message(e))})
+    return job
+  }
   function changeTag(labels:string[]){
     if(!channel||JSON.stringify(labels)===JSON.stringify(labelsOf(channel)))return
     setTag('');reset(channel.key)
@@ -140,8 +170,15 @@ export function Freight(){
   function cell(r:Rate,isFee:boolean){
     const base=isFee?r.fee:r.price
     const current=isFee?r.adjustedFee:r.adjusted
-    return <td className="fr-num">{current!=null&&<del>{number(base)}</del>}{number(current??base)}
-      {!file&&marked.includes(r.row)&&fee===isFee&&(amount||method==='reset')&&<strong> → {previewPrice(r)}</strong>}</td>
+    if(file||!channel)return <td className="fr-num">{number(current??base)}</td>
+    const title='第 '+r.row+' 行'+(isFee?second:first)
+    return <td className="fr-num fr-price-cell" data-adjusted={current!=null}>
+      <PriceField key={channel.key} value={current??base} label={title} disabled={working}
+        invalid={reason=>{setError(reason);setStatus('')}}
+        save={v=>{void updatePrice(channel.key,r.row,isFee?{adjustedFee:v}:{adjusted:v})}}/>
+      {current!=null&&<small>原 <del>{number(base)}</del></small>}
+      {marked.includes(r.row)&&fee===isFee&&(amount||method==='reset')&&<strong> → {previewPrice(r)}</strong>}
+    </td>
   }
   const enabled=visible.filter(valid).map(c=>c.key)
   const allVisible=!!enabled.length&&enabled.every(k=>selected.includes(k))
@@ -159,8 +196,8 @@ export function Freight(){
           }}/></label>
       </div>
     </header>
-    {status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}
-    {calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
+    <div className="fr-notice">{pending>0?<p role="status">正在保存价格…</p>:status&&<p role="status">{status}</p>}{error&&<p role="alert">{error}</p>}{preferenceError&&<p role="alert">{preferenceError}</p>}</div>
+    {calculator&&!file&&saved.length?<FreightCalculator channels={attachZones(all,tables)} defaults={defaults} changeDefault={changeDefault}/>:!file&&!saved.length&&!busy?<section className="fr-empty">
       <h3>从物流商的 Excel 报价表开始</h3>
       <p>选择一个 .xlsx 文件，核对价格后只勾选需要的渠道。报价表在本机读取。</p>
       <div>{carriers.map(v=><b key={v}>{v}</b>)}</div>
@@ -212,6 +249,7 @@ export function Freight(){
             <input className="fr-grams" aria-label="筛选重量" type="number" min="1" placeholder="按克数查区间" value={testWeight}
               onChange={e=>{setTestWeight(e.target.value);setMarked([])}}/>
             <span>{rows.length} 条</span>
+            {!file&&<span>直接改价，回车或移开焦点保存，Esc 取消</span>}
           </div>
           {!file&&<div className="fr-tools fr-bulk">
             <b>已选 {checked.length} 行</b>
@@ -228,7 +266,7 @@ export function Freight(){
                 onChange={e=>setMarked(e.target.checked?rows.map(r=>r.row):[])}/></th>}
               <th>原行</th><th>国家 / 地区</th><th>分区 / 末端</th><th>重量区间（克）</th>
               <th className="fr-num">{first} (元)</th><th className="fr-num">{second} (元)</th><th>起重 / 进位</th><th>时效</th><th>备注</th>
-            </tr></thead><tbody>{rows.map(r=><tr key={r.row} data-mark={marked.includes(r.row)}>
+            </tr></thead><tbody>{rows.map(r=><tr key={channel.key+":"+r.row} data-mark={marked.includes(r.row)}>
               {!file&&<td><input aria-label={'选择第 '+r.row+' 行'} type="checkbox" checked={marked.includes(r.row)} onChange={()=>setMarked(marked.includes(r.row)?marked.filter(i=>i!==r.row):[...marked,r.row])}/></td>}
               <td>{r.row}</td><td title={'原表 '+r.country+' '+r.region}><b>{r.countryCh} · {r.code||'待匹配'}</b><small>{r.countryEn}</small>
                 {r.warning&&<small className="fr-alert">{r.warning}</small>}</td>
