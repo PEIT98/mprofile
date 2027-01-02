@@ -205,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "设置集中管理店小秘子环境，配置页保留快捷图标和状态。1688 可复用一个店小秘配置的存储，支持工作台登录、定时检查和定向清理。订单与详情支持查看和编辑商品来源、含运费采购价及重量，可导入本机来源配置。"
+          $notes = "产品来源无需导入配置。首次查看时按店小秘账号获取并保存仓库商品 ID，配对商品不存在时自动更换并重试一次。编辑来源直接保存，减少重复查询。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

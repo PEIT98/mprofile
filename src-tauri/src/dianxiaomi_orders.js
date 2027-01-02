@@ -101,7 +101,7 @@
         products.push({ ...product(p, item.orderUnit || row.orderUnit),
           platform: str(item.platform || row.platform || p.platform ||
             (/^shopify/i.test(item.shopPlatform || row.shopPlatform) ? 'shopify' :
-             /^woocommerce/i.test(item.shopPlatform || row.shopPlatform) ? 'woocomm' : '')), goodsId: str(p.goodsIdStr || p.goodsId),
+             /^woocommerce/i.test(item.shopPlatform || row.shopPlatform) ? 'woocomm' : '')),
           packageId: source, orderId: str(item.orderId), subNumber: str(item.packageNumber), child: item !== row, index });
       }
       for (const c of list(item.commentList)) {

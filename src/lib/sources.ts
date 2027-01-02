@@ -1,18 +1,4 @@
 export type SourceDraft={links:string[];price:string;weight:string;extra:Record<string,unknown>}
-export const mappingKey='mprofile.sourceGoods.v1'
-
-export function parseMapping(raw:string):Record<string,string>{
-  let value
-  try{value=JSON.parse(raw)}catch{throw Error('请选择产品来源配置 JSON 文件')}
-  const id=/^[1-9]\d{0,31}$/
-  if(!value || typeof value!=='object' || Array.isArray(value) || !Object.keys(value).length || Object.keys(value).length>100 ||
-    !Object.entries(value).every(([k,v])=>id.test(k)&&typeof v==='string'&&id.test(v)))throw Error('来源配置需要账号 ID 和商品 ID 的字符串映射')
-  return value
-}
-export function mapping(){
-  try{return parseMapping(localStorage.getItem(mappingKey)||'')}catch{return {} as Record<string,string>}
-}
-
 export function parseSource(raw:string):SourceDraft{
   const links=raw.split('|').map(v=>v.trim()).filter(Boolean)
   let price='',weight='',extra={}

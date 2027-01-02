@@ -1426,8 +1426,8 @@ test('retry selects only unambiguous failures from this account and chunk',async
   assert.deepEqual(retryIds({failed:1,failedIds:['']},packageIds,rows),[])
 })
 
-import {parseSource,encodeSource,sourceLink,parseMapping} from '../src/lib/sources.ts'
-test('GZ source format preserves multiple links, zeroes, unknown metadata and exact per-owner IDs',()=>{
+import {parseSource,encodeSource,sourceLink} from '../src/lib/sources.ts'
+test('GZ source format preserves multiple links, zeroes, unknown metadata',()=>{
   const data='{"price":"0","weight":"180"}|https://detail.1688.com/offer/1.html|https://example.org/2'
   assert.equal(encodeSource(parseSource(data)),data)
   assert.equal(encodeSource(parseSource('{"note":"a","weight":"2"}')),'{"note":"a","price":"","weight":"2"}')
@@ -1436,35 +1436,6 @@ test('GZ source format preserves multiple links, zeroes, unknown metadata and ex
   assert.equal(sourceLink('http://detail.1688.com/offer/1.html').buyer,true)
   assert.equal(sourceLink('https://evil1688.com').buyer,false)
   assert.equal(sourceLink('javascript:alert(1)'),undefined)
-  assert.equal(parseMapping('{"1":"123456789012345678"}')['1'],'123456789012345678')
-  assert.throws(()=>parseMapping('{"1":123456789012345678}'))
-})
-
-test('source save verifies returned product ID, platform and previous value before writing',async()=>{
-  const id='123456789012345678'
-  const raw='https://example.com/item'
-  for(const change of [null,{id,previous:raw,sourceUrl:'new'},{id:'13',previous:raw,sourceUrl:'new'},{id,previous:'old',sourceUrl:'new'}]){
-    const calls=[]
-    let reply
-    await vm.runInNewContext(readFileSync('src-tauri/src/dianxiaomi_source.js','utf8'),{
-      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,
-      __MPROFILE_QUERY__:{requestId:'x',accountKey:'edge:1',source:{orderProductId:'21',goodsId:'77',platform:'woocomm',change}},
-      window:{__TAURI__:{event:{emitTo(a,b,v){reply=v}}}},
-      fetch:async(url,opts)=>{
-        calls.push({url,params:Object.fromEntries(opts.body)})
-        return {ok:true,text:async()=>JSON.stringify({code:0,data:{platformProductId:id,productSourceUrl:raw}})}
-      }
-    })
-    assert.deepEqual(calls[0],{url:'/api/order/getProductAndGoodsSourceUrl.json',params:{orderProductId:'21',goodsId:'77',platform:'woocomm'}})
-    if(change && change.id===id && change.previous===raw){
-      assert.deepEqual(calls[1],{url:'/api/comm/updateAllSourceUrl.json',params:{id,platform:'woocomm',sourceUrl:'new'}})
-      assert.equal(reply.saved,true)
-    }else{
-      assert.equal(calls.length,1)
-      if(change)assert.ok(reply.error)
-      else assert.equal(reply.raw,raw)
-    }
-  }
 })
 
 test('buyer workbench separates login, authenticated, challenge and unknown pages',()=>{
@@ -1473,4 +1444,98 @@ test('buyer workbench separates login, authenticated, challenge and unknown page
     vm.runInNewContext(readFileSync('src-tauri/src/buyer_check.js','utf8'),{location:{origin:'https://work.1688.com'},document,setTimeout:f=>f()})
     assert.equal(document.title,'mprofile:buyer:'+expected)
   }
+})
+
+const sourceScript=readFileSync('src-tauri/src/dianxiaomi_source.js','utf8')
+const indexPath='/api/dxmCommodityProduct/index.json'
+const readPath='/api/order/getProductAndGoodsSourceUrl.json'
+const savePath='/api/comm/updateAllSourceUrl.json'
+const sourcePage=(...items)=>({code:0,data:{page:{list:items.map(item=>({dxmCommodityProductList:[item]}))}}})
+const sourceOk={code:0,data:{platformProductIdStr:'123456789012345678',productSourceUrl:'url'}}
+const missingProduct={code:-1,msg:'配对商品不存在',data:null}
+function sourceClient(handle,storage=new Map()){
+  const calls=[],replies=new Map()
+  const window={__TAURI__:{event:{emitTo(_,id,value){replies.set(id,value)}}}}
+  async function run(args={},accountKey='edge:1'){
+    const source={orderProductId:'21',owner:'9',platform:'woocomm',...args}
+    const requestId=String(replies.size)+'-'+source.orderProductId
+    await vm.runInNewContext(sourceScript,{
+      location:{origin:'https://www.dianxiaomi.com'},URLSearchParams,AbortController,setTimeout,clearTimeout,window,
+      __MPROFILE_QUERY__:{requestId,accountKey,source},
+      localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+      fetch:async(url,opts)=>{
+        const params=Object.fromEntries(opts.body||[])
+        calls.push({url,params,method:opts.method})
+        const reply=await handle(url,params,source)
+        return {ok:true,text:async()=>typeof reply==='string'?reply:JSON.stringify(reply)}
+      }
+    })
+    return replies.get('dxm-orders-'+requestId)
+  }
+  return {calls,run,storage}
+}
+
+test('warehouse lookup is lazy, coalesced and persistent, with exact per-owner product IDs',async()=>{
+  const id='222222222222222222'
+  const handle=(path,params,source)=>path===indexPath?
+    sourcePage({id:'18',isDel:1},{id:'19',puid:7},{id:'9'.repeat(33)},{idStr:source.owner==='9'?id:'31',id:99,puid:+source.owner}):sourceOk
+  const a=sourceClient(handle)
+  const results=await Promise.all([a.run(),a.run({orderProductId:'22'})])
+  assert.ok(results.every(r=>r.id==='123456789012345678' && r.raw==='url'))
+  assert.deepEqual(a.calls[0],{url:indexPath,params:{id:''},method:'POST'})
+  assert.equal(a.calls.length,3)
+  assert.deepEqual(a.calls.slice(1).map(c=>c.params.goodsId),[id,id])
+  assert.deepEqual([...a.storage.values()],[id])
+  const b=sourceClient(handle,a.storage)
+  await b.run()
+  assert.deepEqual(b.calls,[{url:readPath,method:'POST',params:{orderProductId:'21',platform:'woocomm',goodsId:id}}])
+  await b.run({owner:'8'})
+  assert.equal(b.calls.at(-1).params.goodsId,'31')
+  assert.equal(b.storage.size,2)
+})
+
+test('deleted warehouse product is replaced once even for simultaneous stale reads',async()=>{
+  let stale=false
+  const c=sourceClient((url,p)=>url===indexPath?sourcePage({id:'61'},{id:62}):
+    stale && p.goodsId==='61'?missingProduct:sourceOk)
+  await c.run()
+  stale=true
+  c.calls.length=0
+  const results=await Promise.all([c.run(),c.run({orderProductId:'23'})])
+  assert.ok(results.every(r=>r.raw==='url'))
+  assert.equal(c.calls.filter(c=>c.url===indexPath).length,1)
+  assert.deepEqual(c.calls.filter(c=>c.url===readPath).map(c=>c.params.goodsId),['61','61','62','62'])
+  assert.deepEqual([...c.storage.values()],['62'])
+})
+
+test('no empty goodsId, no unbounded retries and no rotation for unrelated failures',async()=>{
+  const empty=sourceClient(()=>sourcePage({idStr:'0',id:null},{isDel:'1',id:'22'}))
+  assert.match((await empty.run()).error,/没有可用的仓库商品/)
+  assert.equal(empty.calls.length,1)
+  for(const error of [missingProduct,{code:-1,msg:'登录失效'}]){
+    const c=sourceClient(url=>url===indexPath?sourcePage({id:'61'},{id:'62'}):error)
+    assert.equal((await c.run()).error,error.msg)
+    assert.equal(c.calls.length,error===missingProduct?4:2)
+    assert.equal(c.storage.size,error===missingProduct?0:1)
+  }
+})
+
+test('source saves use the platform ID from the loaded row with no preflight or mutation retry',async()=>{
+  const c=sourceClient(path=>path===indexPath?sourcePage({id:'87'}):sourceOk)
+  const {id}=await c.run()
+  c.calls.length=0
+  const change={id,sourceUrl:'new'}
+  assert.equal((await c.run({change})).saved,true)
+  assert.deepEqual(c.calls,[{url:savePath,params:{id,platform:'woocomm',sourceUrl:'new'},method:'POST'}])
+  const failed=sourceClient(()=>missingProduct)
+  assert.equal((await failed.run({change})).error,missingProduct.msg)
+  assert.equal(failed.calls.length,1)
+})
+
+test('warehouse product numeric JSON tokens retain their digits even without idStr',async()=>{
+  const c=sourceClient(url=>url===indexPath?
+    '{"code":0,"data":{"page":{"list":[{"dxmCommodityProductList":[{"id":9007199254740993}]}]}}}':
+    url==='/api/userIn.json'?{code:0,data:{puid:9}}:sourceOk)
+  assert.equal((await c.run({owner:''})).raw,'url')
+  assert.equal(c.calls.at(-1).params.goodsId,'9007199254740993')
 })

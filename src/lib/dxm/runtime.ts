@@ -6,7 +6,7 @@ export const ttl = {
 }
 export type Scope = keyof typeof ttl
 type Entry = { scope: Scope; expires: number; promise: Promise<unknown> }
-type Profile = { actions: Set<string>; entries: Map<string, Entry>; timer?: ReturnType<typeof setTimeout> }
+type Profile = { session: symbol; actions: Set<string>; entries: Map<string, Entry>; timer?: ReturnType<typeof setTimeout> }
 
 // Short-lived memory only. Never put order contents, addresses or authorization data in local storage.
 export class OrderRuntime {
@@ -18,7 +18,7 @@ export class OrderRuntime {
   private profile(key: string) {
     let profile = this.profiles.get(key)
     if (!profile) {
-      profile = { entries: new Map(), actions: new Set() }
+      profile = { session: Symbol(), entries: new Map(), actions: new Set() }
       this.profiles.set(key, profile)
     }
     return profile
@@ -51,6 +51,16 @@ export class OrderRuntime {
   reset(key: string) {
     this.invalidate(key)
     this.profiles.delete(key)
+  }
+
+  session(key: string) { return this.profile(key).session }
+
+  remember(key: string, scope: Scope, query: string, value: unknown) {
+    const profile = this.profile(key)
+    profile.entries.set(scope + ':' + query, {
+      scope, expires: this.now() + ttl[scope], promise: Promise.resolve(value),
+    })
+    this.prune(profile)
   }
 
   fresh(key: string, scope: Scope, query = '') {

@@ -9,6 +9,7 @@ export async function testSources(root,wait,pause){
   const buyer={options:{auto:true,recover:true},choices:[profiles[0]],key:'',configure:()=>{},act:()=>{}}
   root.render(React.createElement(EnvironmentSettings,{profiles,organization,buyer}))
   const enabled=await wait('input[aria-label="启用店小秘 First"]')
+  if(document.body.textContent.includes('导入来源配置'))throw Error('manual source import')
   if(!enabled.checked||document.querySelectorAll('select option').length!==2)throw Error('store choices')
   ;(await wait('input[aria-label="启用店小秘 B"]')).click()
   if(selected!=='edge:s2')throw Error('wrong account toggle')
@@ -16,12 +17,12 @@ export async function testSources(root,wait,pause){
   const calls=[]
   let raw='{"price":"3","weight":"40"}|https://example.com/'
   window.mockRequest=async(profile,cmd,{source})=>{
-    if(profile.id!=='s1'||cmd!=='product_source'||source.orderProductId!=='81'||source.platform!=='shopify')throw Error('source context')
+    if(profile.id!=='s1'||cmd!=='product_source'||source.orderProductId!=='81'||source.owner!=='11'||source.platform!=='shopify')throw Error('source context')
     calls.push(source)
     if(source.change)raw=source.change.sourceUrl
     return {id:'91',orderProductId:'81',saved:!!source.change,raw}
   }
-  root.render(React.createElement(ProductSource,{profile:profiles[0],owner:'',pending,acquire:async()=>()=>{},
+  root.render(React.createElement(ProductSource,{profile:profiles[0],owner:'11',pending,acquire:async()=>()=>{},
     item:{name:'Product',sku:'test',productRowId:'81',platform:'shopify'}}))
   const button=await wait('.source-button')
   if(calls.length)throw Error('eager source reads')
@@ -38,4 +39,9 @@ export async function testSources(root,wait,pause){
   ;(await wait('.source-editor footer .primary-button')).click()
   await pause()
   if(document.querySelector('.source-editor[open]'))throw Error('source close')
+  button.click()
+  const again=await wait('.source-editor[open] .source-meta input')
+  if(calls.length!==2||again.value!=='8'||calls[1].change.id!=='91')throw Error('source cache after save')
+  ;(await wait('.source-editor footer .primary-button')).click()
+  await pause()
 }

@@ -1,5 +1,3 @@
-import {mapping,mappingKey,parseMapping} from '../lib/sources'
-import {runtime} from '../lib/dxm/runtime'
 import {useState,useSyncExternalStore} from 'react'
 import type {useOrganization} from '../hooks/useOrganization'
 import type {useBuyer} from '../hooks/useBuyer'
@@ -56,18 +54,6 @@ function Store({p,organization,buyer}:{p:ProfileWithStatus}&Omit<Props,'profiles
 
 export function EnvironmentSettings({profiles,organization,buyer}:Props){
   const {host,choices,key,options,configure,busy,last,error,act}=buyer
-  const [sourceCount,setSourceCount]=useState(()=>Object.keys(mapping()).length)
-  const [sourceError,setSourceError]=useState('')
-  async function importSources(file:File){
-    try{
-      if(file.size>16384)throw Error('请导入小于 16 KB 的来源配置')
-      const entries=parseMapping(await file.text())
-      localStorage.setItem(mappingKey,JSON.stringify(entries))
-      setSourceCount(Object.keys(entries).length)
-      for(const p of profiles)runtime.invalidate(profileKey(p),['sources'])
-      setSourceError('')
-    }catch(e){setSourceError(String(e))}
-  }
   const [filter,setFilter]=useState('')
   const name=(p:ProfileWithStatus)=>displayNameFor(p,organization.value.accounts[profileKey(p)])
   const visible=profiles.filter(p=>(name(p)+' '+p.browser+' '+p.id).toLowerCase().includes(filter.trim().toLowerCase()))
@@ -81,15 +67,6 @@ export function EnvironmentSettings({profiles,organization,buyer}:Props){
         {!visible.length && <p className={muted}>没有匹配的配置</p>}
         {visible.map(p=><Store key={profileKey(p)} p={p} organization={organization} buyer={buyer}/>)}
       </div>
-      <div className={line+' border-t border-gray-200 pt-3 dark:border-gray-700'}>
-        <div>产品来源 <small className={muted}>{sourceCount?'已配置 '+sourceCount+' 个账号':'使用订单商品 ID'}</small></div>
-        <label className="cursor-pointer text-blue-600 dark:text-blue-400">导入来源配置
-          <input className="sr-only" type="file" accept=".json,application/json" onChange={e=>{
-            const file=e.target.files?.[0];e.target.value='';if(file)void importSources(file)
-          }}/>
-        </label>
-      </div>
-      {sourceError && <p role="alert" className="text-xs text-red-600">{sourceError}</p>}
     </section>
     <section className={panel+' space-y-3'}>
       <div className={line}>

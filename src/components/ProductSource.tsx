@@ -6,7 +6,7 @@ import type {ProfileWithStatus} from '../types/profile'
 import type {Product} from '../lib/orderSearch'
 import {profileKey} from '../lib/profileOrder'
 import {parseSource,encodeSource,sourceLink,type SourceDraft} from '../lib/sources'
-import {loadSource,saveSource,sourceTarget,type Target,type Source} from '../lib/dxm/sources'
+import {loadSource,saveSource,type Target,type Source} from '../lib/dxm/sources'
 import {runtime} from '../lib/dxm/runtime'
 
 type Props={
@@ -63,7 +63,7 @@ export function ProductSource({item,owner,profile,acquire,children,pending}:Prop
 
   async function load(reload=false){
     const turn=++generation.current
-    const target=sourceTarget(owner,item.productRowId||'',item.platform||'',item.goodsId||'')
+    const target={owner,orderProductId:item.productRowId||'',platform:item.platform||''}
     setError('');setLinkError('');setDraft(undefined);baseline.current=undefined
     if(!target.platform){setError('缺少商品平台，请刷新订单');return}
     if(reload)runtime.invalidate(key,['sources'])
@@ -116,7 +116,7 @@ export function ProductSource({item,owner,profile,acquire,children,pending}:Prop
     try{
       const release=await acquire(key)
       try{
-        original.data=await saveSource(profile,original.target,{id:original.data.id,previous:original.data.raw,sourceUrl:raw})
+        original.data=await saveSource(profile,original.target,original.data,raw)
         if(sequence===revision.current){dirty.current=false;pending.delete(token)}
         setCount(next.links.filter(v=>v.trim()).length)
       }finally{release()}
