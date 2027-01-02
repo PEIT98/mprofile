@@ -530,3 +530,97 @@ test('Vika: editable directory + five carrier tables, interrupted replacement, c
   await assert.rejects(send(data),/其他用途/)
   assert.equal((await readSheet(dir)).length,2)
 })
+
+import {connectFile,publishFile,latest,loadFile} from '../src/lib/freight/vikaFile.ts'
+function fileMock(){
+  const nodes=[],files=new Map(),calls=[],storage=vikaMock()
+  let fields
+  const api=id=>async(action,payload={})=>{
+    calls.push(action)
+    if(action==='nodes')return {nodes}
+    if(action==='create'){
+      assert.equal(id,'spcTest')
+      assert.equal(payload.name,'物流报价-同步附件')
+      fields=payload.fields
+      assert.equal(fields.filter(f=>f.type==='Attachment').length,1)
+      assert.ok(fields.every(f=>!Object.hasOwn(f,'property')))
+      nodes.push({id:'dstAttachment',name:payload.name,type:'Datasheet'})
+      return {id:'dstAttachment'}
+    }
+    assert.equal(id,'dstAttachment')
+    if(action==='fields')return {fields}
+    if(action==='upload'){
+      const token='space/2027/01/02/'+files.size
+      const binary=Buffer.from(payload.content,'base64')
+      assert.equal(binary.readUInt16BE(),0x1f8b)
+      files.set(token,payload.content)
+      return {name:'mprofile-freight.json.gz',size:binary.length,mimeType:'application/gzip',token,url:'https://s4.vika.cn/'+token}
+    }
+    if(action==='download')return files.get(payload.token)
+    if(action==='add'||action==='update'){
+      assert.equal(payload.records.length,1)
+      const record=payload.records[0].fields
+      assert.equal(record.报价附件.length,1)
+      assert.equal(record.报价附件[0].url,undefined)
+      assert.ok(Object.keys(record).every(k=>fields.some(f=>f.name===k)))
+    }
+    return storage(action,payload)
+  }
+  return {api,calls,files,nodes}
+}
+const openFile=(api,approve=()=>true)=>connectFile(api,'spcTest','物流报价',approve)
+test('Vika attachment: one file, constant calls, exact roundtrip and one live record after replacement',async()=>{
+  const {api,calls,nodes}=fileMock()
+  assert.equal(await openFile(api,()=>false),undefined)
+  const file=await openFile(api)
+  assert.deepEqual(await openFile(api,()=>assert.fail('duplicate')),file)
+  assert.equal(nodes.length,1)
+  const request=api(file.id)
+  assert.equal(await latest(request),undefined)
+  const {channels,tables}=await parseBook(book)
+  const first=withLabels(channels[0],['特货','定制'])
+  first.rates[1].adjustedFee=0
+  const quotes=Array.from({length:48},(_,i)=>revised({...first,key:'q'+i},'mock.xlsx').active)
+  for(const n of [48,1]){
+    const data={quotes:quotes.slice(0,n),zones:tables,defaults:{exchange:'7.12345',margin:'0'}}
+    calls.length=0
+    await publishFile(request,data,()=>true,()=>{})
+    assert.deepEqual(calls,['list','upload','download','list',n===48?'add':'update','list'])
+    calls.length=0
+    const entry=await latest(request)
+    assert.deepEqual(calls,['list'])
+    assert.deepEqual(await loadFile(request,entry),JSON.parse(JSON.stringify(data)))
+    assert.deepEqual(calls,['list','download'])
+    assert.equal((await request('list')).total,1)
+  }
+  nodes.push(nodes[0])
+  await assert.rejects(openFile(api),/多个/)
+})
+test('Vika attachment: cancellation, broken uploads, concurrent replacement and damaged downloads',async()=>{
+  const {api,files}=fileMock()
+  const request=api((await openFile(api)).id)
+  const {channels,tables}=await parseBook(book)
+  const data={quotes:[revised(channels[0],'mock.xlsx').active],zones:tables,defaults:{exchange:'',margin:''}}
+  const send=req=>publishFile(req,data,()=>true,()=>{})
+  await publishFile(request,data,()=>false,()=>{})
+  assert.equal(files.size,0)
+  await send(request)
+  const before=await latest(request)
+  for(const stop of ['upload','download','update']){
+    await assert.rejects(send((action,p)=>{
+      if(action===stop)throw Error('offline')
+      return request(action,p)
+    }),/offline/)
+    assert.deepEqual(await latest(request),before)
+  }
+  let reads=0
+  await assert.rejects(send(async(a,p)=>{
+    const response=await request(a,p)
+    if(a==='list'&&++reads===2)response.records[0].fields.校验值='a'.repeat(64)
+    return response
+  }),/变更/)
+  files.set(before.fields.报价附件[0].token,'corrupt')
+  await assert.rejects(loadFile(request,before),/校验失败/)
+  await assert.rejects(send((a,p)=>a==='download'?'corrupt':request(a,p)),/校验失败/)
+  assert.deepEqual(await latest(request),before)
+})

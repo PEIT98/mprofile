@@ -69,6 +69,10 @@ jobs:
       - if: ${{ env.UPDATE_ONLY != 'true' && !contains(github.event.head_commit.message || '', '[orders-only]') && (!contains(github.event.head_commit.message || '', '[dock-only]') && (!contains(github.event.head_commit.message || '', '[dxm-only]') && !contains(github.event.head_commit.message || '', '[edge-name-only]'))) }}
         run: node --test scripts/test-profile-order.mjs scripts/test-organization.mjs
       - run: pnpm tauri build --bundles nsis
+      - name: Verify Vika attachment transport
+        if: ${{ contains(github.event.head_commit.message || '', '[vika]') }}
+        working-directory: src-tauri
+        run: cargo test --release --locked --lib vika::tests
       - name: Verify procurement Cookie isolation in a temporary WebView2 profile
         if: ${{ contains(github.event.head_commit.message || '', '[buyer]') }}
         shell: pwsh
@@ -205,7 +209,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "物流报价支持按空间站和前缀自动连接或补建一张目录和五张物流商明细表。目录可改汇率和利润率，明细可改价格。其他电脑连接同一组表，点同步到本地。保留旧版单表连接。"
+          $notes = "物流报价改用单份压缩附件同步。选择空间站，连接附件表，在本地维护报价、汇率和利润率后上传。其他电脑只需同步到本地。旧表保留，可在切换前下载旧数据。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

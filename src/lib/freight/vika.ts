@@ -5,7 +5,7 @@ import type {Table} from './zones.ts'
 import {acceptable, type Defaults, type Quote} from './storage.ts'
 
 export type Snapshot={quotes:Quote[];zones:Table[];defaults:Defaults}
-export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create'|'spaces'|'nodes'|'addField',payload?:unknown)=>Promise<unknown>
+export type RequestVika=(action:'list'|'add'|'update'|'remove'|'fields'|'create'|'spaces'|'nodes'|'addField'|'upload'|'download',payload?:unknown)=>Promise<unknown>
 export type Fields=Record<string,string>
 export type Row={recordId:string;fields:Fields}
 const legacyColumns=['物流项目','发布版本','发布时间','渠道数','报价条数','汇率','利润率百分比','分片','校验值','报价数据']
@@ -16,7 +16,7 @@ const manifest='汇率和利润率'
 const detail='报价明细',catalog='渠道目录',settings='计算设置'
 const chunk=6000
 const maxRows=1000
-const maxSize=32*1024*1024
+export const maxSize=32*1024*1024
 const encoder=new TextEncoder()
 const validId=(s:string)=>/^rec[a-zA-Z0-9]+$/.test(s)
 export function check(condition:unknown,reason='报价不完整或格式不正确，请重新上传'):asserts condition{
@@ -134,7 +134,7 @@ export function owned({fields:f}:Row){
       (/^MP · /.test(f.物流项目)&&/^\d+\.\d+$/.test(f.分片))||
       ([detail,catalog].includes(f.记录类型)&&/^[CR]\d+(?:\.\d+)?$/.test(f.分片))))
 }
-function validate(data:Snapshot){
+export function validate(data:Snapshot){
   const {quotes,zones,defaults}=data
   check(Array.isArray(quotes)&&quotes.length,'本地或云端报价为空，已停止替换')
   check(new Set(quotes.map(c=>c.key)).size===quotes.length)
@@ -155,18 +155,18 @@ function validate(data:Snapshot){
     normalize(c)
   }
 }
-async function digest(value:string){
+export async function digest(value:string){
   const bytes=await crypto.subtle.digest('SHA-256',encoder.encode(value))
   return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')
 }
-async function pack(value:unknown){
+export async function pack(value:unknown){
   const binary=await new Response(new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
   const bytes=new Uint8Array(binary)
   let s=''
   for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192))
   return btoa(s)
 }
-const count=(data:Snapshot)=>data.quotes.reduce((s,c)=>s+c.rates.length,0)
+export const count=(data:Snapshot)=>data.quotes.reduce((s,c)=>s+c.rates.length,0)
 export function summary(data:Snapshot){
   return data.quotes.length+' 个渠道，'+count(data)+' 条报价，汇率 '+(data.defaults.exchange||'留空')+
     '，利润率 '+(data.defaults.margin?data.defaults.margin+'%':'留空')
@@ -196,6 +196,20 @@ function checksum(f:Fields,parts:Fields[]){
   return digest(JSON.stringify([f.发布版本,f.发布时间,f.渠道数,f.报价条数,...(f.记录类型===settings?[]:[f.汇率||'',f.利润率百分比||'']),
     parts.map(p=>[p.分片,p.报价数据])]))
 }
+export async function unpackData(content:string,budget={remaining:maxSize}){
+  const binary=Uint8Array.from(atob(content),c=>c.charCodeAt(0))
+  const reader=new Blob([binary]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+  const decoder=new TextDecoder('utf-8',{fatal:true})
+  let text=''
+  while(true){
+    const {value,done}=await reader.read()
+    if(done)break
+    budget.remaining-=value.byteLength
+    if(budget.remaining<0){await reader.cancel();throw Error('云端报价数据过大')}
+    text+=decoder.decode(value,{stream:true})
+  }
+  return JSON.parse(text+decoder.decode())
+}
 export async function decode(rows:Row[],f=head(rows)?.fields):Promise<Snapshot>{
   check(f&&f.发布版本,'云端尚未发布报价')
   const parts=rows.map(r=>r.fields).filter(p=>p.发布版本===f.发布版本&&p.物流项目!==manifest&&p.物流项目!==legacyManifest&&!/^[CR]/.test(p.分片))
@@ -213,21 +227,8 @@ export async function decode(rows:Row[],f=head(rows)?.fields):Promise<Snapshot>{
     groups[i].push(part.报价数据)
   }
   check(groups.length===Number(f.渠道数)+1)
-  let remaining=maxSize
-  const unpack=async (group:string[])=>{
-    const binary=Uint8Array.from(atob(group.join('')),c=>c.charCodeAt(0))
-    const reader=new Blob([binary]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
-    const decoder=new TextDecoder('utf-8',{fatal:true})
-    let text=''
-    while(true){
-      const {value,done}=await reader.read()
-      if(done)break
-      remaining-=value.byteLength
-      if(remaining<0){await reader.cancel();throw Error('云端报价数据过大')}
-      text+=decoder.decode(value,{stream:true})
-    }
-    return JSON.parse(text+decoder.decode())
-  }
+  const budget={remaining:maxSize}
+  const unpack=(group:string[])=>unpackData(group.join(''),budget)
   const data:Snapshot={zones:await unpack(groups[0]),quotes:[],defaults:{exchange:f.汇率||'',margin:f.利润率百分比||''}}
   for(const group of groups.slice(1))data.quotes.push(await unpack(group))
   if(f.记录类型===settings)applyOnline(data,rows,f.发布版本)
