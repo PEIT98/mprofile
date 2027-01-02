@@ -694,7 +694,12 @@
 .product-info button.source-button[data-kind=empty] { color: #ad6107; background: #fef3d3; }
 .product-info button.source-button[data-kind=error],.source-editor .source-delete,.source-editor [role=alert],.source-preview [role=alert] { color: var(--danger); }
 .source-editor,.source-preview { position: fixed; color: var(--text); background: var(--surface); border: 1px solid var(--stroke); box-shadow: 0 12px 36px #17284427; border-radius: 12px; font-size: 13px; }
-.source-preview { inset: auto; margin: 0; width: min(340px,95vw); padding: 12px; z-index: 99; }
+.source-preview { inset: auto; margin: 0; box-sizing: border-box; width: min(340px,95vw); padding: 10px 12px; z-index: 99; }
+.source-preview:popover-open { display: flex; flex-direction: column; }
+.source-preview-head { display: flex; align-items: center; justify-content: space-between; }
+.source-preview-head button { padding: 4px 10px; margin: -4px min(var(--edit-inset, 0px) - 6px, max(0px, 100% - 116px)) -4px 0; border-radius: 5px; }
+.source-preview-head button:hover { background: var(--soft); }
+.source-preview.source-above .source-preview-head { order: 1; margin-top: 8px; }
 .source-editor { width: min(560px,96vw); max-height: 87vh; margin: auto; padding: 0; }
 .source-editor::backdrop { background: #0d1e3759; }
 .source-editor header,.source-editor footer,.source-row,.source-meta { display:flex; align-items:center; gap:10px; }

@@ -205,7 +205,7 @@ jobs:
           $tag = "v$version-zh"
           $installer = Get-ChildItem src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw 'Windows installer was not generated.' }
-          $notes = "修正订单排序方向和分页。全部订单默认按下单时间从新到旧显示，切换排序重新查询第一页。单店保留店小秘返回顺序，多账号和组合店铺按同一方向合并，翻页和跳页不再逐页重排。"
+          $notes = "订单列表和详情的产品来源浮窗改为向左下方展开，编辑按钮靠近来源入口，窗口边缘自动避让。"
           $expected = "sha256:" + (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $manifest = Join-Path $env:RUNNER_TEMP 'mprofile-update.json'
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/$($installer.Name)"

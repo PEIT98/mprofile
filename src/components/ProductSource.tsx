@@ -51,15 +51,29 @@ export function ProductSource({item,owner,profile,acquire,children,pending}:Prop
   },[mode])
   useLayoutEffect(()=>{
     if(mode==='preview'){
-      const el=preview.current!,rect=button.current!.getBoundingClientRect()
+      const el=preview.current!,trigger=button.current!
       el.showPopover?.()
-      el.style.left=Math.max(6,Math.min(rect.left,innerWidth-el.offsetWidth-12))+'px'
-      el.style.top=(rect.bottom+el.offsetHeight+12<innerHeight?rect.bottom+4:Math.max(6,rect.top-el.offsetHeight-4))+'px'
+      const place=()=>{
+        const rect=trigger.getBoundingClientRect()
+        const width=el.offsetWidth, height=el.offsetHeight
+        const left=Math.max(6,Math.min(rect.right-width,document.documentElement.clientWidth-width-6))
+        const above=rect.bottom+height+10>innerHeight && rect.top>innerHeight-rect.bottom
+        el.style.left=left+'px'
+        el.style.top=Math.max(6,above?rect.top-height-4:rect.bottom+4)+'px'
+        el.classList.toggle('source-above',above)
+        el.style.setProperty('--edit-inset',Math.max(0,left+width-rect.right)+'px')
+      }
+      place()
       const hide=()=>{if(!editing.current)setMode(undefined)}
       window.addEventListener('scroll',hide,true)
-      return ()=>{if(el.isConnected && el.matches(':popover-open'))el.hidePopover?.();window.removeEventListener('scroll',hide,true)}
+      window.addEventListener('resize',place)
+      return ()=>{
+        if(el.isConnected && el.matches(':popover-open'))el.hidePopover?.()
+        window.removeEventListener('scroll',hide,true)
+        window.removeEventListener('resize',place)
+      }
     }
-  },[mode,draft,error])
+  },[mode,draft,error,linkError])
 
   async function load(reload=false){
     const turn=++generation.current
@@ -158,7 +172,7 @@ export function ProductSource({item,owner,profile,acquire,children,pending}:Prop
     </div>
     {mode==='preview' && createPortal(<div popover="manual" data-dock-hold ref={preview} className="source-preview"
       onMouseEnter={()=>clearTimeout(timer.current)} onMouseLeave={leave}>
-      <div className="flex items-center justify-between"><b>产品来源</b><button onClick={edit}>编辑</button></div>
+      <div className="source-preview-head"><b>产品来源</b><button type="button" onClick={edit}>编辑</button></div>
       {draft ? <>
         <p>采购价（含运费） {draft.price||'—'}　重量 {draft.weight||'—'}</p>
         {draft.links.filter(Boolean).slice(0,3).map((v,i)=><button key={i} className="source-quick" disabled={!sourceLink(v)} onClick={()=>void visit(v)}>{v}</button>)}
